@@ -11,6 +11,12 @@
         "ls"
       ]
     },
-    "risk": "exec"
+    "risk": "exec",
+    "clipped": [
+      {
+        "path": "/args/argv/0",
+        "chars": 9000
+      }
+    ]
   }
 }

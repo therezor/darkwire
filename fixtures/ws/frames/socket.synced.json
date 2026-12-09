@@ -1,0 +1,17 @@
+{
+  "direction": "server",
+  "frame": {
+    "type": "socket.synced",
+    "seq": 61,
+    "sessionKey": "web:abc",
+    "epoch": "9f2c41d07a3e5b16.3",
+    "view": {
+      "clipChars": 2048,
+      "coalesceMs": 0,
+      "reasoning": true,
+      "subagents": "full",
+      "background": true,
+      "elideTools": false
+    }
+  }
+}

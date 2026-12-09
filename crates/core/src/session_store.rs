@@ -251,6 +251,7 @@ fn json_error(error: serde_json::Error) -> WireError {
 /// Narrows a storage record to the wire shape the REST and WS layers publish.
 pub fn to_stored_message(record: StoredMessageRecord) -> StoredMessage {
     StoredMessage {
+        clipped: Vec::new(),
         id: record.id,
         session_key: record.session_key,
         seq: to_u64(record.seq),

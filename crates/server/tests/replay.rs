@@ -8,8 +8,12 @@
     reason = "a fixture that cannot load is a failing test either way"
 )]
 
-use darkwire_protocol::ws::{AssistantDelta, AssistantDeltaTag, PongTag, Sequenced, ServerMessage};
+use darkwire_protocol::ws::{
+    AssistantDelta, AssistantDeltaTag, PongTag, Sequenced, ServerMessage, SessionReset,
+    SessionResetTag, SocketView,
+};
 use darkwire_server::replay::{MAX_REPLAY_BYTES, ReplayBuffer};
+use darkwire_server::view::{admits, admitted, classify};
 
 fn delta(seq: u64, text: &str) -> ServerMessage {
     ServerMessage::AssistantDelta(Sequenced {
@@ -159,4 +163,65 @@ fn covers_answers_what_after_would_without_copying() {
             "last_seq {last_seq}"
         );
     }
+}
+
+fn reset(seq: u64) -> ServerMessage {
+    ServerMessage::SessionReset(Sequenced {
+        seq,
+        event: SessionReset {
+            tag: SessionResetTag,
+            session_key: "web:1".to_owned(),
+        },
+    })
+}
+
+fn background() -> SocketView {
+    SocketView {
+        background: true,
+        ..SocketView::default()
+    }
+}
+
+#[test]
+fn a_socket_sent_only_state_is_covered_after_deltas_roll_the_ring() {
+    let mut buffer = ReplayBuffer::new(4, MAX_REPLAY_BYTES);
+    buffer.push(reset(1), 10);
+    for seq in 2..=10 {
+        buffer.push(delta(seq, "x"), 10);
+    }
+    // Every frame after 1 that a background socket is sent is still held:
+    // there are none, and the deltas that went are not its to miss.
+    assert!(buffer.covers_for(1, admitted(&background())));
+    assert!(!buffer.covers(1));
+}
+
+#[test]
+fn a_socket_sent_only_state_still_sees_a_state_frame_go() {
+    let mut buffer = ReplayBuffer::new(2, MAX_REPLAY_BYTES);
+    buffer.push(reset(1), 10);
+    buffer.push(reset(2), 10);
+    buffer.push(delta(3, "x"), 10);
+    assert!(!buffer.covers_for(0, admitted(&background())));
+    assert!(buffer.covers_for(1, admitted(&background())));
+}
+
+#[test]
+fn a_clear_is_a_gap_for_every_view() {
+    let mut buffer = ReplayBuffer::new(8, MAX_REPLAY_BYTES);
+    buffer.push(reset(1), 10);
+    buffer.push(delta(2, "x"), 10);
+    buffer.clear();
+    assert!(!buffer.covers_for(1, admitted(&background())));
+    assert!(buffer.covers_for(2, admitted(&background())));
+}
+
+#[test]
+fn replays_only_the_frames_a_view_lets_through() {
+    let mut buffer = ReplayBuffer::new(8, MAX_REPLAY_BYTES);
+    buffer.push(delta(1, "a"), 10);
+    buffer.push(reset(2), 10);
+    buffer.push(delta(3, "b"), 10);
+    let view = background();
+    let frames = buffer.after_matching(0, |frame| admits(&view, classify(frame)));
+    assert_eq!(seqs(&frames), [2]);
 }

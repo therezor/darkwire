@@ -6,6 +6,15 @@
     "sessionKey": "web:abc",
     "serverTimeMs": 1700000000000,
     "lastSeq": 41,
-    "workspaceId": "acme"
+    "epoch": "9f2c41d07a3e5b16.3",
+    "workspaceId": "acme",
+    "view": {
+      "clipChars": 2048,
+      "coalesceMs": 150,
+      "reasoning": false,
+      "subagents": "summary",
+      "background": false,
+      "elideTools": true
+    }
   }
 }

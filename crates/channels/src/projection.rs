@@ -404,6 +404,7 @@ impl TurnProjection {
             | ServerMessage::Notification(_)
             | ServerMessage::ApprovalsPending(_)
             | ServerMessage::ToolsChanged(_)
+            | ServerMessage::SocketSynced(_)
             | ServerMessage::Steer(_) => Vec::new(),
         }
     }

@@ -3,6 +3,7 @@
   "frame": {
     "type": "session.resume",
     "sessionKey": "web:abc",
-    "lastSeq": 41
+    "lastSeq": 41,
+    "epoch": "9f2c41d07a3e5b16.3"
   }
 }

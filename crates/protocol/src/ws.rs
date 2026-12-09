@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::json::{MAX_SAFE_INTEGER, literal, positive, tagged_union};
-use crate::messages::{Delivered, StepStats, StopReason, StoredMessage, Usage};
+use crate::messages::{Clip, Delivered, StepStats, StopReason, StoredMessage, Usage};
 use crate::tools::{ApprovalScope, CommandPolicy, ExecRule, ToolDefinition, ToolRisk};
 
 /// Version of the wire protocol. Bumped on any breaking envelope change.
@@ -170,6 +170,10 @@ literal! {
     /// The `type` of a [`StopJobMessage`].
     pub struct StopJobTag = "job.stop";
 }
+literal! {
+    /// The `type` of a [`ConfigureSocketMessage`].
+    pub struct ConfigureSocketTag = "socket.configure";
+}
 
 /// Keep-alive.
 #[derive(
@@ -288,6 +292,121 @@ pub struct ResumeSessionMessage {
     /// The last `seq` the client saw.
     #[garde(range(max = MAX_SAFE_INTEGER))]
     pub last_seq: u64,
+    /// The epoch `last_seq` was counted in. A server that has since rebuilt the
+    /// session's state counts from zero again, so a different epoch is a gap
+    /// whatever the numbers say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(length(utf16, min = 1))]
+    pub epoch: Option<String>,
+}
+
+/// The longest `clip_chars` a socket may ask for.
+pub const MAX_CLIP_CHARS: u64 = 1_048_576;
+
+/// The longest coalescing window a socket may ask for, in milliseconds.
+pub const MAX_COALESCE_MS: u64 = 2_000;
+
+/// How a socket is sent a subagent's run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SubagentView {
+    /// Every event, deltas included.
+    #[default]
+    Full,
+    /// Its turn, tool calls, results, approvals and errors; no deltas.
+    Summary,
+}
+
+/// What one socket is sent, for a client with little memory or a slow link.
+///
+/// Every field defaults to what a browser gets. A view never renumbers: the
+/// frames a socket gets are a subset of the session's, under their own `seq`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+#[garde(allow_unvalidated)]
+pub struct SocketView {
+    /// Strings longer than this, in UTF-16 units, keep their head and tail and
+    /// are listed in the frame's `clipped`. 0 clips nothing.
+    #[serde(default)]
+    #[garde(range(max = MAX_CLIP_CHARS))]
+    pub clip_chars: u64,
+    /// Adjacent deltas of one stream are merged for this long. 0 sends each.
+    #[serde(default)]
+    #[garde(range(max = MAX_COALESCE_MS))]
+    pub coalesce_ms: u64,
+    /// Whether `reasoning.delta` is sent.
+    #[serde(default = "crate::json::yes")]
+    pub reasoning: bool,
+    /// How a subagent's run is sent.
+    #[serde(default)]
+    pub subagents: SubagentView,
+    /// Only what changes state, for an app that is not on screen. A cursor
+    /// collected in the background does not account for the deltas it
+    /// skipped, so resume from `last_seq` 0 after one.
+    #[serde(default)]
+    pub background: bool,
+    /// `tools.changed` without its definitions.
+    #[serde(default)]
+    pub elide_tools: bool,
+}
+
+impl Default for SocketView {
+    fn default() -> Self {
+        Self {
+            clip_chars: 0,
+            coalesce_ms: 0,
+            reasoning: true,
+            subagents: SubagentView::Full,
+            background: false,
+            elide_tools: false,
+        }
+    }
+}
+
+/// Changes this socket's view. Each field present replaces the current one;
+/// the rest stay. Answered with `socket.synced`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+#[garde(allow_unvalidated)]
+pub struct ConfigureSocketMessage {
+    /// Always `socket.configure`.
+    #[serde(rename = "type")]
+    pub tag: ConfigureSocketTag,
+    /// See [`SocketView::clip_chars`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(range(max = MAX_CLIP_CHARS))]
+    pub clip_chars: Option<u64>,
+    /// See [`SocketView::coalesce_ms`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(range(max = MAX_COALESCE_MS))]
+    pub coalesce_ms: Option<u64>,
+    /// See [`SocketView::reasoning`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<bool>,
+    /// See [`SocketView::subagents`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagents: Option<SubagentView>,
+    /// See [`SocketView::background`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<bool>,
+    /// See [`SocketView::elide_tools`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elide_tools: Option<bool>,
+}
+
+impl SocketView {
+    /// This view with every field `patch` names replaced.
+    #[must_use]
+    pub fn patched(self, patch: &ConfigureSocketMessage) -> Self {
+        Self {
+            clip_chars: patch.clip_chars.unwrap_or(self.clip_chars),
+            coalesce_ms: patch.coalesce_ms.unwrap_or(self.coalesce_ms),
+            reasoning: patch.reasoning.unwrap_or(self.reasoning),
+            subagents: patch.subagents.unwrap_or(self.subagents),
+            background: patch.background.unwrap_or(self.background),
+            elide_tools: patch.elide_tools.unwrap_or(self.elide_tools),
+        }
+    }
 }
 
 /// Answer to a `tool.approvalRequest`.
@@ -466,6 +585,8 @@ tagged_union! {
         CompactSession(CompactSessionMessage) = "session.compact",
         /// Stop a background job.
         StopJob(StopJobMessage) = "job.stop",
+        /// Change what this socket is sent.
+        ConfigureSocket(ConfigureSocketMessage) = "socket.configure",
     }
 }
 
@@ -593,6 +714,10 @@ literal! {
     /// The `type` of a [`Steer`].
     pub struct SteerEventTag = "steer";
 }
+literal! {
+    /// The `type` of a [`SocketSynced`].
+    pub struct SocketSyncedTag = "socket.synced";
+}
 
 /// The handshake.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Validate)]
@@ -612,12 +737,19 @@ pub struct ConnectedEvent {
     /// Last `seq` the server has emitted, so a fresh client knows where it is.
     #[garde(range(max = MAX_SAFE_INTEGER))]
     pub last_seq: u64,
+    /// What `last_seq` is counted in. See [`ResumeSessionMessage::epoch`].
+    #[garde(length(utf16, min = 1))]
+    pub epoch: String,
     /// The workspace this connection landed in, so a reconnecting tab learns
     /// which one it is looking at without a REST round trip. Absent for a
     /// session with no row yet: it is in no workspace until its first message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[garde(length(utf16, min = 1))]
     pub workspace_id: Option<String>,
+    /// The view this socket was given, when it asked for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(dive)]
+    pub view: Option<SocketView>,
 }
 
 /// Answer to a `ping`.
@@ -764,6 +896,10 @@ pub struct TurnStart {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[garde(dive)]
     pub posted: Option<Posted>,
+    /// Strings shortened for this socket. See [`SocketView::clip_chars`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[garde(dive)]
+    pub clipped: Vec<Clip>,
 }
 
 /// A result the server posted, as the turn it opened reports it.
@@ -829,6 +965,10 @@ pub struct ToolCallStarted {
     pub args: Value,
     /// The tool's declared risk, so a card can badge itself.
     pub risk: ToolRisk,
+    /// Strings shortened for this socket. See [`SocketView::clip_chars`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[garde(dive)]
+    pub clipped: Vec<Clip>,
 }
 
 /// Liveness for a long-running tool, emitted every 15 s while it runs so the
@@ -878,6 +1018,10 @@ pub struct ToolResult {
     /// How long it took.
     #[garde(range(max = MAX_SAFE_INTEGER))]
     pub duration_ms: u64,
+    /// Strings shortened for this socket. See [`SocketView::clip_chars`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[garde(dive)]
+    pub clipped: Vec<Clip>,
 }
 
 /// Blocks the call until a matching `tool.approve` arrives or the policy times
@@ -909,6 +1053,10 @@ pub struct ToolApprovalRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[garde(dive)]
     pub command: Option<CommandPolicy>,
+    /// Strings shortened for this socket. See [`SocketView::clip_chars`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[garde(dive)]
+    pub clipped: Vec<Clip>,
 }
 
 /// Advisory notices.
@@ -1268,6 +1416,10 @@ pub struct SessionReplay {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[garde(length(utf16, min = 1))]
     pub resuming_turn_id: Option<String>,
+    /// What this session's `seq` is counted in. See
+    /// [`ResumeSessionMessage::epoch`].
+    #[garde(length(utf16, min = 1))]
+    pub epoch: String,
 }
 
 /// A suffix of the conversation was dropped — by a regenerate, an edit, or a
@@ -1337,6 +1489,10 @@ pub struct NotificationBody {
     /// Set when raised by an automation run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job_id: Option<String>,
+    /// Strings shortened for this socket. See [`SocketView::clip_chars`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[garde(dive)]
+    pub clipped: Vec<Clip>,
 }
 
 /// A tool call parked until somebody answers it.
@@ -1386,6 +1542,9 @@ pub struct ToolsChanged {
     /// The new list.
     #[garde(dive)]
     pub tools: Vec<ToolDefinition>,
+    /// The socket asked for no definitions, so `tools` is empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elided: Option<bool>,
 }
 
 /// Steering, the moment the loop writes it into the turn.
@@ -1415,6 +1574,33 @@ pub struct Steer {
     /// typing it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<Delivered>,
+    /// Strings shortened for this socket. See [`SocketView::clip_chars`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[garde(dive)]
+    pub clipped: Vec<Clip>,
+}
+
+/// Where a socket stands after `socket.configure`, and the frame that says so.
+///
+/// Stamped with the session's current `seq`, as `session.replay` is: every
+/// frame the old view let through up to it has been sent, so a client's
+/// cursor may move to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+#[garde(allow_unvalidated)]
+pub struct SocketSynced {
+    /// Always `socket.synced`.
+    #[serde(rename = "type")]
+    pub tag: SocketSyncedTag,
+    /// The conversation.
+    #[garde(length(utf16, min = 1))]
+    pub session_key: String,
+    /// What the session's `seq` is counted in.
+    #[garde(length(utf16, min = 1))]
+    pub epoch: String,
+    /// The view in force from here on.
+    #[garde(dive)]
+    pub view: SocketView,
 }
 
 /// `message.ack`, sequenced.
@@ -1481,6 +1667,8 @@ pub type ApprovalsPendingEvent = Sequenced<ApprovalsPending>;
 pub type ToolsChangedEvent = Sequenced<ToolsChanged>;
 /// `steer`, sequenced.
 pub type SteerEvent = Sequenced<Steer>;
+/// `socket.synced`, sequenced.
+pub type SocketSyncedEvent = Sequenced<SocketSynced>;
 
 tagged_union! {
     /// Anything the server may send.
@@ -1537,6 +1725,8 @@ tagged_union! {
         ToolsChanged(ToolsChangedEvent) = "tools.changed",
         /// Steering echoed.
         Steer(SteerEvent) = "steer",
+        /// A socket's view changed.
+        SocketSynced(SocketSyncedEvent) = "socket.synced",
     }
 }
 
@@ -1576,6 +1766,7 @@ impl ServerMessage {
             Self::ApprovalsPending(e) => Some(e.seq),
             Self::ToolsChanged(e) => Some(e.seq),
             Self::Steer(e) => Some(e.seq),
+            Self::SocketSynced(e) => Some(e.seq),
         }
     }
 }

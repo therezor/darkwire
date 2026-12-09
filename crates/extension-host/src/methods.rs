@@ -279,6 +279,7 @@ fn client_tag(message: &ClientMessage) -> &'static str {
         ClientMessage::Steer(_) => "turn.steer",
         ClientMessage::CompactSession(_) => "session.compact",
         ClientMessage::StopJob(_) => "job.stop",
+        ClientMessage::ConfigureSocket(_) => "socket.configure",
     }
 }
 

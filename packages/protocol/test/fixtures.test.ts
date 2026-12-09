@@ -1071,6 +1071,7 @@ const FIXTURES: Readonly<Record<string, Fixture>> = {
             sessionKey: 's',
             serverTimeMs: 0,
             lastSeq: 0,
+            epoch: 'e',
           },
         },
       },
@@ -1191,7 +1192,12 @@ const CLIENT_FRAMES: readonly Json[] = [
     agentId: 'coder',
   },
   { type: 'session.switch', sessionKey: 'web:abc' },
-  { type: 'session.resume', sessionKey: 'web:abc', lastSeq: 41 },
+  {
+    type: 'session.resume',
+    sessionKey: 'web:abc',
+    lastSeq: 41,
+    epoch: '9f2c41d07a3e5b16.3',
+  },
   { type: 'tool.approve', callId: 'c1', approved: true, scope: 'session' },
   {
     type: 'turn.steer',
@@ -1205,6 +1211,7 @@ const CLIENT_FRAMES: readonly Json[] = [
     instructions: 'keep the file names',
   },
   { type: 'job.stop', sessionKey: 'web:abc', id: '2' },
+  { type: 'socket.configure', background: true, clipChars: 2048 },
 ];
 
 const SERVER_FRAMES: readonly Json[] = [
@@ -1214,7 +1221,16 @@ const SERVER_FRAMES: readonly Json[] = [
     sessionKey: 'web:abc',
     serverTimeMs: 1_700_000_000_000,
     lastSeq: 41,
+    epoch: '9f2c41d07a3e5b16.3',
     workspaceId: 'acme',
+    view: {
+      clipChars: 2048,
+      coalesceMs: 150,
+      reasoning: false,
+      subagents: 'summary',
+      background: false,
+      elideTools: true,
+    },
   },
   { type: 'pong', serverTimeMs: 1_700_000_000_000 },
   {
@@ -1256,6 +1272,7 @@ const SERVER_FRAMES: readonly Json[] = [
     name: 'exec',
     args: { argv: ['ls'] },
     risk: 'exec',
+    clipped: [{ path: '/args/argv/0', chars: 9000 }],
   },
   {
     type: 'tool.progress',
@@ -1379,6 +1396,7 @@ const SERVER_FRAMES: readonly Json[] = [
     sessionKey: 'web:abc',
     complete: false,
     resumingTurnId: 't1',
+    epoch: '9f2c41d07a3e5b16.3',
   },
   {
     type: 'session.truncated',
@@ -1438,6 +1456,20 @@ const SERVER_FRAMES: readonly Json[] = [
     content: 'shorter',
     clientMessageId: 'c-steer',
     from: { kind: 'exec', id: '2', label: 'pnpm test', status: 'ok' },
+  },
+  {
+    type: 'socket.synced',
+    seq: 61,
+    sessionKey: 'web:abc',
+    epoch: '9f2c41d07a3e5b16.3',
+    view: {
+      clipChars: 2048,
+      coalesceMs: 0,
+      reasoning: true,
+      subagents: 'full',
+      background: true,
+      elideTools: false,
+    },
   },
 ];
 

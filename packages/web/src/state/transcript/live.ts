@@ -350,6 +350,7 @@ export function applyServerMessage(
     case 'approvals.pending':
     case 'tools.changed':
     case 'session.compacted':
+    case 'socket.synced':
       return items;
   }
 }

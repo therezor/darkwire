@@ -165,6 +165,7 @@ impl ScriptedConnection {
         self.emit(ServerMessage::TurnStart(Sequenced {
             seq: 0,
             event: TurnStart {
+                clipped: Vec::new(),
                 tag: TurnStartTag,
                 session_key: self.session_key.clone(),
                 turn_id: turn_id.clone(),

@@ -605,6 +605,7 @@ describe('session frames', () => {
 
     const replayed = applyServerMessage(items, {
       type: 'session.replay',
+      epoch: 'e.0',
       seq: 9,
       sessionKey: 'web:1',
       complete: true,
@@ -629,6 +630,7 @@ describe('session frames', () => {
 
     const replayed = applyServerMessage(items, {
       type: 'session.replay',
+      epoch: 'e.0',
       seq: 9,
       sessionKey: 'web:1',
       complete: false,
@@ -648,6 +650,7 @@ describe('session frames', () => {
 
     const replayed = applyServerMessage(live, {
       type: 'session.replay',
+      epoch: 'e.0',
       seq: 9,
       sessionKey: 'web:1',
       complete: false,
@@ -676,6 +679,7 @@ describe('session frames', () => {
 
     const replayed = applyServerMessage(live, {
       type: 'session.replay',
+      epoch: 'e.0',
       seq: 9,
       sessionKey: 'web:1',
       complete: false,
@@ -690,6 +694,7 @@ describe('session frames', () => {
     // and the seat is the one item it may not overrule.
     const seated = applyServerMessage([], {
       type: 'session.replay',
+      epoch: 'e.0',
       seq: 9,
       sessionKey: 'web:1',
       complete: false,
@@ -792,6 +797,7 @@ describe('session frames', () => {
     // leave the question first and the seat after it.
     const seated = applyServerMessage([], {
       type: 'session.replay',
+      epoch: 'e.0',
       seq: 9,
       sessionKey: 'web:1',
       complete: false,
@@ -862,6 +868,7 @@ describe('session frames', () => {
   it('rebuilds the replayed turn from the frames that follow', () => {
     const seated = applyServerMessage([], {
       type: 'session.replay',
+      epoch: 'e.0',
       seq: 9,
       sessionKey: 'web:1',
       complete: false,
@@ -900,6 +907,7 @@ describe('session frames', () => {
 
     const replayed = applyServerMessage(live, {
       type: 'session.replay',
+      epoch: 'e.0',
       seq: 9,
       sessionKey: 'web:1',
       complete: false,
@@ -915,6 +923,7 @@ describe('session frames', () => {
       START,
       {
         type: 'connected',
+        epoch: 'e.0',
         workspaceId: 'default',
         protocolVersion: 2,
         sessionKey: 'web:1',
@@ -1453,6 +1462,7 @@ describe('merging a fetched history', () => {
     // dropped as belonging to a turn that had ended.
     const replayed = applyServerMessage([], {
       type: 'session.replay',
+      epoch: 'e.0',
       seq: 1,
       sessionKey: 'web:1',
       complete: false,
@@ -1490,6 +1500,7 @@ describe('merging a fetched history', () => {
     // be dropped for having no counterpart.
     const replayed = applyServerMessage([], {
       type: 'session.replay',
+      epoch: 'e.0',
       seq: 1,
       sessionKey: 'web:1',
       complete: false,

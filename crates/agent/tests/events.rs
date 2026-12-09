@@ -191,6 +191,7 @@ fn every_body_converts_into_an_event_without_naming_the_union() {
     // two layers of enum.
     let events: Vec<AgentEvent> = vec![
         darkwire_protocol::TurnStart {
+            clipped: Vec::new(),
             tag: darkwire_protocol::TurnStartTag,
             session_key: "s".to_owned(),
             turn_id: "t".to_owned(),
@@ -214,6 +215,7 @@ fn every_body_converts_into_an_event_without_naming_the_union() {
         }
         .into(),
         darkwire_protocol::ToolCallStarted {
+            clipped: Vec::new(),
             tag: darkwire_protocol::ToolCallTag,
             turn_id: "t".to_owned(),
             call_id: "c".to_owned(),
@@ -231,6 +233,7 @@ fn every_body_converts_into_an_event_without_naming_the_union() {
         }
         .into(),
         darkwire_protocol::ToolResult {
+            clipped: Vec::new(),
             tag: darkwire_protocol::ToolResultTag,
             turn_id: "t".to_owned(),
             call_id: "c".to_owned(),
@@ -241,6 +244,7 @@ fn every_body_converts_into_an_event_without_naming_the_union() {
         }
         .into(),
         darkwire_protocol::ToolApprovalRequest {
+            clipped: Vec::new(),
             tag: darkwire_protocol::ToolApprovalRequestTag,
             turn_id: "t".to_owned(),
             call_id: "c".to_owned(),

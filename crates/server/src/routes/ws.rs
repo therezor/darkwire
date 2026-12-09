@@ -183,6 +183,7 @@ fn without_default_port(scheme: &str, authority: &str) -> String {
 /// other by the same `select!`, so a connection told to go away cannot keep
 /// feeding the hub frames on its way out.
 async fn serve(state: AppState, socket: WebSocket, query: WsQuery, login: Option<Login>) {
+    let view = query.view();
     let (client, mut outbound) = state.hub.connect(ConnectOptions {
         // A tab that names its session resumes it before it wants frames.
         awaits_resume: query.session.is_some(),
@@ -191,6 +192,7 @@ async fn serve(state: AppState, socket: WebSocket, query: WsQuery, login: Option
         channel: Some(WEB_CHANNEL.to_owned()),
         max_buffered_bytes: Some(MAX_BUFFERED_BYTES),
         auth_session: login.clone(),
+        view,
         ..ConnectOptions::default()
     });
     let connection_id = client.id().to_owned();

@@ -1805,6 +1805,7 @@ impl AgentLoop {
         // with no first seq, and the one thing the reader wanted — a way to
         // re-run it — was the one thing there was no address for.
         sink.emit(darkwire_protocol::TurnStart {
+            clipped: Vec::new(),
             tag: darkwire_protocol::TurnStartTag,
             session_key: turn.scope.session_key.clone(),
             turn_id: turn.turn_id.clone(),
@@ -1924,6 +1925,7 @@ impl AgentLoop {
             steering.pop(&turn.scope.session_key);
             state.last_seq = written.seq;
             sink.emit(Steer {
+                clipped: Vec::new(),
                 tag: SteerEventTag,
                 session_key: turn.scope.session_key.clone(),
                 turn_id: turn.turn_id.clone(),

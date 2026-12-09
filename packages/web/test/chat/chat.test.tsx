@@ -106,6 +106,7 @@ async function connect(lastSeq = 0): Promise<void> {
   });
   deliver({
     type: 'connected',
+    epoch: 'e.0',
     workspaceId: 'default',
     protocolVersion: 2,
     sessionKey: SESSION,
@@ -1178,6 +1179,7 @@ describe('the workspace of a conversation not yet saved', () => {
     });
     deliver({
       type: 'connected',
+      epoch: 'e.0',
       protocolVersion: 2,
       sessionKey: SESSION,
       serverTimeMs: Date.now(),
@@ -1207,6 +1209,7 @@ describe('the workspace of a conversation not yet saved', () => {
     // A key the server minted, for a session with no row and so no workspace.
     deliver({
       type: 'connected',
+      epoch: 'e.0',
       protocolVersion: 2,
       sessionKey: SESSION,
       serverTimeMs: Date.now(),
@@ -1531,6 +1534,7 @@ describe('a draft', () => {
     );
     deliver({
       type: 'connected',
+      epoch: 'e.0',
       workspaceId: 'default',
       protocolVersion: 2,
       sessionKey: SESSION,
@@ -1794,6 +1798,7 @@ describe('a mid-stream reload', () => {
     deliver(
       {
         type: 'connected',
+        epoch: 'e.0',
         workspaceId: 'default',
         protocolVersion: 2,
         sessionKey: SESSION,
@@ -1802,6 +1807,7 @@ describe('a mid-stream reload', () => {
       },
       {
         type: 'session.replay',
+        epoch: 'e.0',
         sessionKey: SESSION,
         complete: false,
         resumingTurnId: 't1',
@@ -1865,13 +1871,19 @@ describe('a mid-stream reload', () => {
     deliver(
       {
         type: 'connected',
+        epoch: 'e.0',
         workspaceId: 'default',
         protocolVersion: 2,
         sessionKey: SESSION,
         serverTimeMs: Date.now(),
         lastSeq: before + 50,
       },
-      { type: 'session.replay', sessionKey: SESSION, complete: false },
+      {
+        type: 'session.replay',
+        epoch: 'e.0',
+        sessionKey: SESSION,
+        complete: false,
+      },
     );
 
     // `complete: false` is the server saying "I cannot cover the gap": the
@@ -1924,7 +1936,12 @@ describe('storage behind an incomplete replay', () => {
     expect(await screen.findByText('The whole answer.')).toBeInTheDocument();
     await connect();
 
-    deliver({ type: 'session.replay', sessionKey: SESSION, complete: false });
+    deliver({
+      type: 'session.replay',
+      epoch: 'e.0',
+      sessionKey: SESSION,
+      complete: false,
+    });
 
     expect(await screen.findByText('The whole answer.')).toBeInTheDocument();
     expect(screen.getByText('the question')).toBeInTheDocument();
@@ -2028,6 +2045,7 @@ describe('a turn storage has only part of', () => {
     deliver(
       {
         type: 'connected',
+        epoch: 'e.0',
         workspaceId: 'default',
         protocolVersion: 2,
         sessionKey: SESSION,
@@ -2036,6 +2054,7 @@ describe('a turn storage has only part of', () => {
       },
       {
         type: 'session.replay',
+        epoch: 'e.0',
         sessionKey: SESSION,
         complete: false,
         resumingTurnId: 't1',
@@ -2076,6 +2095,7 @@ describe('a turn storage has only part of', () => {
     deliver(
       {
         type: 'connected',
+        epoch: 'e.0',
         workspaceId: 'default',
         protocolVersion: 2,
         sessionKey: SESSION,
@@ -2092,6 +2112,7 @@ describe('a turn storage has only part of', () => {
       },
       {
         type: 'session.replay',
+        epoch: 'e.0',
         sessionKey: SESSION,
         complete: false,
         resumingTurnId: 't1',

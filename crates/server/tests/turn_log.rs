@@ -27,6 +27,7 @@ fn start(seq: u64, turn_id: &str) -> ServerMessage {
     ServerMessage::TurnStart(Sequenced {
         seq,
         event: TurnStart {
+            clipped: Vec::new(),
             tag: TurnStartTag,
             session_key: SESSION.to_owned(),
             turn_id: turn_id.to_owned(),
@@ -84,6 +85,7 @@ fn result(seq: u64, content: &str) -> ServerMessage {
     ServerMessage::ToolResult(Sequenced {
         seq,
         event: ToolResult {
+            clipped: Vec::new(),
             tag: ToolResultTag,
             turn_id: TURN.to_owned(),
             call_id: "call-1".to_owned(),
@@ -172,6 +174,7 @@ fn keeps_a_steer_where_the_loop_wrote_it() {
     log.push(&ServerMessage::Steer(Sequenced {
         seq: 3,
         event: Steer {
+            clipped: Vec::new(),
             tag: SteerEventTag,
             session_key: SESSION.to_owned(),
             turn_id: TURN.to_owned(),
@@ -277,6 +280,7 @@ fn keeps_the_session_scoped_frames_out_so_a_replay_raises_no_second_toast() {
     log.push(&ServerMessage::Notification(Sequenced {
         seq: 4,
         event: NotificationBody {
+            clipped: Vec::new(),
             tag: NotificationTag,
             id: "n1".to_owned(),
             title: "done".to_owned(),

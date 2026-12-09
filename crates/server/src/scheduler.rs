@@ -486,6 +486,7 @@ impl TurnCollector {
                 | ServerMessage::Notification(_)
                 | ServerMessage::ApprovalsPending(_)
                 | ServerMessage::ToolsChanged(_)
+                | ServerMessage::SocketSynced(_)
                 | ServerMessage::Steer(_) => {}
             }
         }

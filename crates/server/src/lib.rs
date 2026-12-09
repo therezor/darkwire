@@ -27,6 +27,8 @@ pub mod automation_store;
 pub mod background;
 pub mod boot;
 pub mod client_address;
+pub mod clip;
+pub mod coalesce;
 pub mod context;
 pub mod cursor;
 pub mod errors;
@@ -49,6 +51,7 @@ pub mod signing;
 pub mod turn_log;
 pub mod ui;
 pub mod version;
+pub mod view;
 pub mod workspace;
 
 #[cfg(feature = "testkit")]

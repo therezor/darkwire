@@ -24,6 +24,8 @@ use std::collections::VecDeque;
 
 use darkwire_protocol::ws::ServerMessage;
 
+use crate::view::{CLASSES, classify};
+
 /// The most encoded bytes one session's ring holds, whatever its frame count.
 ///
 /// The frame cap alone does not bound memory: a frame can be a tool result or a
@@ -59,6 +61,14 @@ pub struct ReplayBuffer {
     /// whether a resuming client missed anything, and after enough pushes the
     /// entries no longer remember where the sequence started.
     last_appended_seq: u64,
+    /// The highest `seq` dropped from the ring, per
+    /// [`FrameClass`](crate::view::FrameClass).
+    ///
+    /// What lets a socket that is sent only some classes resume after the
+    /// ring rolled over frames it would never have been sent: a background
+    /// socket's cursor stalls while a turn streams, and the deltas that push
+    /// its last frame out of the ring are not a gap for it.
+    evicted: [u64; CLASSES],
 }
 
 impl ReplayBuffer {
@@ -70,6 +80,7 @@ impl ReplayBuffer {
             entries: VecDeque::new(),
             bytes: 0,
             last_appended_seq: 0,
+            evicted: [0; CLASSES],
         }
     }
 
@@ -103,28 +114,51 @@ impl ReplayBuffer {
         };
         self.last_appended_seq = seq;
         if self.max_entries == 0 {
+            self.evicted[classify(&message).index()] = seq;
             return;
         }
         self.entries.push_back((message, bytes));
         self.bytes += bytes;
         while self.entries.len() > self.max_entries || self.bytes > self.max_bytes {
-            let Some((_, dropped)) = self.entries.pop_front() else {
+            let Some((dropped, size)) = self.entries.pop_front() else {
                 break;
             };
-            self.bytes -= dropped;
+            self.bytes -= size;
+            if let Some(seq) = dropped.seq() {
+                self.evicted[classify(&dropped).index()] = seq;
+            }
         }
     }
 
     /// Whether [`ReplayBuffer::after`] would answer `complete` for `last_seq`,
     /// without copying the frames.
     pub fn covers(&self, last_seq: u64) -> bool {
+        self.covers_for(last_seq, [true; CLASSES])
+    }
+
+    /// Whether every frame after `last_seq` of the classes `admitted` marks is
+    /// still held, so a socket sent only those can resume without a gap.
+    pub fn covers_for(&self, last_seq: u64, admitted: [bool; CLASSES]) -> bool {
         if last_seq >= self.last_appended_seq {
             return last_seq == self.last_appended_seq;
         }
+        self.evicted
+            .iter()
+            .zip(admitted)
+            .all(|(evicted, admitted)| !admitted || *evicted <= last_seq)
+    }
+
+    /// The retained frames after `last_seq` that `keep` accepts, in order.
+    pub fn after_matching(
+        &self,
+        last_seq: u64,
+        keep: impl Fn(&ServerMessage) -> bool,
+    ) -> Vec<ServerMessage> {
         self.entries
             .iter()
-            .find_map(|(entry, _)| entry.seq().filter(|seq| *seq > last_seq))
-            .is_some_and(|seq| seq == last_seq + 1)
+            .filter(|(entry, _)| entry.seq().is_some_and(|seq| seq > last_seq) && keep(entry))
+            .map(|(entry, _)| entry.clone())
+            .collect()
     }
 
     /// What a client resuming at `last_seq` still needs.
@@ -160,5 +194,6 @@ impl ReplayBuffer {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.bytes = 0;
+        self.evicted = [self.last_appended_seq; CLASSES];
     }
 }

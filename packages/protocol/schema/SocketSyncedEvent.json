@@ -1,0 +1,66 @@
+{
+  "type": "object",
+  "properties": {
+    "type": {
+      "type": "string",
+      "const": "socket.synced"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "sessionKey": {
+      "type": "string",
+      "minLength": 1
+    },
+    "epoch": {
+      "type": "string",
+      "minLength": 1
+    },
+    "view": {
+      "type": "object",
+      "properties": {
+        "clipChars": {
+          "default": 0,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1048576
+        },
+        "coalesceMs": {
+          "default": 0,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2000
+        },
+        "reasoning": {
+          "default": true,
+          "type": "boolean"
+        },
+        "subagents": {
+          "default": "full",
+          "type": "string",
+          "enum": [
+            "full",
+            "summary"
+          ]
+        },
+        "background": {
+          "default": false,
+          "type": "boolean"
+        },
+        "elideTools": {
+          "default": false,
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "required": [
+    "type",
+    "seq",
+    "sessionKey",
+    "epoch",
+    "view"
+  ]
+}

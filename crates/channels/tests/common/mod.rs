@@ -44,6 +44,7 @@ macro_rules! sequenced {
 
 pub fn turn_start() -> ServerMessage {
     ServerMessage::TurnStart(sequenced!(TurnStart {
+        clipped: Vec::new(),
         tag: TurnStartTag,
         session_key: SESSION.to_owned(),
         turn_id: TURN.to_owned(),
@@ -73,6 +74,7 @@ pub fn reasoning(text: &str) -> ServerMessage {
 
 pub fn tool_call(call_id: &str, name: &str) -> ServerMessage {
     ServerMessage::ToolCall(sequenced!(ToolCallStarted {
+        clipped: Vec::new(),
         tag: ToolCallTag,
         turn_id: TURN.to_owned(),
         call_id: call_id.to_owned(),
@@ -84,6 +86,7 @@ pub fn tool_call(call_id: &str, name: &str) -> ServerMessage {
 
 pub fn tool_result(call_id: &str, ok: bool) -> ServerMessage {
     ServerMessage::ToolResult(sequenced!(ToolResult {
+        clipped: Vec::new(),
         tag: ToolResultTag,
         turn_id: TURN.to_owned(),
         call_id: call_id.to_owned(),
@@ -96,6 +99,7 @@ pub fn tool_result(call_id: &str, ok: bool) -> ServerMessage {
 
 pub fn approval_request(call_id: &str, name: &str, expires_at_ms: u64) -> ServerMessage {
     ServerMessage::ToolApprovalRequest(sequenced!(ToolApprovalRequest {
+        clipped: Vec::new(),
         tag: ToolApprovalRequestTag,
         turn_id: TURN.to_owned(),
         call_id: call_id.to_owned(),
@@ -116,6 +120,7 @@ pub fn exec_approval_request(call_id: &str, argv: &[&str]) -> ServerMessage {
 fn exec_request(call_id: &str, argv: &[&str]) -> ToolApprovalRequest {
     let argv: Vec<String> = argv.iter().map(|&token| token.to_owned()).collect();
     ToolApprovalRequest {
+        clipped: Vec::new(),
         tag: ToolApprovalRequestTag,
         turn_id: TURN.to_owned(),
         call_id: call_id.to_owned(),
@@ -172,6 +177,7 @@ pub fn nested_denied(call_id: &str, message: &str) -> NestedAgentEvent {
 /// A subagent's tool answering.
 pub fn nested_tool_result(call_id: &str) -> NestedAgentEvent {
     NestedAgentEvent::ToolResult(ToolResult {
+        clipped: Vec::new(),
         tag: ToolResultTag,
         turn_id: TURN.to_owned(),
         call_id: call_id.to_owned(),
@@ -282,6 +288,7 @@ pub fn subagent(label: &str, inner: NestedAgentEvent) -> ServerMessage {
 /// The inner `turn.start` a subagent emits.
 pub fn nested_turn_start() -> NestedAgentEvent {
     NestedAgentEvent::TurnStart(TurnStart {
+        clipped: Vec::new(),
         tag: TurnStartTag,
         session_key: "subagent:1".to_owned(),
         turn_id: "inner-1".to_owned(),

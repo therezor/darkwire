@@ -436,6 +436,26 @@
                 ]
               }
             ]
+          },
+          "clipped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "chars": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "path",
+                "chars"
+              ]
+            }
           }
         },
         "required": [

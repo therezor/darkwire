@@ -85,6 +85,7 @@ impl TurnControl {
 
     pub(crate) fn start(&self) {
         self.emit(TurnStart {
+            clipped: Vec::new(),
             tag: TurnStartTag,
             session_key: self.input.session_key.clone(),
             turn_id: self.turn_id(),
@@ -758,6 +759,7 @@ async fn the_hub_only_stamps_and_never_transforms_a_turns_event() {
 
     let representative: Vec<AgentEvent> = vec![
         AgentEvent::from(TurnStart {
+            clipped: Vec::new(),
             tag: TurnStartTag,
             session_key: SESSION.to_owned(),
             turn_id: turn.turn_id(),
@@ -773,6 +775,7 @@ async fn the_hub_only_stamps_and_never_transforms_a_turns_event() {
             text: "chunk".to_owned(),
         }),
         AgentEvent::from(ToolApprovalRequest {
+            clipped: Vec::new(),
             tag: ToolApprovalRequestTag,
             turn_id: turn.turn_id(),
             call_id: "call-1".to_owned(),
@@ -1207,6 +1210,7 @@ async fn regenerating_an_answer_mid_turn_continues_from_before_it() {
     // Its start names no question, and that must not move the boundary.
     let started = h.runner.turn(0);
     started.emit(TurnStart {
+        clipped: Vec::new(),
         tag: TurnStartTag,
         session_key: SESSION.to_owned(),
         turn_id: started.turn_id(),
@@ -1488,6 +1492,7 @@ async fn a_branch_may_copy_what_a_running_turn_has_finished_and_nothing_after() 
     );
 
     turn.emit(TurnStart {
+        clipped: Vec::new(),
         tag: TurnStartTag,
         session_key: SESSION.to_owned(),
         turn_id: turn.turn_id(),
@@ -2029,6 +2034,7 @@ async fn broadcasts_one_frame_to_every_attached_client_across_sessions() {
 
     h.hub.broadcast(&HubEvent::Notification(
         darkwire_protocol::ws::NotificationBody {
+            clipped: Vec::new(),
             tag: NotificationTag,
             id: "n1".to_owned(),
             title: "done".to_owned(),
@@ -2066,6 +2072,7 @@ async fn skips_a_session_nobody_is_watching_so_its_seq_stays_honest() {
 
     h.hub.broadcast(&HubEvent::Notification(
         darkwire_protocol::ws::NotificationBody {
+            clipped: Vec::new(),
             tag: NotificationTag,
             id: "n1".to_owned(),
             title: "done".to_owned(),
@@ -2674,6 +2681,7 @@ async fn steers_the_loop_the_turn_is_running_on_and_leaves_the_echo_to_it() {
     assert!(one.of("steer").is_empty());
 
     turn.emit(Steer {
+        clipped: Vec::new(),
         tag: SteerEventTag,
         session_key: SESSION.to_owned(),
         turn_id: turn.turn_id(),

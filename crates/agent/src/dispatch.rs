@@ -276,6 +276,7 @@ impl AgentLoop {
     /// The `tool.call` event a call announces itself with.
     fn call_event(&self, call: &ToolCall, turn_id: &str) -> AgentEvent {
         ToolCallStarted {
+            clipped: Vec::new(),
             tag: darkwire_protocol::ToolCallTag,
             turn_id: turn_id.to_owned(),
             call_id: call.id.clone(),
@@ -414,6 +415,7 @@ impl AgentLoop {
         let truncated = truncation.truncated || execution.truncated;
 
         sink.emit(ToolResult {
+            clipped: Vec::new(),
             tag: darkwire_protocol::ToolResultTag,
             turn_id: turn.turn_id.clone(),
             call_id: call.id.clone(),
@@ -691,6 +693,7 @@ impl AgentLoop {
                 ApprovalOutcome::of(&decision)
             } else {
                 sink.emit(ToolApprovalRequest {
+                    clipped: Vec::new(),
                     tag: darkwire_protocol::ToolApprovalRequestTag,
                     turn_id: turn.turn_id.clone(),
                     call_id: call.id.clone(),

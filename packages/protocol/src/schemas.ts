@@ -37,6 +37,7 @@ export const PROTOCOL_SCHEMAS = {
   AssistantMessage: messages.AssistantMessageSchema,
   ToolMessage: messages.ToolMessageSchema,
   ChatMessage: messages.ChatMessageSchema,
+  Clip: messages.ClipSchema,
   StoredMessage: messages.StoredMessageSchema,
   Usage: messages.UsageSchema,
   StepStats: messages.StepStatsSchema,
@@ -139,6 +140,9 @@ export const PROTOCOL_SCHEMAS = {
   SteerMessage: ws.SteerMessageSchema,
   CompactSessionMessage: ws.CompactSessionMessageSchema,
   StopJobMessage: ws.StopJobMessageSchema,
+  SubagentView: ws.SubagentViewSchema,
+  SocketView: ws.SocketViewSchema,
+  ConfigureSocketMessage: ws.ConfigureSocketMessageSchema,
   ClientMessage: ws.ClientMessageSchema,
 
   // websocket — server
@@ -174,6 +178,7 @@ export const PROTOCOL_SCHEMAS = {
   ApprovalsPendingEvent: ws.ApprovalsPendingEventSchema,
   ToolsChangedEvent: ws.ToolsChangedEventSchema,
   SteerEvent: ws.SteerEventSchema,
+  SocketSyncedEvent: ws.SocketSyncedEventSchema,
   ServerMessage: ws.ServerMessageSchema,
 
   // rest

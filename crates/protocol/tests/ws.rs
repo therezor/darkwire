@@ -19,7 +19,7 @@ fn the_version_literal_is_pinned() {
     assert!(serde_json::from_value::<ProtocolVersion>(json!(2)).is_ok());
     assert!(serde_json::from_value::<ProtocolVersion>(json!(1)).is_err());
     assert_eq!(serde_json::to_value(ProtocolVersion).unwrap(), json!(2));
-    let base = json!({"type": "connected", "sessionKey": "s", "serverTimeMs": 0, "lastSeq": 0});
+    let base = json!({"type": "connected", "sessionKey": "s", "serverTimeMs": 0, "lastSeq": 0, "epoch": "e"});
     let mut ok = base.clone();
     ok["protocolVersion"] = json!(2);
     assert!(serde_json::from_value::<ServerMessage>(ok).is_ok());
@@ -92,6 +92,6 @@ fn the_unsequenced_set_is_exactly_the_connection_level_events() {
     for value in ServerMessage::VALUES {
         assert!(!value.is_empty());
     }
-    assert_eq!(ServerMessage::VALUES.len(), 26);
-    assert_eq!(ClientMessage::VALUES.len(), 12);
+    assert_eq!(ServerMessage::VALUES.len(), 27);
+    assert_eq!(ClientMessage::VALUES.len(), 13);
 }

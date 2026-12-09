@@ -247,6 +247,34 @@ fn a_socket_request_that_names_nothing_is_legal() {
     assert_eq!(query.session, None);
 }
 
+#[test]
+fn a_socket_that_names_no_view_parameter_has_no_view() {
+    let query: WsQuery = parse("session=abc").expect("a socket request");
+    assert_eq!(query.view(), None);
+}
+
+#[test]
+fn each_view_parameter_reads_as_its_type() {
+    let query: WsQuery = parse("background=true").expect("a socket request");
+    let view = query.view().expect("a view");
+    assert!(view.background);
+    assert!(view.reasoning, "an unnamed field keeps its default");
+
+    let query: WsQuery =
+        parse("clipChars=300&coalesceMs=150&reasoning=false&subagents=summary&elideTools=true")
+            .expect("a socket request");
+    assert!(query.validate().is_ok());
+    let view = query.view().expect("a view");
+    assert_eq!((view.clip_chars, view.coalesce_ms), (300, 150));
+    assert!(!view.reasoning && view.elide_tools && !view.background);
+}
+
+#[test]
+fn a_coalescing_window_past_the_maximum_is_refused() {
+    let query: WsQuery = parse("coalesceMs=2001").expect("it reads as a number");
+    assert!(query.validate().is_err());
+}
+
 // Turns
 
 #[test]

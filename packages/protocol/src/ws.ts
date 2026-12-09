@@ -39,6 +39,7 @@ import {
   ToolRiskSchema,
 } from './tools.js';
 import {
+  ClipSchema,
   DeliveredSchema,
   FilePartSchema,
   ImagePartSchema,
@@ -173,6 +174,72 @@ export const ResumeSessionMessageSchema = z.object({
   type: z.literal('session.resume'),
   sessionKey: z.string().min(1),
   lastSeq: z.number().int().nonnegative(),
+  /**
+   * The epoch `lastSeq` was counted in, from `connected`, `session.replay` or
+   * `socket.synced`. A server that has since rebuilt the session's state counts
+   * from zero again, so a different epoch is a gap whatever the numbers say.
+   */
+  epoch: z.string().min(1).optional(),
+});
+
+/** The longest `clipChars` a socket may ask for. */
+export const MAX_CLIP_CHARS = 1_048_576;
+
+/** The longest coalescing window a socket may ask for, in milliseconds. */
+export const MAX_COALESCE_MS = 2_000;
+
+/** How a socket is sent a subagent's run. */
+export const SubagentViewSchema = z.enum([
+  /** Every event, deltas included. */
+  'full',
+  /** Its turn, tool calls, results, approvals and errors; no deltas. */
+  'summary',
+]);
+export type SubagentView = z.infer<typeof SubagentViewSchema>;
+
+/**
+ * What one socket is sent, for a client with little memory or a slow link.
+ *
+ * Set on the upgrade (`/ws?clipChars=…`) and changed with `socket.configure`.
+ * Every field defaults to what a browser gets, and a socket that names none
+ * is sent exactly what a browser is. A view never renumbers: the frames a
+ * socket gets are a subset of the session's, under their own `seq`.
+ */
+export const SocketViewSchema = z.object({
+  /**
+   * Strings longer than this, in UTF-16 units, keep their head and tail and
+   * are listed in the frame's `clipped`. 0 clips nothing.
+   */
+  clipChars: z.number().int().nonnegative().max(MAX_CLIP_CHARS).default(0),
+  /** Adjacent deltas of one stream are merged for this long. 0 sends each. */
+  coalesceMs: z.number().int().nonnegative().max(MAX_COALESCE_MS).default(0),
+  /** Whether `reasoning.delta` is sent. */
+  reasoning: z.boolean().default(true),
+  subagents: SubagentViewSchema.default('full'),
+  /**
+   * Only what changes state: acks, turn boundaries, approvals, status, errors,
+   * notifications and the `session.*` frames. For an app that is not on
+   * screen. A cursor collected in the background does not account for the
+   * deltas it skipped, so resume from `lastSeq: 0` after one.
+   */
+  background: z.boolean().default(false),
+  /** `tools.changed` without its definitions; read `GET /api/tools`. */
+  elideTools: z.boolean().default(false),
+});
+export type SocketView = z.infer<typeof SocketViewSchema>;
+
+/**
+ * Changes this socket's view. Each field present replaces the current one;
+ * the rest stay. Answered with `socket.synced`.
+ */
+export const ConfigureSocketMessageSchema = z.object({
+  type: z.literal('socket.configure'),
+  clipChars: z.number().int().nonnegative().max(MAX_CLIP_CHARS).optional(),
+  coalesceMs: z.number().int().nonnegative().max(MAX_COALESCE_MS).optional(),
+  reasoning: z.boolean().optional(),
+  subagents: SubagentViewSchema.optional(),
+  background: z.boolean().optional(),
+  elideTools: z.boolean().optional(),
 });
 
 /** Answer to a `tool.approvalRequest`. */
@@ -285,6 +352,7 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   SteerMessageSchema,
   CompactSessionMessageSchema,
   StopJobMessageSchema,
+  ConfigureSocketMessageSchema,
 ]);
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 
@@ -300,6 +368,8 @@ export const ConnectedEventSchema = z.object({
   serverTimeMs: z.number().int().nonnegative(),
   /** Last `seq` the server has emitted, so a fresh client knows where it is. */
   lastSeq: seq,
+  /** What `lastSeq` is counted in. See `session.resume`. */
+  epoch: z.string().min(1),
   /**
    * The workspace this connection landed in.
    *
@@ -310,6 +380,8 @@ export const ConnectedEventSchema = z.object({
    * keeps the user's own choice.
    */
   workspaceId: z.string().min(1).optional(),
+  /** The view this socket was given, when it asked for one. */
+  view: SocketViewSchema.optional(),
 });
 
 export const PongEventSchema = z.object({
@@ -413,6 +485,8 @@ export const TurnStartEventSchema = z.object({
    * turn's question is drawn by the tab that asked it.
    */
   posted: PostedSchema.optional(),
+  /** Strings shortened for this socket. See `SocketView.clipChars`. */
+  clipped: z.array(ClipSchema).optional(),
 });
 
 /** A chunk of the assistant's answer. Clients append; the server never resends. */
@@ -440,6 +514,8 @@ export const ToolCallEventSchema = z.object({
   /** Parsed args when valid JSON; the raw string otherwise. */
   args: z.unknown(),
   risk: ToolRiskSchema,
+  /** Strings shortened for this socket. See `SocketView.clipChars`. */
+  clipped: z.array(ClipSchema).optional(),
 });
 
 /**
@@ -464,6 +540,8 @@ export const ToolResultEventSchema = z.object({
   content: z.string(),
   truncated: z.boolean().default(false),
   durationMs: z.number().int().nonnegative(),
+  /** Strings shortened for this socket. See `SocketView.clipChars`. */
+  clipped: z.array(ClipSchema).optional(),
 });
 
 /** Blocks the call until a matching `tool.approve` arrives or the policy times out. */
@@ -478,6 +556,8 @@ export const ToolApprovalRequestEventSchema = z.object({
   expiresAtMs: z.number().int().nonnegative(),
   /** What the command rules made of the call, for a tool that has them. */
   command: CommandPolicySchema.optional(),
+  /** Strings shortened for this socket. See `SocketView.clipChars`. */
+  clipped: z.array(ClipSchema).optional(),
 });
 
 /**
@@ -776,6 +856,8 @@ export const SessionReplayEventSchema = z.object({
   sessionKey: z.string().min(1),
   complete: z.boolean().default(true),
   resumingTurnId: z.string().min(1).optional(),
+  /** What this session's `seq` is counted in. See `session.resume`. */
+  epoch: z.string().min(1),
 });
 
 /**
@@ -820,6 +902,8 @@ export const NotificationEventSchema = z.object({
   sessionKey: z.string().optional(),
   /** Set when raised by an automation run. */
   jobId: z.string().optional(),
+  /** Strings shortened for this socket. See `SocketView.clipChars`. */
+  clipped: z.array(ClipSchema).optional(),
 });
 
 /** A tool call parked until somebody answers it. */
@@ -849,6 +933,8 @@ export const ToolsChangedEventSchema = z.object({
   type: z.literal('tools.changed'),
   seq,
   tools: z.array(ToolDefinitionSchema),
+  /** The socket asked for no definitions, so `tools` is empty. */
+  elided: z.boolean().optional(),
 });
 
 /** Mid-turn steering echoed back so every tab shows what was injected. */
@@ -867,6 +953,23 @@ export const SteerEventSchema = z.object({
   clientMessageId: z.string().optional(),
   /** Set when the server posted this as a result, not a person typing it. */
   from: DeliveredSchema.optional(),
+  /** Strings shortened for this socket. See `SocketView.clipChars`. */
+  clipped: z.array(ClipSchema).optional(),
+});
+
+/**
+ * Where a socket stands after `socket.configure`, and the frame that says so.
+ *
+ * Stamped with the session's current `seq`, as `session.replay` is: every
+ * frame the old view let through up to it has been sent, so a client's cursor
+ * may move to it.
+ */
+export const SocketSyncedEventSchema = z.object({
+  type: z.literal('socket.synced'),
+  seq,
+  sessionKey: z.string().min(1),
+  epoch: z.string().min(1),
+  view: SocketViewSchema,
 });
 
 export const ServerMessageSchema = z.discriminatedUnion('type', [
@@ -896,6 +999,7 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
   ApprovalsPendingEventSchema,
   ToolsChangedEventSchema,
   SteerEventSchema,
+  SocketSyncedEventSchema,
 ]);
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;
 export type ServerMessageType = ServerMessage['type'];

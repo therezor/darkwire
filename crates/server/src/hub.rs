@@ -38,7 +38,8 @@
 
 use std::collections::HashMap;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -56,12 +57,13 @@ use darkwire_protocol::tools::ExecRule;
 use darkwire_protocol::uuid::new_uuid;
 use darkwire_protocol::ws::{
     ApprovalsPending, ApprovalsPendingTag, Attachment, ClientMessage, CompactSessionMessage,
-    ConnectedEvent, ConnectedTag, EditMessage, ErrorCode, ErrorEvent, ErrorTag, MessageAck,
-    MessageAckTag, MessageQueued, MessageQueuedTag, Notice, NoticeKind, NoticeTag,
-    NotificationBody, PongEvent, PongTag, ProtocolVersion, RegenerateMessage, Sequenced,
+    ConfigureSocketMessage, ConnectedEvent, ConnectedTag, EditMessage, ErrorCode, ErrorEvent,
+    ErrorTag, MessageAck, MessageAckTag, MessageQueued, MessageQueuedTag, Notice, NoticeKind,
+    NoticeTag, NotificationBody, PongEvent, PongTag, ProtocolVersion, RegenerateMessage, Sequenced,
     ServerMessage, SessionCompacted, SessionCompactedTag, SessionReplay, SessionReplayTag,
     SessionReset, SessionResetTag, SessionStatus, SessionStatusTag, SessionTruncated,
-    SessionTruncatedTag, SteerMessage, ToolsChanged, TurnEnd, TurnEndTag, UserMessageRequest,
+    SessionTruncatedTag, SocketSynced, SocketSyncedTag, SocketView, SteerMessage, ToolsChanged,
+    TurnEnd, TurnEndTag, UserMessageRequest,
 };
 use darkwire_providers::BoxFuture;
 use darkwire_security::random::{OsRandom, RandomSource};
@@ -76,10 +78,13 @@ use crate::approvals::HubApprovalGate;
 use crate::auth_store::Revocation;
 use crate::automation_port::{RootSession, root_session};
 use crate::background::BackgroundJobs;
+use crate::clip::{MIN_CLIP_CHARS, clip_message};
+use crate::coalesce::{Coalescer, mergeable};
 use crate::errors::{code_str, resolve_error};
 use crate::exec_rules::RuleWriter;
 use crate::replay::{MAX_REPLAY_BYTES, ReplayBuffer};
 use crate::turn_log::TurnLog;
+use crate::view::{accepted, admits, admitted, classify};
 use darkwire_core::db::blocking;
 
 /// How full a conversation's window has to be, in percent, before the next
@@ -170,6 +175,17 @@ const NO_MODEL_MESSAGE: &str = "No model is configured. Add a provider and choos
 /// not the last hundred. The bound is what stops a long-lived session
 /// accumulating one entry per message it has ever received.
 const MAX_TRACKED_CLIENT_MESSAGE_IDS: usize = 64;
+
+/// Evicted sessions whose acked ids are kept.
+///
+/// A client that was away while its session was evicted resends its last
+/// message on return, and without these it would run a second time.
+const MAX_EVICTED_ACKS: usize = 256;
+
+/// A frame larger than this many times its socket's clip limit is clipped
+/// again with half the limit. A per-string limit misses a frame made of many
+/// short strings.
+const CLIPPED_FRAME_FACTOR: usize = 8;
 
 // Seams
 
@@ -308,28 +324,88 @@ pub enum Outbound {
 /// budget, so "buffered" means "accepted by the hub and not yet given to the
 /// socket" — which is the quantity that grows without bound when a client stops
 /// draining, and the only one the hub can measure on its own.
+///
+/// A socket that coalesces deltas has them merged here, on the transport's
+/// task and off the hub's lock. Everything this holds lives in `self`, so the
+/// future [`OutboundStream::next`] returns can be dropped at any await, as a
+/// `select!` does, and nothing is lost.
 #[derive(Debug)]
 pub struct OutboundStream {
     rx: mpsc::UnboundedReceiver<Queued>,
     buffered: Arc<AtomicUsize>,
     replayed: Arc<AtomicUsize>,
+    coalescer: Coalescer,
+    /// Taken off the queue and not yet handed over, in order.
+    ready: VecDeque<Outbound>,
 }
 
 impl OutboundStream {
     /// The next instruction, or `None` once the hub has detached.
     pub async fn next(&mut self) -> Option<Outbound> {
-        let (outbound, bytes, budget) = self.rx.recv().await?;
-        let counter = match budget {
-            Budget::Live => &self.buffered,
-            Budget::Replay => &self.replayed,
-        };
-        counter.fetch_sub(bytes, Ordering::Relaxed);
-        Some(outbound)
+        loop {
+            if let Some(outbound) = self.ready.pop_front() {
+                return Some(outbound);
+            }
+            let queued = match self.coalescer.deadline() {
+                None => self.rx.recv().await,
+                Some(deadline) => tokio::select! {
+                    queued = self.rx.recv() => queued,
+                    () = tokio::time::sleep_until(deadline) => {
+                        let due = self.coalescer.due(tokio::time::Instant::now());
+                        self.ready.extend(due.as_ref().and_then(encode).map(Outbound::Text));
+                        continue;
+                    }
+                },
+            };
+            let Some((item, bytes, budget)) = queued else {
+                // The hub let go. What is held still goes, then nothing.
+                let held = self.coalescer.flush();
+                return held.as_ref().and_then(encode).map(Outbound::Text);
+            };
+            let counter = match budget {
+                Budget::Live => &self.buffered,
+                Budget::Replay => &self.replayed,
+            };
+            counter.fetch_sub(bytes, Ordering::Relaxed);
+            let mut out = Vec::new();
+            match item {
+                Item::Out(outbound) => {
+                    out.extend(self.coalescer.flush());
+                    self.ready
+                        .extend(out.iter().filter_map(encode).map(Outbound::Text));
+                    self.ready.push_back(outbound);
+                    continue;
+                }
+                Item::Delta(message) => {
+                    self.coalescer
+                        .delta(*message, tokio::time::Instant::now(), &mut out);
+                }
+                Item::Window(window) => self.coalescer.set_window(window),
+            }
+            self.ready
+                .extend(out.iter().filter_map(encode).map(Outbound::Text));
+        }
     }
 }
 
 /// One instruction, and what it was charged to.
-type Queued = (Outbound, usize, Budget);
+type Queued = (Item, usize, Budget);
+
+/// What the hub queues for a connection.
+#[derive(Debug)]
+enum Item {
+    /// Handed over as it is.
+    Out(Outbound),
+    /// A delta, for a socket that may merge it with the next.
+    Delta(Box<ServerMessage>),
+    /// The socket's coalescing window changed.
+    Window(Option<Duration>),
+}
+
+/// How long a view holds a run of deltas, if it holds them at all.
+fn window(view: &SocketView) -> Option<Duration> {
+    (view.coalesce_ms > 0).then(|| Duration::from_millis(view.coalesce_ms))
+}
 
 /// One inbound frame, in whichever shape the transport has it.
 #[derive(Debug, Clone)]
@@ -443,6 +519,58 @@ struct Connection {
     /// The transport closed it. Frames it sent before that still run as this
     /// connection, and nothing is delivered to it or attached for it.
     closing: bool,
+    /// What it asked to be sent. `None` is everything, as a browser gets.
+    view: Option<ViewState>,
+}
+
+/// A socket's view, and what it was last told.
+struct ViewState {
+    view: SocketView,
+    /// The last `session.status` and `approvals.pending` it was sent. Each
+    /// carries the whole state, so an identical repeat tells the client
+    /// nothing, and every resume by any tab sends both to every tab.
+    last_status: Option<SessionStatus>,
+    last_approvals: Option<ApprovalsPending>,
+}
+
+impl ViewState {
+    fn new(view: SocketView) -> ViewState {
+        ViewState {
+            view,
+            last_status: None,
+            last_approvals: None,
+        }
+    }
+
+    /// Whether `message` goes to this socket. Records a status or approvals
+    /// list that does.
+    fn admits(&mut self, message: &ServerMessage) -> bool {
+        if !admits(&self.view, classify(message)) {
+            return false;
+        }
+        match message {
+            ServerMessage::SessionStatus(status) => {
+                if self.last_status.as_ref() == Some(&status.event) {
+                    return false;
+                }
+                self.last_status = Some(status.event.clone());
+            }
+            ServerMessage::ApprovalsPending(pending) => {
+                if self.last_approvals.as_ref() == Some(&pending.event) {
+                    return false;
+                }
+                self.last_approvals = Some(pending.event.clone());
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// Forgets what it was told, for a client that is rebuilding its state.
+    fn forget(&mut self) {
+        self.last_status = None;
+        self.last_approvals = None;
+    }
 }
 
 impl Connection {
@@ -498,6 +626,9 @@ struct SessionState {
     /// Last `seq` emitted. Monotonic for the session's lifetime in this
     /// process.
     seq: u64,
+    /// Names this state, so a client can tell its `seq` from the one a state
+    /// made again after an eviction or a restart counts, which starts at zero.
+    epoch: String,
     ring: ReplayBuffer,
     /// The turn that is running, kept whole — the ring answers across turns,
     /// this answers within one. See [`crate::turn_log`] for why one structure
@@ -524,6 +655,8 @@ struct SessionState {
 struct HubInner {
     sessions: LruCache<String, SessionState>,
     connections: HashMap<String, Connection>,
+    /// The acked ids of evicted sessions, given back if one is made again.
+    evicted_acks: LruCache<String, IndexMap<String, String>>,
 }
 
 // Options
@@ -578,6 +711,8 @@ pub struct ConnectOptions {
     /// [`CLOSE_SIGNED_OUT`]. `None` is a connection no login stands behind:
     /// authentication is off, or it is the scheduler's or a channel's.
     pub auth_session: Option<Login>,
+    /// What this connection is sent. `None` is every frame, as a browser gets.
+    pub view: Option<SocketView>,
 }
 
 /// The login session behind a connection, and when it lapses.
@@ -681,6 +816,9 @@ pub struct SessionHub {
     steering: Arc<SteeringQueue>,
     expiry: ExpiryWatch,
     jobs: Option<BackgroundJobs>,
+    /// Minted once per process, so no epoch repeats across a restart.
+    boot: String,
+    epochs: AtomicU64,
 }
 
 /// The one timer that closes sockets whose login lapsed.
@@ -831,6 +969,9 @@ impl SessionHub {
                 // in which entry goes.
                 sessions: LruCache::unbounded(),
                 connections: HashMap::new(),
+                evicted_acks: LruCache::new(
+                    NonZeroUsize::new(MAX_EVICTED_ACKS).unwrap_or(NonZeroUsize::MIN),
+                ),
             }),
             replay_buffer_size: options.replay_frames.unwrap_or(DEFAULT_REPLAY_FRAMES),
             turn_log_max_bytes: options.turn_log_bytes.unwrap_or(DEFAULT_TURN_LOG_BYTES),
@@ -846,6 +987,8 @@ impl SessionHub {
             steering: options.steering,
             expiry: ExpiryWatch::default(),
             jobs: options.jobs,
+            boot: boot_id(),
+            epochs: AtomicU64::new(0),
         });
         if let Some(jobs) = &hub.jobs {
             jobs.attach(&hub);
@@ -1101,6 +1244,8 @@ impl SessionHub {
             options.session_key.unwrap_or_else(|| (self.new_id)()),
         ));
         let signed_in = options.auth_session.is_some();
+        let view = options.view.map(accepted);
+        let coalescing = view.as_ref().and_then(window);
 
         let max_buffered_bytes = options
             .max_buffered_bytes
@@ -1127,6 +1272,7 @@ impl SessionHub {
             unattended: options.unattended,
             login: options.auth_session,
             closing: false,
+            view: view.map(ViewState::new),
         };
         self.inner.lock().connections.insert(id.clone(), connection);
         if signed_in {
@@ -1152,6 +1298,8 @@ impl SessionHub {
                 rx,
                 buffered,
                 replayed,
+                coalescer: Coalescer::new(coalescing),
+                ready: VecDeque::new(),
             },
         )
     }
@@ -1200,15 +1348,16 @@ impl SessionHub {
         // for: the switcher keeps the user's own choice until there is one.
         let workspace_id = stored.or_else(|| connection.workspace_id.clone());
         let attach = !connection.awaits_resume;
+        let view = connection.view.as_ref().map(|state| state.view);
         self.session(&mut inner, &key);
-        let last_seq = match inner.sessions.get_mut(&key) {
+        let (last_seq, epoch) = match inner.sessions.get_mut(&key) {
             Some(state) => {
                 if attach {
                     state.clients.push(id.to_owned());
                 }
-                state.seq
+                (state.seq, state.epoch.clone())
             }
-            None => 0,
+            None => (0, self.next_epoch()),
         };
         tracing::debug!(connection_id = %id, session_key = %key, "hub connection greeted");
         // A turn already running is the one thing the handshake cannot say. A
@@ -1240,7 +1389,9 @@ impl SessionHub {
                 session_key: key,
                 server_time_ms: u64::try_from(self.clock.now_ms()).unwrap_or(0),
                 last_seq,
+                epoch,
                 workspace_id,
+                view,
             }),
         );
         if let Some(status) = running {
@@ -1399,14 +1550,15 @@ impl SessionHub {
     /// `session.reset` rather than a status: a transcript that is now empty is
     /// not something `busy` and `queue_depth` can express, and every client
     /// already knows what the event means.
+    ///
+    /// Emitted with no tab attached too. The ring still holds the cleared
+    /// turns, and a tab that reconnects later would otherwise be told it
+    /// missed nothing and keep showing them.
     pub fn session_cleared(&self, session_key: &str) {
         let mut inner = self.inner.lock();
         let Some(state) = inner.sessions.get_mut(session_key) else {
             return;
         };
-        if state.clients.is_empty() {
-            return;
-        }
         // Before the event, so a resume racing it cannot be handed the frames of
         // a turn whose conversation no longer exists.
         state.turn_log.clear();
@@ -1504,9 +1656,15 @@ impl SessionHub {
                 self.move_to(connection_id, &message.session_key).await;
             }
             ClientMessage::ResumeSession(message) => {
-                self.resume(connection_id, &message.session_key, message.last_seq)
-                    .await;
+                self.resume(
+                    connection_id,
+                    &message.session_key,
+                    message.last_seq,
+                    message.epoch.as_deref(),
+                )
+                .await;
             }
+            ClientMessage::ConfigureSocket(message) => self.configure(connection_id, &message),
             ClientMessage::ToolApprove(message) => {
                 // The frame names no session, so the sender's own decides
                 // which conversation's call it answers.
@@ -2727,17 +2885,19 @@ impl SessionHub {
         if inner.sessions.get_mut(key).is_some() {
             return;
         }
+        let acked = inner.evicted_acks.pop(key).unwrap_or_default();
         inner.sessions.put(
             key.to_owned(),
             SessionState {
                 key: key.to_owned(),
                 seq: 0,
+                epoch: self.next_epoch(),
                 ring: ReplayBuffer::new(self.replay_buffer_size, MAX_REPLAY_BYTES),
                 turn_log: TurnLog::new(self.turn_log_max_bytes),
                 clients: Vec::new(),
                 queue: VecDeque::new(),
                 running: None,
-                acked: IndexMap::new(),
+                acked,
                 rewinding: false,
                 compacting: None,
                 usage: None,
@@ -2775,7 +2935,11 @@ impl SessionHub {
             let Some(victim) = victim else {
                 return;
             };
-            inner.sessions.pop(&victim);
+            if let Some(state) = inner.sessions.pop(&victim)
+                && !state.acked.is_empty()
+            {
+                inner.evicted_acks.put(victim.clone(), state.acked);
+            }
             self.approvals.clear_session(&victim);
             tracing::debug!(session_key = %victim, "evicted idle session state");
         }
@@ -2790,6 +2954,7 @@ impl SessionHub {
             let mut inner = self.inner.lock();
             self.session(&mut inner, session_key);
             inner.attach(connection_id, session_key);
+            inner.forget_told(connection_id);
         }
         self.announce_status(session_key).await;
         self.announce_approvals(session_key);
@@ -2809,24 +2974,55 @@ impl SessionHub {
     /// not finished. A log that overran its budget holds a middle, and a middle
     /// over a stored history would render a turn that began halfway through,
     /// so then nothing follows.
-    async fn resume(self: &Arc<Self>, connection_id: &str, session_key: &str, last_seq: u64) {
+    ///
+    /// A socket with a view is covered when every frame it would be sent is
+    /// still held, and is sent those only. One in the background is never sent
+    /// the running turn's log: it would drop most of it.
+    async fn resume(
+        self: &Arc<Self>,
+        connection_id: &str,
+        session_key: &str,
+        last_seq: u64,
+        epoch: Option<&str>,
+    ) {
         {
             let mut inner = self.inner.lock();
             self.session(&mut inner, session_key);
             inner.attach(connection_id, session_key);
+            inner.forget_told(connection_id);
+            let view = inner
+                .connections
+                .get(connection_id)
+                .and_then(|connection| connection.view.as_ref())
+                .map(|state| state.view);
             let Some(state) = inner.sessions.peek(session_key) else {
                 return;
             };
-            let complete = last_seq > 0 && state.ring.covers(last_seq);
-            let resuming = if complete || !state.turn_log.complete() {
+            let same_epoch = epoch.is_none_or(|epoch| epoch == state.epoch);
+            let complete = last_seq > 0
+                && same_epoch
+                && match &view {
+                    None => state.ring.covers(last_seq),
+                    Some(view) => state.ring.covers_for(last_seq, admitted(view)),
+                };
+            let background = view.is_some_and(|view| view.background);
+            let resuming = if complete || background || !state.turn_log.complete() {
                 None
             } else {
                 state.turn_log.open_turn_id().map(str::to_owned)
             };
+            let wanted =
+                |frame: &ServerMessage| view.is_none_or(|view| admits(&view, classify(frame)));
             let frames: Vec<ServerMessage> = if complete {
-                state.ring.after(last_seq).messages
+                state.ring.after_matching(last_seq, wanted)
             } else if resuming.is_some() {
-                state.turn_log.frames().to_vec()
+                state
+                    .turn_log
+                    .frames()
+                    .iter()
+                    .filter(|frame| wanted(frame))
+                    .cloned()
+                    .collect()
             } else {
                 Vec::new()
             };
@@ -2837,6 +3033,7 @@ impl SessionHub {
                 session_key: session_key.to_owned(),
                 complete,
                 resuming_turn_id: resuming.clone(),
+                epoch: state.epoch.clone(),
             })
             .sequenced(state.seq);
             if !complete {
@@ -2845,12 +3042,8 @@ impl SessionHub {
             // Re-sends, not new events: the same frames with the same `seq`.
             // Not counted against the live budget, which one replay may
             // legitimately exceed.
-            let texts: Vec<Arc<str>> = std::iter::once(replay)
-                .chain(frames)
-                .filter_map(|frame| encode(&frame))
-                .collect();
-            for text in texts {
-                inner.send_text(connection_id, text, Budget::Replay);
+            for frame in std::iter::once(replay).chain(frames) {
+                inner.send_viewed(connection_id, &mut Encoded::new(&frame), Budget::Replay);
             }
         }
         self.announce_status(session_key).await;
@@ -2899,6 +3092,61 @@ impl SessionHub {
             .ok()
             .flatten()
             .map(|record| record.workspace_id)
+    }
+
+    /// Changes what a socket is sent, and says where its session stood when
+    /// the change took effect.
+    ///
+    /// Under the hub's lock, so every frame up to the `socket.synced` went out
+    /// under the old view and every frame after it under the new one.
+    fn configure(&self, connection_id: &str, patch: &ConfigureSocketMessage) {
+        let mut inner = self.inner.lock();
+        let Some(key) = inner
+            .connections
+            .get(connection_id)
+            .filter(|connection| !connection.closing)
+            .map(Connection::session_key)
+        else {
+            return;
+        };
+        self.session(&mut inner, &key);
+        let Some(connection) = inner.connections.get_mut(connection_id) else {
+            return;
+        };
+        let current = connection
+            .view
+            .as_ref()
+            .map_or_else(SocketView::default, |state| state.view);
+        let view = accepted(current.patched(patch));
+        match connection.view.as_mut() {
+            Some(state) => state.view = view,
+            None => connection.view = Some(ViewState::new(view)),
+        }
+        if window(&current) != window(&view) {
+            inner.enqueue(connection_id, Item::Window(window(&view)), 0, Budget::Live);
+        }
+        let Some(state) = inner.sessions.peek(&key) else {
+            return;
+        };
+        let synced = ServerMessage::SocketSynced(Sequenced {
+            seq: state.seq,
+            event: SocketSynced {
+                tag: SocketSyncedTag,
+                session_key: key.clone(),
+                epoch: state.epoch.clone(),
+                view,
+            },
+        });
+        inner.deliver(connection_id, &synced);
+    }
+
+    /// A name for a session state no other state in any process has had.
+    fn next_epoch(&self) -> String {
+        format!(
+            "{}.{}",
+            self.boot,
+            self.epochs.fetch_add(1, Ordering::Relaxed)
+        )
     }
 
     // Outbound
@@ -3033,15 +3281,30 @@ impl HubInner {
         };
         state.seq += 1;
         let message = event.sequenced(state.seq);
-        state.turn_log.push(&message);
-        if let ServerMessage::ContextUsage(usage) = &message {
+        Self::account(state, &message);
+        let Some(text) = encode(&message) else {
+            return;
+        };
+        let bytes = text.len();
+        // Sent before the ring takes it: a view needs the frame, not only its
+        // bytes. Nothing can resume in between, since the lock is held.
+        self.send_to_session(session_key, &mut Encoded::with_text(&message, text));
+        if let Some(state) = self.sessions.peek_mut(session_key) {
+            state.ring.push(message, bytes);
+        }
+    }
+
+    /// What an emitted frame changes in its session's own state.
+    fn account(state: &mut SessionState, message: &ServerMessage) {
+        state.turn_log.push(message);
+        if let ServerMessage::ContextUsage(usage) = message {
             state.usage = Some((
                 usage.event.estimated_tokens,
                 usage.event.context_window_tokens,
             ));
         }
         if let Some(running) = state.running.as_mut() {
-            match &message {
+            match message {
                 // Only a turn that wrote a question moves the boundary here. A
                 // continuation has none, and its boundary was set at the pop.
                 ServerMessage::TurnStart(start) if start.event.turn_id == running.turn_id => {
@@ -3055,28 +3318,67 @@ impl HubInner {
                 _ => {}
             }
         }
-        let Some(text) = encode(&message) else {
-            return;
-        };
-        state.ring.push(message, text.len());
-        self.send_to_session(session_key, &text);
     }
 
     fn broadcast_to_session(&mut self, session_key: &str, message: &ServerMessage) {
-        if let Some(text) = encode(message) {
-            self.send_to_session(session_key, &text);
-        }
+        self.send_to_session(session_key, &mut Encoded::new(message));
     }
 
     /// A copy of the list, because a failing send detaches the connection
     /// mid-loop.
-    fn send_to_session(&mut self, session_key: &str, text: &Arc<str>) {
+    fn send_to_session(&mut self, session_key: &str, frame: &mut Encoded<'_>) {
         let Some(state) = self.sessions.peek(session_key) else {
             return;
         };
         let clients = state.clients.clone();
         for connection_id in clients {
-            self.send_text(&connection_id, Arc::clone(text), Budget::Live);
+            self.send_viewed(&connection_id, frame, Budget::Live);
+        }
+    }
+
+    /// One frame to one connection, as its view has it.
+    fn send_viewed(&mut self, connection_id: &str, frame: &mut Encoded<'_>, budget: Budget) {
+        let Some(connection) = self
+            .connections
+            .get_mut(connection_id)
+            .filter(|connection| !connection.closing)
+        else {
+            return;
+        };
+        let (text, coalescing) = match connection.view.as_mut() {
+            None => (frame.plain(), false),
+            Some(state) => {
+                if !state.admits(frame.message) {
+                    return;
+                }
+                (frame.for_view(&state.view), state.view.coalesce_ms > 0)
+            }
+        };
+        let Some(text) = text else {
+            return;
+        };
+        if coalescing && mergeable(frame.message) {
+            let bytes = text.len();
+            self.enqueue(
+                connection_id,
+                Item::Delta(Box::new(frame.message.clone())),
+                bytes,
+                budget,
+            );
+        } else {
+            self.send_text(connection_id, text, budget);
+        }
+    }
+
+    /// Lets a connection be sent the status and approvals it was last sent
+    /// again, because it is rebuilding what it shows.
+    fn forget_told(&mut self, connection_id: &str) {
+        if let Some(state) = self
+            .connections
+            .get_mut(connection_id)
+            .and_then(|connection| connection.view.as_mut())
+        {
+            state.forget();
         }
     }
 
@@ -3106,12 +3408,22 @@ impl HubInner {
     }
 
     fn deliver(&mut self, connection_id: &str, message: &ServerMessage) {
-        if let Some(text) = encode(message) {
-            self.send_text(connection_id, text, Budget::Live);
-        }
+        self.send_viewed(connection_id, &mut Encoded::new(message), Budget::Live);
     }
 
     fn send_text(&mut self, connection_id: &str, text: Arc<str>, budget: Budget) {
+        let bytes = text.len();
+        self.enqueue(
+            connection_id,
+            Item::Out(Outbound::Text(text)),
+            bytes,
+            budget,
+        );
+    }
+
+    /// Queues one item for a connection, charged `bytes` to `budget`, and
+    /// hangs up on it past the budget.
+    fn enqueue(&mut self, connection_id: &str, item: Item, bytes: usize, budget: Budget) {
         let Some(connection) = self
             .connections
             .get(connection_id)
@@ -3123,7 +3435,6 @@ impl HubInner {
             Budget::Live => (&connection.buffered, connection.max_buffered_bytes),
             Budget::Replay => (&connection.replayed, connection.max_replayed_bytes),
         };
-        let bytes = text.len();
         let buffered = counter.fetch_add(bytes, Ordering::Relaxed) + bytes;
         if buffered > cap {
             tracing::warn!(
@@ -3131,17 +3442,15 @@ impl HubInner {
                 buffered,
                 "connection fell too far behind, closing"
             );
-            let _ = connection
-                .tx
-                .send((Outbound::Close(CLOSE_TRY_AGAIN_LATER), 0, Budget::Live));
+            let _ = connection.tx.send((
+                Item::Out(Outbound::Close(CLOSE_TRY_AGAIN_LATER)),
+                0,
+                Budget::Live,
+            ));
             self.detach(connection_id);
             return;
         }
-        if connection
-            .tx
-            .send((Outbound::Text(text), bytes, budget))
-            .is_err()
-        {
+        if connection.tx.send((item, bytes, budget)).is_err() {
             self.detach(connection_id);
         }
     }
@@ -3149,9 +3458,11 @@ impl HubInner {
     /// Closes a connection with [`CLOSE_SIGNED_OUT`] and drops it.
     fn sign_out(&mut self, connection_id: &str) {
         if let Some(connection) = self.connections.get(connection_id) {
-            let _ = connection
-                .tx
-                .send((Outbound::Close(CLOSE_SIGNED_OUT), 0, Budget::Live));
+            let _ = connection.tx.send((
+                Item::Out(Outbound::Close(CLOSE_SIGNED_OUT)),
+                0,
+                Budget::Live,
+            ));
         }
         self.detach(connection_id);
     }
@@ -3201,6 +3512,116 @@ enum Budget {
     /// A resume. Bounded by the ring and the turn log rather than by the
     /// socket's budget.
     Replay,
+}
+
+/// One frame and its encodings, each made once however many sockets need it.
+struct Encoded<'a> {
+    message: &'a ServerMessage,
+    /// Empty until a socket needs it; `None` inside when it would not encode.
+    plain: std::cell::OnceCell<Option<Arc<str>>>,
+    /// Per clip limit and tool elision.
+    viewed: Vec<(usize, bool, Option<Arc<str>>)>,
+}
+
+impl<'a> Encoded<'a> {
+    fn new(message: &'a ServerMessage) -> Self {
+        Encoded {
+            message,
+            plain: std::cell::OnceCell::new(),
+            viewed: Vec::new(),
+        }
+    }
+
+    fn with_text(message: &'a ServerMessage, text: Arc<str>) -> Self {
+        Encoded {
+            message,
+            plain: std::cell::OnceCell::from(Some(text)),
+            viewed: Vec::new(),
+        }
+    }
+
+    /// The frame as a browser is sent it.
+    fn plain(&mut self) -> Option<Arc<str>> {
+        self.plain.get_or_init(|| encode(self.message)).clone()
+    }
+
+    /// The frame as `view` has it. Shares the plain bytes when the view
+    /// changes nothing.
+    fn for_view(&mut self, view: &SocketView) -> Option<Arc<str>> {
+        let limit = usize::try_from(view.clip_chars).unwrap_or(usize::MAX);
+        let elide = view.elide_tools && matches!(self.message, ServerMessage::ToolsChanged(_));
+        if limit == 0 && !elide {
+            return self.plain();
+        }
+        if let Some((_, _, text)) = self
+            .viewed
+            .iter()
+            .find(|(at, elided, _)| *at == limit && *elided == elide)
+        {
+            return text.clone();
+        }
+        let text = if elide {
+            encode(&without_tools(self.message))
+        } else {
+            self.clipped(limit)
+        };
+        self.viewed.push((limit, elide, text.clone()));
+        text
+    }
+
+    fn clipped(&mut self, limit: usize) -> Option<Arc<str>> {
+        let floor = usize::try_from(MIN_CLIP_CHARS).unwrap_or(usize::MAX);
+        // Only frames carrying free-form JSON can be large through many short
+        // strings; for the rest one pass is the answer.
+        let arguments = matches!(
+            self.message,
+            ServerMessage::ToolCall(_)
+                | ServerMessage::ToolApprovalRequest(_)
+                | ServerMessage::Subagent(_)
+        );
+        let mut limit = limit;
+        loop {
+            let text = match clip_message(self.message, limit) {
+                Some(clipped) => encode(&clipped),
+                None => self.plain(),
+            }?;
+            if !arguments
+                || limit <= floor
+                || text.len() <= limit.saturating_mul(CLIPPED_FRAME_FACTOR)
+            {
+                return Some(text);
+            }
+            limit = (limit / 2).max(floor);
+        }
+    }
+}
+
+/// `tools.changed` with its definitions left out.
+fn without_tools(message: &ServerMessage) -> ServerMessage {
+    match message {
+        ServerMessage::ToolsChanged(changed) => ServerMessage::ToolsChanged(Sequenced {
+            seq: changed.seq,
+            event: ToolsChanged {
+                tag: changed.event.tag,
+                tools: Vec::new(),
+                elided: Some(true),
+            },
+        }),
+        other => other.clone(),
+    }
+}
+
+/// Eight random bytes, as hex. What makes an epoch unique across restarts.
+fn boot_id() -> String {
+    use std::fmt::Write as _;
+    let mut bytes = [0u8; 8];
+    OsRandom.fill(&mut bytes);
+    bytes
+        .iter()
+        .fold(String::with_capacity(16), |mut out, byte| {
+            let _ = write!(out, "{byte:02x}");
+            out
+        })
 }
 
 /// A frame as the transport writes it.

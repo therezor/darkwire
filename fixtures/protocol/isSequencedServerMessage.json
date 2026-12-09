@@ -9,7 +9,8 @@
           "protocolVersion": 2,
           "sessionKey": "s",
           "serverTimeMs": 0,
-          "lastSeq": 0
+          "lastSeq": 0,
+          "epoch": "e"
         }
       },
       "output": false

@@ -189,25 +189,26 @@ with no handler is a type error.
 ## WebSocket
 
 `GET /ws`, authenticated. A plain GET without an upgrade answers `426`. Optional query
-parameters `?session=` and `?agent=`.
+parameters `?session=` and `?agent=`, and the [view](#a-sockets-view) parameters.
 
 `PROTOCOL_VERSION` is `2`, sent in the `connected` frame.
 
 ### Client → server
 
-| Type              | Does                                                                                                       |
-| ----------------- | ---------------------------------------------------------------------------------------------------------- |
-| `ping`            | Answered with `pong`.                                                                                      |
-| `user.message`    | Starts a turn. Content may be text or parts. `workspaceId` creates a session with no row there.            |
-| `turn.steer`      | Guidance for the running turn. Runs as the next turn if that one never reads it.                           |
-| `turn.stop`       | Aborts. With `turnId`, only that turn, and withdrawn if still queued.                                      |
-| `turn.regenerate` | Re-runs from `seq`: a question is asked again; an answer is dropped and the turn continues from before it. |
-| `user.edit`       | Rewrites a user message and re-runs from it.                                                               |
-| `session.new`     | Starts a session.                                                                                          |
-| `session.switch`  | Rebinds this socket.                                                                                       |
-| `session.resume`  | `{ lastSeq }`: attaches the socket and replays what was missed. The first frame of every socket.           |
-| `tool.approve`    | Answers an approval prompt, with a scope and an optional `exec` rule to save.                              |
-| `session.compact` | Summarises the session into a new one, with optional `instructions`. Refused while a turn runs.            |
+| Type               | Does                                                                                                       |
+| ------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `ping`             | Answered with `pong`.                                                                                      |
+| `user.message`     | Starts a turn. Content may be text or parts. `workspaceId` creates a session with no row there.            |
+| `turn.steer`       | Guidance for the running turn. Runs as the next turn if that one never reads it.                           |
+| `turn.stop`        | Aborts. With `turnId`, only that turn, and withdrawn if still queued.                                      |
+| `turn.regenerate`  | Re-runs from `seq`: a question is asked again; an answer is dropped and the turn continues from before it. |
+| `user.edit`        | Rewrites a user message and re-runs from it.                                                               |
+| `session.new`      | Starts a session.                                                                                          |
+| `session.switch`   | Rebinds this socket.                                                                                       |
+| `session.resume`   | `{ lastSeq, epoch? }`: attaches the socket and replays what was missed. The first frame of every socket.   |
+| `tool.approve`     | Answers an approval prompt, with a scope and an optional `exec` rule to save.                              |
+| `session.compact`  | Summarises the session into a new one, with optional `instructions`. Refused while a turn runs.            |
+| `socket.configure` | Changes this socket's [view](#a-sockets-view). Names only the fields it changes.                           |
 
 ### Server → client
 
@@ -233,7 +234,7 @@ parked for another answer. See [Tools & permissions](tools.md#answering).
 Session and connection: `connected` · `pong` · `error` · `message.ack` ·
 `message.queued` · `context.usage` · `session.status` · `session.reset` ·
 `session.replay` · `session.truncated` · `session.compacted` · `notification` ·
-`approvals.pending` · `tools.changed` · `steer`
+`approvals.pending` · `tools.changed` · `steer` · `socket.synced`
 
 `approvals.pending` lists every tool call waiting for an answer, in every session:
 `sessionKey` (the conversation, also for a subagent's call), `callId`, the tool's `name`
@@ -275,6 +276,13 @@ a fresh tab, a reload or a switch, asks with `0`.
 `connected`, `pong` and `error` are the only unsequenced frames; they are addressed to one
 client rather than to the session.
 
+A seq counts within one **epoch**: the life of the session's state in this server. A
+restart, or a session evicted and opened again, starts a new epoch and counts from 0
+again. `connected`, `session.replay` and `socket.synced` carry the current `epoch`. A
+client sends the one its cursor came from on `session.resume`, and a resume from another
+epoch is answered `complete: false`, whatever the numbers say. A resume with no `epoch`
+is taken at its word.
+
 A socket that joins a session while a turn runs also gets that session's `session.status`,
 stamped with the current `seq` rather than a new one, so a fresh tab offers Stop.
 `connected` and `session.status` leave `workspaceId` out for a session that has no row
@@ -309,6 +317,60 @@ is what the fallback path leaves it with.
 
 **The server emits deltas and the client accumulates.** The server never holds a second
 copy of the answer text.
+
+### A socket's view
+
+A small client can ask for fewer and smaller frames. The view is set on the upgrade, as
+query parameters, because a socket that names no session is attached before it sends
+anything. Every field defaults to what a browser is sent, and a browser names none.
+
+| Parameter    | Default | Does                                                                                 |
+| ------------ | ------- | ------------------------------------------------------------------------------------ |
+| `clipChars`  | `0`     | Clips each string past this many UTF-16 units. `0` is off; below 256 counts as 256   |
+| `coalesceMs` | `0`     | Merges a run of deltas into one frame per window, at most 2,000 ms                   |
+| `reasoning`  | `true`  | `false` leaves out `reasoning.delta`, a subagent's included                          |
+| `subagents`  | `full`  | `summary` leaves out a subagent's deltas, and keeps its calls, results and approvals |
+| `background` | `false` | `true` sends only frames that change state: no deltas, calls, results or progress    |
+| `elideTools` | `false` | `true` sends `tools.changed` with an empty `tools` and `elided: true`                |
+
+`connected` echoes the view the server accepted as `view`, after clamping. A client that
+named one and finds no `view` there is on a server that ignored it.
+
+**Clipping keeps the frame's shape.** A long string keeps its head and tail around the
+same `… [K characters truncated] …` marker a tool result uses, and an object keeps every
+key. The frame gains `clipped: [{ path, chars }]`, one JSON Pointer per string cut and its
+length before the cut. A path into `argumentsJson` continues into the JSON that string
+holds. It covers `tool.call`, `tool.approvalRequest`, `tool.result`, `turn.start`'s
+`posted`, `steer`, `notification` bodies, the rows of `session.truncated` and the same
+frames nested in a `subagent.event`. An approval's `command` is never clipped, since it is
+what the user approves. `clipped` is not `truncated`: truncated means the model saw the
+cut too.
+
+**A view never renumbers.** Each frame a socket is sent carries the seq the browser's copy
+has, and a merged delta carries the last seq it covers. A run never merges across a frame
+that was sent between its parts. So a socket's seqs are a subsequence of the session's,
+and a cursor taken from them is a true cursor.
+
+**Background state.** In background a socket is still sent `connected`, `pong`, `error`,
+`message.ack`, `message.queued`, `steer`, `notice`, `turn.start`, `turn.end`, `step.end`,
+`context.usage`, every `session.*` frame, `notification`, `approvals.pending`,
+`tools.changed`, `tool.approvalRequest`, `socket.synced`, and a subagent's approval,
+notice or error. It is not sent `assistant.delta`, `reasoning.delta`, `tool.call`,
+`tool.progress`, `tool.result` or any other subagent frame. A resume from such a socket
+counts as complete when only frames its view leaves out have fallen out of the ring.
+
+`socket.configure` changes the view at a point in the stream. The server answers
+`socket.synced { seq, sessionKey, epoch, view }`: every frame after `seq` follows the new
+view. Leaving background is `socket.configure { background: false }`, then
+`session.resume { lastSeq: 0 }`, which rebuilds a running turn from its log.
+
+**The cursor rule.** A client advances its cursor on the frames it applies and on
+`socket.synced`, not on `session.replay` or the status a greeting carries. A cursor is
+good only under the view it was taken with: after a stretch in background, resume with
+`lastSeq: 0`.
+
+A socket with a view is sent a `session.status` or `approvals.pending` only when it
+differs from the last one it was sent, until it resumes or switches session.
 
 ### Concurrency and backpressure
 

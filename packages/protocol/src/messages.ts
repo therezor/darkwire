@@ -246,6 +246,21 @@ export type ToolMessage = z.infer<typeof ToolMessageSchema>;
  * message is a discriminated union, and `allOf`-ing storage fields onto it
  * would cost the discriminator on both the TS and JSON Schema sides.
  */
+/**
+ * One string a socket or a page shortened for a small client.
+ *
+ * Not `truncated`: the model never saw this cut, and the whole value can be
+ * fetched. `path` is a JSON Pointer from the object that carries the list. A
+ * path that reaches a JSON-encoded string (`argumentsJson`) carries on into its
+ * parsed value.
+ */
+export const ClipSchema = z.object({
+  path: z.string(),
+  /** The length before clipping, in UTF-16 units. */
+  chars: z.number().int().nonnegative(),
+});
+export type Clip = z.infer<typeof ClipSchema>;
+
 export const StoredMessageSchema = z.object({
   id: z.string().min(1),
   sessionKey: z.string().min(1),
@@ -263,6 +278,8 @@ export const StoredMessageSchema = z.object({
   /** Groups every message produced by one user turn, including tool traffic. */
   turnId: z.string().optional(),
   message: ChatMessageSchema,
+  /** Set when a client asked for long strings to be clipped. */
+  clipped: z.array(ClipSchema).optional(),
 });
 export type StoredMessage = z.infer<typeof StoredMessageSchema>;
 

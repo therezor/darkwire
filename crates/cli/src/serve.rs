@@ -435,6 +435,7 @@ impl LateWatch {
             return;
         };
         hub.broadcast(&HubEvent::Notification(NotificationBody {
+            clipped: Vec::new(),
             tag: NotificationTag,
             id: raised.id,
             title: raised.title,
@@ -759,6 +760,7 @@ impl ChannelHub for HubBridge {
     fn connect(&self, options: ChannelHubConnectOptions) -> Arc<dyn ChannelHubConnection> {
         let send = options.send;
         let (client, stream) = self.hub.connect(ConnectOptions {
+            view: None,
             session_key: options.session_key,
             channel: options.channel,
             agent_id: options.agent_id,
@@ -1171,6 +1173,7 @@ fn publish_tool_changes(
     let registry = Arc::clone(runtime.tools());
     let listener = registry.subscribe(coalesce(Arc::new(move || {
         for_tools.broadcast(&HubEvent::ToolsChanged(ToolsChanged {
+            elided: None,
             tag: ToolsChangedTag,
             tools: for_definitions.registered_tools(),
         }));
@@ -1274,6 +1277,7 @@ fn build_scheduler(
         connect: Arc::new(move |options: SchedulerConnectOptions| {
             let send = options.send;
             let (client, stream) = for_connect.connect(ConnectOptions {
+                view: None,
                 session_key: Some(options.session_key),
                 channel: Some(options.channel),
                 agent_id: options.agent_id,
@@ -1290,6 +1294,7 @@ fn build_scheduler(
         broadcast: Arc::new(move |event| {
             for_broadcast.broadcast(&darkwire_server::hub::HubEvent::Notification(
                 NotificationBody {
+                    clipped: Vec::new(),
                     tag: NotificationTag,
                     id: event.id,
                     title: event.title,

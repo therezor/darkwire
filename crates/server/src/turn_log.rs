@@ -199,7 +199,7 @@ fn is_retained(message: &ServerMessage) -> bool {
 }
 
 /// The turn a frame belongs to, for the frames that name one.
-fn turn_id_of(message: &ServerMessage) -> Option<&str> {
+pub(crate) fn turn_id_of(message: &ServerMessage) -> Option<&str> {
     match message {
         ServerMessage::TurnStart(e) => Some(&e.event.turn_id),
         ServerMessage::AssistantDelta(e) => Some(&e.event.turn_id),
@@ -227,7 +227,7 @@ fn turn_id_of(message: &ServerMessage) -> Option<&str> {
 /// Built only when a new entry starts. Every later delta is compared against it
 /// in place, so the per-token path allocates nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum MergeKey {
+pub(crate) enum MergeKey {
     Assistant,
     Reasoning,
     Nested {
@@ -239,7 +239,7 @@ enum MergeKey {
 
 impl MergeKey {
     /// `None` for anything that is not a delta, which never merges.
-    fn of(message: &ServerMessage) -> Option<MergeKey> {
+    pub(crate) fn of(message: &ServerMessage) -> Option<MergeKey> {
         match message {
             ServerMessage::AssistantDelta(_) => Some(MergeKey::Assistant),
             ServerMessage::ReasoningDelta(_) => Some(MergeKey::Reasoning),
@@ -252,7 +252,7 @@ impl MergeKey {
         }
     }
 
-    fn matches(&self, message: &ServerMessage) -> bool {
+    pub(crate) fn matches(&self, message: &ServerMessage) -> bool {
         match (self, message) {
             (MergeKey::Assistant, ServerMessage::AssistantDelta(_))
             | (MergeKey::Reasoning, ServerMessage::ReasoningDelta(_)) => true,
@@ -292,7 +292,7 @@ fn nested_reasoning(event: &NestedAgentEvent) -> Option<bool> {
 /// highest seq it has applied, so an entry that reported the first seq of the
 /// run it merged would leave the cursor behind the frames it had rendered, and
 /// the next resume would re-send text already on screen.
-fn append_delta(previous: &mut ServerMessage, next: &ServerMessage) -> bool {
+pub(crate) fn append_delta(previous: &mut ServerMessage, next: &ServerMessage) -> bool {
     match (previous, next) {
         (ServerMessage::AssistantDelta(before), ServerMessage::AssistantDelta(after)) => {
             before.seq = after.seq;

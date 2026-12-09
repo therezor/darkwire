@@ -67,6 +67,7 @@ class FakeSocket implements SocketLike {
 
 const CONNECTED: ServerMessage = {
   type: 'connected',
+  epoch: 'e.0',
   workspaceId: 'default',
   protocolVersion: 2,
   sessionKey: 'web:1',

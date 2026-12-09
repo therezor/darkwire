@@ -6,6 +6,28 @@ uses [semantic versioning](https://semver.org/spec/v2.0.0.html). There is one ve
 the whole repository, carried by the root `Cargo.toml` and the root `package.json`, which
 a test holds equal; what you install is one binary, `darkwire`.
 
+## [Unreleased]
+
+### Added
+
+- **A socket can ask for a smaller stream.** Query parameters on `/ws` set a view:
+  `clipChars` clips long strings and lists what it cut in `clipped`, `coalesceMs` merges
+  deltas into one frame per window, `reasoning=false` and `subagents=summary` leave out
+  what a small screen does not show, `background=true` sends only frames that change
+  state, and `elideTools=true` leaves the tool list out of `tools.changed`. The new
+  `socket.configure` frame changes the view, and `socket.synced` says from which seq.
+  A browser names none of them and is sent what it was before. See
+  [API](docs/api.md#a-sockets-view).
+- **Epochs.** `connected`, `session.replay` and `socket.synced` carry an `epoch`, and
+  `session.resume` may send it back. A resume from another epoch is a gap, so a session
+  opened again after a restart or an eviction cannot pass off its frames as the ones a
+  client missed. This protects a client that sends `epoch`. The web client does not yet.
+
+### Fixed
+
+- Clearing a conversation with no tab open is no longer undone by the next tab's resume.
+- A message resent after its session was evicted is acked again, not run a second time.
+
 ## [0.7.0]
 
 A command can run in the background and report back when it ends, `/compact` summarises

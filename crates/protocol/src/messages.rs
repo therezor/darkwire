@@ -313,6 +313,23 @@ tagged_union! {
     }
 }
 
+/// One string a socket or a page shortened for a small client.
+///
+/// Not `truncated`: the model never saw this cut, and the whole value can be
+/// fetched. `path` is a JSON Pointer from the object that carries the list. A
+/// path that reaches a JSON-encoded string (`argumentsJson`) carries on into its
+/// parsed value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+#[garde(allow_unvalidated)]
+pub struct Clip {
+    /// Where the string is.
+    pub path: String,
+    /// The length before clipping, in UTF-16 units.
+    #[garde(range(max = MAX_SAFE_INTEGER))]
+    pub chars: u64,
+}
+
 /// A persisted message: the message plus its storage identity.
 ///
 /// An envelope rather than a flattened intersection, because the message is a
@@ -344,6 +361,10 @@ pub struct StoredMessage {
     /// The message itself.
     #[garde(dive)]
     pub message: ChatMessage,
+    /// Set when a client asked for long strings to be clipped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[garde(dive)]
+    pub clipped: Vec<Clip>,
 }
 
 /// Token accounting as reported by the provider.

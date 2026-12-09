@@ -325,6 +325,26 @@ async fn an_empty_agent_parameter_is_refused_too() {
     );
 }
 
+#[tokio::test]
+async fn a_clip_limit_past_the_maximum_is_refused_before_the_upgrade() {
+    let test = start_test_server(TestServerOptions::default()).expect("a test server");
+    let request = Request::builder()
+        .uri("/ws?clipChars=99999999")
+        .header(header::AUTHORIZATION, format!("Bearer {}", test.token))
+        .body(Body::empty())
+        .expect("a well-formed request");
+
+    assert_eq!(
+        test.router
+            .clone()
+            .oneshot(request)
+            .await
+            .expect("the router answered")
+            .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+}
+
 // Over a real socket
 
 #[tokio::test]
@@ -657,4 +677,68 @@ async fn an_origin_named_in_allowed_hosts_opens_the_socket() {
             "{origin}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_socket_that_names_a_view_is_greeted_with_the_one_it_got() {
+    let server = listening(TestServerOptions::default()).await;
+    let token = server.test.token.clone();
+
+    let mut connection = connect(
+        &server,
+        "?clipChars=2048&coalesceMs=150&reasoning=false&subagents=summary&elideTools=true",
+        Some(&token),
+    )
+    .await
+    .expect("the handshake completed");
+    let greeting = connection.next_of("connected").await;
+    assert_eq!(
+        greeting["view"],
+        serde_json::json!({
+            "clipChars": 2048,
+            "coalesceMs": 150,
+            "reasoning": false,
+            "subagents": "summary",
+            "background": false,
+            "elideTools": true,
+        })
+    );
+    assert!(
+        greeting["epoch"]
+            .as_str()
+            .is_some_and(|epoch| !epoch.is_empty())
+    );
+    connection.close().await;
+}
+
+#[tokio::test]
+async fn a_browser_socket_is_greeted_with_no_view() {
+    let server = listening(TestServerOptions::default()).await;
+    let token = server.test.token.clone();
+
+    let mut connection = connect(&server, "", Some(&token))
+        .await
+        .expect("the handshake completed");
+    let greeting = connection.next_of("connected").await;
+    assert!(greeting.get("view").is_none());
+    connection.close().await;
+}
+
+#[tokio::test]
+async fn configure_is_answered_with_where_the_socket_now_stands() {
+    let server = listening(TestServerOptions::default()).await;
+    let token = server.test.token.clone();
+
+    let mut connection = connect(&server, "", Some(&token))
+        .await
+        .expect("the handshake completed");
+    let greeting = connection.next_of("connected").await;
+    connection
+        .send(&serde_json::json!({ "type": "socket.configure", "background": true }))
+        .await;
+    let synced = connection.next_of("socket.synced").await;
+    assert_eq!(synced["view"]["background"], true);
+    assert_eq!(synced["epoch"], greeting["epoch"]);
+    assert_eq!(synced["sessionKey"], greeting["sessionKey"]);
+    connection.close().await;
 }

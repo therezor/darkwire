@@ -20,6 +20,10 @@
 //! cannot express.
 
 use darkwire_core::ids::DEFAULT_WORKSPACE_ID;
+use darkwire_protocol::ws::{
+    ConfigureSocketMessage, ConfigureSocketTag, MAX_CLIP_CHARS, MAX_COALESCE_MS, SocketView,
+    SubagentView,
+};
 use garde::Validate;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -179,6 +183,54 @@ pub struct WsQuery {
     #[serde(default)]
     #[garde(inner(length(min = 1)))]
     pub agent: Option<String>,
+    /// See `SocketView.clipChars`. Naming any view field gives the socket a
+    /// view; naming none sends it every frame, as a browser gets.
+    #[serde(default)]
+    #[garde(inner(range(max = MAX_CLIP_CHARS)))]
+    pub clip_chars: Option<u64>,
+    /// See `SocketView.coalesceMs`.
+    #[serde(default)]
+    #[garde(inner(range(max = MAX_COALESCE_MS)))]
+    pub coalesce_ms: Option<u64>,
+    /// See `SocketView.reasoning`.
+    #[serde(default)]
+    #[garde(skip)]
+    pub reasoning: Option<bool>,
+    /// See `SocketView.subagents`.
+    #[serde(default)]
+    #[garde(skip)]
+    pub subagents: Option<SubagentView>,
+    /// See `SocketView.background`.
+    #[serde(default)]
+    #[garde(skip)]
+    pub background: Option<bool>,
+    /// See `SocketView.elideTools`.
+    #[serde(default)]
+    #[garde(skip)]
+    pub elide_tools: Option<bool>,
+}
+
+impl WsQuery {
+    /// The view this socket asked for, when it named any part of one.
+    pub fn view(&self) -> Option<SocketView> {
+        let named = self.clip_chars.is_some()
+            || self.coalesce_ms.is_some()
+            || self.reasoning.is_some()
+            || self.subagents.is_some()
+            || self.background.is_some()
+            || self.elide_tools.is_some();
+        named.then(|| {
+            SocketView::default().patched(&ConfigureSocketMessage {
+                tag: ConfigureSocketTag,
+                clip_chars: self.clip_chars,
+                coalesce_ms: self.coalesce_ms,
+                reasoning: self.reasoning,
+                subagents: self.subagents,
+                background: self.background,
+                elide_tools: self.elide_tools,
+            })
+        })
+    }
 }
 
 /// A workspace-relative path in a query string.

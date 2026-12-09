@@ -21,11 +21,16 @@
     "resumingTurnId": {
       "type": "string",
       "minLength": 1
+    },
+    "epoch": {
+      "type": "string",
+      "minLength": 1
     }
   },
   "required": [
     "type",
     "seq",
-    "sessionKey"
+    "sessionKey",
+    "epoch"
   ]
 }

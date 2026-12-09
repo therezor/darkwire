@@ -156,6 +156,7 @@ fn turn_start(turn_id: &str) -> ServerMessage {
     ServerMessage::TurnStart(Sequenced {
         seq: 1,
         event: TurnStart {
+            clipped: Vec::new(),
             tag: TurnStartTag,
             agent_id: "default".to_owned(),
             session_key: "session-1".to_owned(),
@@ -410,6 +411,7 @@ impl SchedulerConnection for ScriptedConnection {
             (self.send)(ServerMessage::TurnStart(Sequenced {
                 seq: 1,
                 event: TurnStart {
+                    clipped: Vec::new(),
                     tag: TurnStartTag,
                     agent_id: "default".to_owned(),
                     session_key: self.session_key.clone(),

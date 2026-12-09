@@ -1,0 +1,8 @@
+{
+  "direction": "client",
+  "frame": {
+    "type": "socket.configure",
+    "clipChars": 2048,
+    "background": true
+  }
+}

@@ -50,6 +50,7 @@ const UNREGISTERED: &[&str] = &[
     "ApprovalsPending",
     "ToolsChanged",
     "Steer",
+    "SocketSynced",
     // Inline enums the browser spells as a literal list inside a field.
     "SeccompProfile",
     "NotificationLevel",

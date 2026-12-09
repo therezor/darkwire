@@ -151,6 +151,7 @@ describe('opening', () => {
     socket().onopen?.();
     deliver({
       type: 'connected',
+      epoch: 'e.0',
       workspaceId: 'default',
       protocolVersion: 2,
       sessionKey: 'web:minted',
@@ -195,6 +196,7 @@ describe('switching', () => {
     socket().onopen?.();
     deliver({
       type: 'connected',
+      epoch: 'e.0',
       workspaceId: 'default',
       protocolVersion: 2,
       sessionKey: 'web:minted',
@@ -292,6 +294,7 @@ describe('switching', () => {
 
     deliver({
       type: 'connected',
+      epoch: 'e.0',
       workspaceId: 'default',
       protocolVersion: 2,
       sessionKey: 'web:9',
@@ -708,6 +711,7 @@ describe('a message too large to send', () => {
     open('web:1');
     deliver({
       type: 'connected',
+      epoch: 'e.0',
       workspaceId: 'default',
       protocolVersion: 2,
       sessionKey: 'web:1',
@@ -737,13 +741,19 @@ describe('resuming', () => {
 
     deliver({
       type: 'connected',
+      epoch: 'e.0',
       workspaceId: 'default',
       protocolVersion: 2,
       sessionKey: 'web:1',
       serverTimeMs: Date.now(),
       lastSeq: 0,
     });
-    deliver({ type: 'session.replay', sessionKey: 'web:1', complete: false });
+    deliver({
+      type: 'session.replay',
+      epoch: 'e.0',
+      sessionKey: 'web:1',
+      complete: false,
+    });
 
     // The next resume asks from a seq this server did send.
     expect(useTurnStore.getState().lastSeq).toBe(2);
@@ -760,7 +770,12 @@ describe('resuming', () => {
       iterations: 1,
     });
 
-    deliver({ type: 'session.replay', sessionKey: 'web:1', complete: false });
+    deliver({
+      type: 'session.replay',
+      epoch: 'e.0',
+      sessionKey: 'web:1',
+      complete: false,
+    });
 
     // The finished turn goes: storage brings it back, or does not, if it was
     // cleared while this page was away.

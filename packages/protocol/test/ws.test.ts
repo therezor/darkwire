@@ -4,8 +4,11 @@ import {
   CLOSE_SIGNED_OUT,
   ClientMessageSchema,
   MAX_ATTACHMENTS,
+  MAX_CLIP_CHARS,
+  MAX_COALESCE_MS,
   PROTOCOL_VERSION,
   ServerMessageSchema,
+  SocketViewSchema,
   UNSEQUENCED_SERVER_EVENTS,
   UserMessageRequestSchema,
   isSequencedServerMessage,
@@ -123,6 +126,7 @@ describe('ServerMessageSchema', () => {
   it('pins the version literal on the connected event', () => {
     const base = {
       type: 'connected',
+      epoch: 'e.0',
       sessionKey: 's',
       serverTimeMs: 0,
       lastSeq: 0,
@@ -231,6 +235,7 @@ describe('isSequencedServerMessage', () => {
     const samples: Record<string, unknown> = {
       connected: {
         type: 'connected',
+        epoch: 'e.0',
         protocolVersion: PROTOCOL_VERSION,
         sessionKey: 's',
         serverTimeMs: 0,
@@ -248,6 +253,7 @@ describe('session replay', () => {
   it('reports incomplete when history fell out of the ring buffer', () => {
     const parsed = ServerMessageSchema.parse({
       type: 'session.replay',
+      epoch: 'e.0',
       seq: 9,
       sessionKey: 's',
       complete: false,
@@ -258,6 +264,7 @@ describe('session replay', () => {
   it('defaults to complete', () => {
     const parsed = ServerMessageSchema.parse({
       type: 'session.replay',
+      epoch: 'e.0',
       seq: 9,
       sessionKey: 's',
     });
@@ -268,6 +275,7 @@ describe('session replay', () => {
   it('names the turn whose frames follow and redefine it', () => {
     const parsed = ServerMessageSchema.parse({
       type: 'session.replay',
+      epoch: 'e.0',
       seq: 9,
       sessionKey: 's',
       complete: false,
@@ -498,5 +506,83 @@ describe('context.usage', () => {
     // which is what keeps it out of the client's set of turn-growing events,
     // where a replayed frame onto a finished turn would have to be dropped.
     expect(Object.keys(frame)).not.toContain('turnId');
+  });
+});
+
+describe('the socket view', () => {
+  it('defaults every field to what a browser is sent', () => {
+    expect(SocketViewSchema.parse({})).toEqual({
+      clipChars: 0,
+      coalesceMs: 0,
+      reasoning: true,
+      subagents: 'full',
+      background: false,
+      elideTools: false,
+    });
+  });
+
+  it('refuses a clip limit or a window past its maximum', () => {
+    expect(
+      SocketViewSchema.safeParse({ clipChars: MAX_CLIP_CHARS + 1 }).success,
+    ).toBe(false);
+    expect(
+      SocketViewSchema.safeParse({ coalesceMs: MAX_COALESCE_MS + 1 }).success,
+    ).toBe(false);
+  });
+
+  it('lets configure name only what it changes', () => {
+    const parsed = ClientMessageSchema.parse({
+      type: 'socket.configure',
+      background: true,
+    });
+    expect(parsed).toEqual({ type: 'socket.configure', background: true });
+  });
+
+  it('carries the epoch on a resume, and leaves it optional', () => {
+    const base = { type: 'session.resume', sessionKey: 's', lastSeq: 4 };
+    expect(ClientMessageSchema.parse({ ...base, epoch: 'b.1' })).toMatchObject({
+      epoch: 'b.1',
+    });
+    expect(ClientMessageSchema.parse(base)).not.toHaveProperty('epoch');
+  });
+
+  it('marks socket.synced as a point the cursor may move to', () => {
+    const parsed = ServerMessageSchema.parse({
+      type: 'socket.synced',
+      seq: 12,
+      sessionKey: 's',
+      epoch: 'b.1',
+      view: { background: true },
+    });
+    expect(isSequencedServerMessage(parsed)).toBe(true);
+    expect(parsed).toMatchObject({
+      view: { background: true, reasoning: true },
+    });
+  });
+
+  it('lists what a clipped frame left out', () => {
+    const parsed = ServerMessageSchema.parse({
+      type: 'tool.call',
+      seq: 3,
+      turnId: 't1',
+      callId: 'c1',
+      name: 'write',
+      args: { content: 'head … [100 characters truncated] … tail' },
+      risk: 'write',
+      clipped: [{ path: '/args/content', chars: 140 }],
+    });
+    expect(parsed).toMatchObject({
+      clipped: [{ path: '/args/content', chars: 140 }],
+    });
+  });
+
+  it('says when it left the tool definitions out', () => {
+    const parsed = ServerMessageSchema.parse({
+      type: 'tools.changed',
+      seq: 5,
+      tools: [],
+      elided: true,
+    });
+    expect(parsed).toMatchObject({ elided: true });
   });
 });

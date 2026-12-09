@@ -214,6 +214,10 @@ pub static PROTOCOL_SCHEMAS: &[RegisteredSchema] = &[
         schema: schema_for::<messages::ChatMessage>,
     },
     RegisteredSchema {
+        name: "Clip",
+        schema: schema_for::<messages::Clip>,
+    },
+    RegisteredSchema {
         name: "StoredMessage",
         schema: schema_for::<messages::StoredMessage>,
     },
@@ -572,6 +576,18 @@ pub static PROTOCOL_SCHEMAS: &[RegisteredSchema] = &[
         schema: schema_for::<ws::StopJobMessage>,
     },
     RegisteredSchema {
+        name: "SubagentView",
+        schema: schema_for::<ws::SubagentView>,
+    },
+    RegisteredSchema {
+        name: "SocketView",
+        schema: schema_for::<ws::SocketView>,
+    },
+    RegisteredSchema {
+        name: "ConfigureSocketMessage",
+        schema: schema_for::<ws::ConfigureSocketMessage>,
+    },
+    RegisteredSchema {
         name: "ClientMessage",
         schema: schema_for::<ws::ClientMessage>,
     },
@@ -702,6 +718,10 @@ pub static PROTOCOL_SCHEMAS: &[RegisteredSchema] = &[
     RegisteredSchema {
         name: "SteerEvent",
         schema: schema_for::<ws::SteerEvent>,
+    },
+    RegisteredSchema {
+        name: "SocketSyncedEvent",
+        schema: schema_for::<ws::SocketSyncedEvent>,
     },
     RegisteredSchema {
         name: "ServerMessage",

@@ -118,6 +118,7 @@ async function connect(): Promise<void> {
   instance?.onmessage?.({
     data: JSON.stringify({
       type: 'connected',
+      epoch: 'e.0',
       workspaceId: 'default',
       protocolVersion: 2,
       sessionKey: SESSION,
