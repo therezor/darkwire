@@ -25,8 +25,10 @@
 use std::error::Error as StdError;
 use std::io;
 
-use chrono::{DateTime, NaiveDateTime, Utc};
 use darkwire_core::{ErrorKind, WireError};
+use jiff::Timestamp;
+use jiff::fmt::{rfc2822, strtime};
+use jiff::tz::TimeZone;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -539,21 +541,18 @@ pub fn parse_retry_after(value: Option<&str>, now_ms: i64) -> Option<i64> {
 
 /// The three HTTP-date forms, in the order the RFC lists them.
 fn parse_http_date_ms(text: &str) -> Option<i64> {
-    if let Ok(date) = DateTime::parse_from_rfc2822(text) {
-        return Some(date.timestamp_millis());
+    if let Ok(date) = rfc2822::parse(text) {
+        return Some(date.timestamp().as_millisecond());
     }
     // RFC 850 (`Sunday, 06-Nov-94 08:49:37 GMT`) and asctime
     // (`Sun Nov  6 08:49:37 1994`), both stated in GMT.
     let stripped = text.trim_end_matches(" GMT");
     ["%A, %d-%b-%y %H:%M:%S", "%a %b %e %H:%M:%S %Y"]
         .into_iter()
-        .find_map(|format| NaiveDateTime::parse_from_str(stripped, format).ok())
-        .map(|naive| naive.and_utc().timestamp_millis())
-        .or_else(|| {
-            DateTime::parse_from_rfc3339(text)
-                .ok()
-                .map(|date| date.with_timezone(&Utc).timestamp_millis())
-        })
+        .find_map(|format| strtime::parse(format, stripped).ok()?.to_datetime().ok())
+        .and_then(|wall| TimeZone::UTC.to_timestamp(wall).ok())
+        .or_else(|| text.parse::<Timestamp>().ok())
+        .map(Timestamp::as_millisecond)
 }
 
 /// Where the request was aimed, so the message can name it.

@@ -78,8 +78,6 @@
 
 use std::sync::LazyLock;
 
-use chrono::{DateTime, TimeZone as _, Utc};
-use chrono_tz::Tz;
 use darkwire_protocol::json::js_trim;
 use darkwire_protocol::{
     DEFAULT_LIVE_STATE_TEMPLATE, DEFAULT_SYSTEM_PROMPT_TEMPLATE, DEFAULT_TOOL_SEARCH_PROMPT,
@@ -89,6 +87,8 @@ use darkwire_protocol::{
 use darkwire_providers::BoxFuture;
 use darkwire_security::{tool_output_policy, tool_output_tag};
 use indexmap::IndexMap;
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use regex::{Captures, Regex};
 
 /// What a contributor is told about the session. Stable for its lifetime.
@@ -777,17 +777,14 @@ fn runtime_tool_policy(tools: Option<&PromptTools>, nonce: &str) -> String {
 /// cannot be built fails every turn on that agent, and UTC is a worse answer
 /// than the operator's zone and a far better one than no time at all.
 fn live_time(now_ms: i64, time_zone: &str) -> String {
-    let when: DateTime<Utc> = Utc
-        .timestamp_millis_opt(now_ms)
-        .single()
-        .unwrap_or_default();
-    let iso = when.format("%Y-%m-%dT%H:%M:%SZ").to_string();
-    let local = match time_zone.parse::<Tz>() {
-        Ok(zone) => when
-            .with_timezone(&zone)
-            .format("%A, %-d %B %Y at %H:%M")
+    let when = Timestamp::from_millisecond(now_ms).unwrap_or(Timestamp::UNIX_EPOCH);
+    let iso = when.strftime("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let local = match darkwire_i18n::time_zone(time_zone) {
+        Some(zone) => zone
+            .to_datetime(when)
+            .strftime("%A, %-d %B %Y at %H:%M")
             .to_string(),
-        Err(_) => when.format("%Y-%m-%d %H:%M").to_string(),
+        None => when.strftime("%Y-%m-%d %H:%M").to_string(),
     };
     // No `Current time:` label — that belongs to the template, which an
     // operator may reword. This returns the value the template names.
@@ -796,7 +793,9 @@ fn live_time(now_ms: i64, time_zone: &str) -> String {
 
 /// The zone the prompt's clock is printed in when nobody named one.
 fn host_time_zone() -> String {
-    iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".to_owned())
+    TimeZone::system()
+        .iana_name()
+        .map_or_else(|| "UTC".to_owned(), str::to_owned)
 }
 
 /// The live-state values, which both halves of the prompt describe identically.

@@ -24,14 +24,38 @@
 
 use std::str::FromStr;
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
-use chrono_tz::Tz;
+use jiff::Timestamp;
+use jiff::civil::{Date, DateTime, Time};
+use jiff::tz::{AmbiguousOffset, TimeZone};
+
+/// The zone this IANA name names, spelt exactly as the database spells it.
+///
+/// The database lookup itself ignores case. A name that only matches when
+/// folded is refused, so a config value means one zone however it is compared.
+#[must_use]
+pub fn time_zone(name: &str) -> Option<TimeZone> {
+    TimeZone::get(name)
+        .ok()
+        .filter(|zone| zone.iana_name() == Some(name))
+}
 
 /// Whether the zone database knows this name. Case-sensitive, as the IANA names
 /// are. Cheap enough to call before trusting a config value.
 #[must_use]
 pub fn is_valid_time_zone(time_zone: &str) -> bool {
-    Tz::from_str(time_zone).is_ok()
+    self::time_zone(time_zone).is_some()
+}
+
+/// The instant at which `zone`'s wall clock reads `wall`, or `None` when the
+/// zone skipped that reading. A reading that happened twice is the earlier one.
+fn earliest_instant(zone: &TimeZone, wall: DateTime) -> Option<Timestamp> {
+    let ambiguous = zone.to_ambiguous_timestamp(wall);
+    match ambiguous.offset() {
+        AmbiguousOffset::Gap { .. } => None,
+        AmbiguousOffset::Unambiguous { .. } | AmbiguousOffset::Fold { .. } => {
+            ambiguous.earlier().ok()
+        }
+    }
 }
 
 /// An instant as the `YYYY-MM-DDTHH:mm` a `datetime-local` input wants, read in
@@ -42,15 +66,14 @@ pub fn is_valid_time_zone(time_zone: &str) -> bool {
 /// value should be blank rather than garbage.
 #[must_use]
 pub fn zoned_input_value(at_ms: i64, time_zone: &str) -> String {
-    let Ok(zone) = Tz::from_str(time_zone) else {
+    let Some(zone) = self::time_zone(time_zone) else {
         return String::new();
     };
-    let Some(instant) = DateTime::from_timestamp_millis(at_ms) else {
+    let Ok(instant) = Timestamp::from_millisecond(at_ms) else {
         return String::new();
     };
-    instant
-        .with_timezone(&zone)
-        .format("%Y-%m-%dT%H:%M")
+    zone.to_datetime(instant)
+        .strftime("%Y-%m-%dT%H:%M")
         .to_string()
 }
 
@@ -67,12 +90,9 @@ pub fn zoned_input_value(at_ms: i64, time_zone: &str) -> String {
 /// schedule is minute-resolution.
 #[must_use]
 pub fn instant_from_zoned_input(value: &str, time_zone: &str) -> Option<i64> {
-    let zone = Tz::from_str(time_zone).ok()?;
+    let zone = self::time_zone(time_zone)?;
     let wall_clock = parse_wall_clock(value.trim())?;
-    // `earliest` is the fall-back rule: of two instants that read as this wall
-    // clock, the first. A skipped time yields nothing at all.
-    let instant = zone.from_local_datetime(&wall_clock).earliest()?;
-    Some(instant.timestamp_millis())
+    earliest_instant(&zone, wall_clock).map(Timestamp::as_millisecond)
 }
 
 /// The leading `YYYY-MM-DDTHH:mm` of a value, as a naive date-time.
@@ -81,7 +101,7 @@ pub fn instant_from_zoned_input(value: &str, time_zone: &str) -> Option<i64> {
 /// is refused as a month and a day rather than overflowing into a real date the
 /// operator did not type; the calendar constructors reject what the digits
 /// alone cannot.
-fn parse_wall_clock(value: &str) -> Option<NaiveDateTime> {
+fn parse_wall_clock(value: &str) -> Option<DateTime> {
     let bytes = value.as_bytes();
     if bytes.len() < 16
         || bytes[4] != b'-'
@@ -96,9 +116,9 @@ fn parse_wall_clock(value: &str) -> Option<NaiveDateTime> {
     let day = field(value, 8..10)?;
     let hour = field(value, 11..13)?;
     let minute = field(value, 14..16)?;
-    let date = NaiveDate::from_ymd_opt(year, month, day)?;
-    let time = NaiveTime::from_hms_opt(hour, minute, 0)?;
-    Some(NaiveDateTime::new(date, time))
+    let date = Date::new(year, month, day).ok()?;
+    let time = Time::new(hour, minute, 0, 0).ok()?;
+    Some(date.to_datetime(time))
 }
 
 /// A run of ASCII digits at `range`, or `None` when anything else is there.

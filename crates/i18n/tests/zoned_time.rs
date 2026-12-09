@@ -4,17 +4,15 @@
 //! purpose. The two implementations do not share code, so what keeps them honest
 //! is that they are held to the same answers.
 
-use chrono::DateTime;
-use darkwire_i18n::{instant_from_zoned_input, is_valid_time_zone, zoned_input_value};
+use darkwire_i18n::{instant_from_zoned_input, is_valid_time_zone, time_zone, zoned_input_value};
+use jiff::Timestamp;
 
 const KYIV: &str = "Europe/Kyiv";
 
 // A fixture that cannot parse is a failing test either way.
 #[allow(clippy::unwrap_used)]
 fn ms(iso: &str) -> i64 {
-    DateTime::parse_from_rfc3339(iso)
-        .unwrap()
-        .timestamp_millis()
+    iso.parse::<Timestamp>().unwrap().as_millisecond()
 }
 
 #[test]
@@ -163,4 +161,23 @@ fn valid_time_zone_accepts_a_real_zone_and_refuses_one_the_database_lacks() {
     assert!(is_valid_time_zone(KYIV));
     assert!(!is_valid_time_zone("Mars/Base"));
     assert!(!is_valid_time_zone(""));
+}
+
+#[test]
+fn a_zone_name_matches_only_as_the_database_spells_it() {
+    assert!(!is_valid_time_zone("europe/kyiv"));
+    assert_eq!(zoned_input_value(0, "europe/kyiv"), "");
+    assert_eq!(
+        time_zone(KYIV).and_then(|zone| zone.iana_name().map(str::to_owned)),
+        Some(KYIV.to_owned())
+    );
+}
+
+#[test]
+fn a_former_name_still_names_its_zone() {
+    assert!(is_valid_time_zone("Europe/Kiev"));
+    assert_eq!(
+        zoned_input_value(ms("2026-01-15T06:30:00Z"), "Europe/Kiev"),
+        "2026-01-15T08:30"
+    );
 }

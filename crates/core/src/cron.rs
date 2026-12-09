@@ -36,9 +36,10 @@
 
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, Datelike as _, Local, MappedLocalTime, NaiveDate, TimeZone, Utc};
-use chrono_tz::Tz;
 use darkwire_protocol::json::js_trim;
+use jiff::Timestamp;
+use jiff::civil::{Date, DateTime, Time};
+use jiff::tz::{AmbiguousOffset, TimeZone};
 
 use crate::errors::{ErrorKind, Result, WireError};
 
@@ -100,7 +101,7 @@ pub struct CronSpec {
     /// Whether the day-of-week field was anything but `*`. Drives the OR rule.
     pub dow_restricted: bool,
     /// The zone. The host zone when absent.
-    pub tz: Option<Tz>,
+    pub tz: Option<TimeZone>,
 }
 
 fn fail(expr: &str, detail: &str) -> WireError {
@@ -240,7 +241,7 @@ fn parse_field(
 pub fn parse_cron(expr: &str, tz: Option<&str>) -> Result<CronSpec> {
     let tz = match tz {
         None => None,
-        Some(name) => Some(name.parse::<Tz>().map_err(|_| {
+        Some(name) => Some(darkwire_i18n::time_zone(name).ok_or_else(|| {
             WireError::new(ErrorKind::Config, format!("Unknown timezone \"{name}\"."))
                 .with_detail("tz", name)
         })?),
@@ -280,15 +281,20 @@ fn identity(value: u32) -> u32 {
 }
 
 /// Whether a calendar day satisfies the month and the day-of-* rule.
-fn day_matches(spec: &CronSpec, date: NaiveDate) -> bool {
-    if !spec.months.contains(&date.month()) {
+fn day_matches(spec: &CronSpec, date: Date) -> bool {
+    if !spec
+        .months
+        .contains(&u32::from(date.month().unsigned_abs()))
+    {
         return false;
     }
 
-    let day_hit = spec.days_of_month.contains(&date.day());
-    let weekday_hit = spec
-        .days_of_week
-        .contains(&date.weekday().num_days_from_sunday());
+    let day_hit = spec
+        .days_of_month
+        .contains(&u32::from(date.day().unsigned_abs()));
+    let weekday_hit = spec.days_of_week.contains(&u32::from(
+        date.weekday().to_sunday_zero_offset().unsigned_abs(),
+    ));
 
     // The rule: restricted on both sides means either may satisfy it.
     // Restricted on one means the other is `*`, whose set is full, so the AND
@@ -312,15 +318,15 @@ fn day_matches(spec: &CronSpec, date: NaiveDate) -> bool {
 /// the same way in every zone, the one piece of local-time arithmetic that is
 /// safe. Only a day that matches pays for instant conversion.
 pub fn next_cron_run(spec: &CronSpec, after_ms: i64) -> Option<i64> {
-    match spec.tz {
-        Some(tz) => next_in_zone(spec, after_ms, &tz),
-        None => next_in_zone(spec, after_ms, &Local),
+    match &spec.tz {
+        Some(tz) => next_in_zone(spec, after_ms, tz),
+        None => next_in_zone(spec, after_ms, &TimeZone::system()),
     }
 }
 
-fn next_in_zone<Z: TimeZone>(spec: &CronSpec, after_ms: i64, zone: &Z) -> Option<i64> {
-    let after = DateTime::<Utc>::from_timestamp_millis(after_ms)?;
-    let mut date = after.with_timezone(zone).date_naive();
+fn next_in_zone(spec: &CronSpec, after_ms: i64, zone: &TimeZone) -> Option<i64> {
+    let after = Timestamp::from_millisecond(after_ms).ok()?;
+    let mut date = zone.to_datetime(after).date();
     let mut probes = 0;
 
     for _ in 0..MAX_SEARCH_DAYS {
@@ -331,7 +337,10 @@ fn next_in_zone<Z: TimeZone>(spec: &CronSpec, after_ms: i64, zone: &Z) -> Option
                     if probes > MAX_SLOT_PROBES {
                         return None;
                     }
-                    let wall = date.and_hms_opt(hour, minute, 0)?;
+                    let wall = date.to_datetime(
+                        Time::new(i8::try_from(hour).ok()?, i8::try_from(minute).ok()?, 0, 0)
+                            .ok()?,
+                    );
                     // `None` is a wall-clock time the zone skipped. Not an
                     // error, and not a reason to stop: the job simply has no
                     // occurrence in the hour that did not happen, and the next
@@ -344,7 +353,7 @@ fn next_in_zone<Z: TimeZone>(spec: &CronSpec, after_ms: i64, zone: &Z) -> Option
                 }
             }
         }
-        date = date.succ_opt()?;
+        date = date.tomorrow().ok()?;
     }
 
     None
@@ -354,12 +363,12 @@ fn next_in_zone<Z: TimeZone>(spec: &CronSpec, after_ms: i64, zone: &Z) -> Option
 /// when the time does not exist. Where the time exists twice, the **earlier**
 /// instant wins, so a job at 01:30 on a fall-back night runs once rather than
 /// twice.
-fn instant_of_local<Z: TimeZone>(zone: &Z, wall: chrono::NaiveDateTime) -> Option<i64> {
-    match zone.from_local_datetime(&wall) {
-        MappedLocalTime::Single(instant) => Some(instant.timestamp_millis()),
-        MappedLocalTime::Ambiguous(earlier, later) => {
-            Some(earlier.timestamp_millis().min(later.timestamp_millis()))
+fn instant_of_local(zone: &TimeZone, wall: DateTime) -> Option<i64> {
+    let ambiguous = zone.to_ambiguous_timestamp(wall);
+    match ambiguous.offset() {
+        AmbiguousOffset::Gap { .. } => None,
+        AmbiguousOffset::Unambiguous { .. } | AmbiguousOffset::Fold { .. } => {
+            ambiguous.earlier().ok().map(Timestamp::as_millisecond)
         }
-        MappedLocalTime::None => None,
     }
 }

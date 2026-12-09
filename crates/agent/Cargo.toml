@@ -20,15 +20,14 @@ testkit = []
 
 [dependencies]
 darkwire-core.workspace = true
+darkwire-i18n.workspace = true
 darkwire-protocol.workspace = true
 darkwire-providers.workspace = true
 darkwire-security.workspace = true
 darkwire-tools.workspace = true
 base64.workspace = true
-chrono.workspace = true
-chrono-tz.workspace = true
+jiff.workspace = true
 futures.workspace = true
-iana-time-zone.workspace = true
 indexmap.workspace = true
 parking_lot.workspace = true
 regex.workspace = true

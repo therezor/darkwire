@@ -46,7 +46,6 @@
 //! between ticks uses a real timer, in [`Scheduler::run`], which is the one
 //! part a test has no reason to exercise.
 
-use chrono::TimeZone as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -1584,10 +1583,8 @@ fn first_chars(text: &str, limit: usize) -> String {
 
 /// An epoch-millisecond instant as the model is shown it.
 fn iso_8601(now_ms: i64) -> String {
-    chrono::Utc
-        .timestamp_millis_opt(now_ms)
-        .single()
-        .unwrap_or_default()
-        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+    jiff::Timestamp::from_millisecond(now_ms)
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+        .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
         .to_string()
 }

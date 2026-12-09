@@ -21,7 +21,6 @@
 //! turn runs as**. The tool passes arguments a model wrote; it does not get to
 //! say who it is, and so it does not get to say who the job will be.
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use darkwire_core::Result;
 use darkwire_protocol::json::js_trim;
 use darkwire_protocol::{
@@ -30,6 +29,9 @@ use darkwire_protocol::{
     ToolAnnotations, ToolRisk,
 };
 use indexmap::IndexMap;
+use jiff::Timestamp;
+use jiff::fmt::strtime;
+use jiff::tz::TimeZone;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -128,21 +130,18 @@ fn refused<T>(outcome: &AutomationOutcome<T>) -> ToolOutput {
 /// naive `YYYY-MM-DDTHH:MM:SS` / `YYYY-MM-DD` read as UTC.
 fn parse_instant(text: &str) -> Option<u64> {
     let trimmed = js_trim(text);
-    let millis = DateTime::parse_from_rfc3339(trimmed)
-        .map(|instant| instant.timestamp_millis())
-        .or_else(|_| {
-            NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%dT%H:%M:%S")
-                .map(|naive| naive.and_utc().timestamp_millis())
-        })
-        .or_else(|_| {
-            NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").map(|date| {
-                date.and_time(chrono::NaiveTime::MIN)
-                    .and_utc()
-                    .timestamp_millis()
+    let instant = trimmed.parse::<Timestamp>().ok().or_else(|| {
+        let wall = strtime::parse("%Y-%m-%dT%H:%M:%S", trimmed)
+            .and_then(|parsed| parsed.to_datetime())
+            .or_else(|_| {
+                strtime::parse("%Y-%m-%d", trimmed)
+                    .and_then(|parsed| parsed.to_date())
+                    .map(|date| date.to_datetime(jiff::civil::Time::midnight()))
             })
-        })
-        .ok()?;
-    u64::try_from(millis).ok()
+            .ok()?;
+        TimeZone::UTC.to_timestamp(wall).ok()
+    })?;
+    u64::try_from(instant.as_millisecond()).ok()
 }
 
 /// The three schedule shapes, as exactly one.
@@ -196,10 +195,10 @@ fn to_schedule(args: &AutomationArgs) -> std::result::Result<AutomationSchedule,
 fn iso_of(ms: u64) -> String {
     i64::try_from(ms)
         .ok()
-        .and_then(DateTime::<Utc>::from_timestamp_millis)
+        .and_then(|ms| Timestamp::from_millisecond(ms).ok())
         .map_or_else(
             || format!("{ms} ms"),
-            |instant| instant.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+            |instant| instant.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
         )
 }
 

@@ -37,4 +37,4 @@ pub use locale::{
     normalise_locale, resolve_cli_locale, resolve_first_locale, resolve_locale,
 };
 pub use translator::{Args, MissingKey, Translator, Value};
-pub use zoned_time::{instant_from_zoned_input, is_valid_time_zone, zoned_input_value};
+pub use zoned_time::{instant_from_zoned_input, is_valid_time_zone, time_zone, zoned_input_value};

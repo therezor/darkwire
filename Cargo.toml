@@ -110,12 +110,10 @@ htmd = "=0.7.0"
 encoding_rs = "=0.8.44"
 
 # time and text
-chrono = { version = "=0.4.45", features = ["serde"] }
-chrono-tz = "=0.10.4"
-# The host's IANA zone name, which chrono does not expose. Already in the lock
-# file as one of chrono's own dependencies; named here because the prompt's
-# clock line prints the zone and an agent has to say which one it read.
-iana-time-zone = "=0.1.65"
+# Instants, zones and the host's IANA zone name. `tzdb-bundle-always` compiles
+# the zone database in as a fallback: jiff reads the system's copy first, and a
+# slim container image ships none.
+jiff = { version = "=1.1.1", features = ["tzdb-bundle-always"] }
 icu_plurals = "=2.4.0"
 icu_locale_core = "=2.4.0"
 regex = "=1.13.2"
@@ -130,7 +128,8 @@ crossterm = { version = "=0.29.0", features = ["event-stream"] }
 ratatui = { version = "=0.30.2", features = ["scrolling-regions", "unstable-backend-writer"] }
 
 # protocol clients and processes
-rmcp = { version = "=3.13.0", features = ["client", "transport-child-process", "transport-streamable-http-client", "transport-streamable-http-client-reqwest", "client-side-sse"] }
+# No default features: the defaults add a server and chrono, and this is a client.
+rmcp = { version = "=3.13.0", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client", "transport-streamable-http-client-reqwest", "client-side-sse"] }
 oauth2 = { version = "=5.0.0", default-features = false }
 jsonschema = { version = "=0.65.0", default-features = false }
 nix = { version = "=0.32.0", features = ["signal", "fs", "process"] }

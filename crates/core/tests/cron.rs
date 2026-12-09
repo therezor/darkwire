@@ -7,10 +7,10 @@
     reason = "a fixture that cannot load is a failing test either way"
 )]
 
-use chrono::{DateTime, Datelike as _, TimeZone as _, Timelike as _, Utc};
-use chrono_tz::Tz;
 use darkwire_core::cron::{CronSpec, next_cron_run, parse_cron};
 use darkwire_core::{ErrorKind, WireError};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
@@ -20,18 +20,14 @@ const NEXT_RUN: &str = include_str!(concat!(
 ));
 
 fn ms(iso: &str) -> i64 {
-    DateTime::parse_from_rfc3339(iso)
-        .unwrap()
-        .timestamp_millis()
+    iso.parse::<Timestamp>().unwrap().as_millisecond()
 }
 
 /// The instant a zone's wall clock reads this, for assertions.
 fn local_of(instant_ms: i64, tz: &str) -> String {
-    let zone: Tz = tz.parse().unwrap();
-    zone.timestamp_millis_opt(instant_ms)
-        .single()
-        .unwrap()
-        .format("%Y-%m-%d %H:%M")
+    let zone = TimeZone::get(tz).unwrap();
+    zone.to_datetime(instant_ms.pipe_utc())
+        .strftime("%Y-%m-%d %H:%M")
         .to_string()
 }
 
@@ -187,7 +183,7 @@ mod parse {
     #[test]
     fn keeps_the_zone_on_the_spec() {
         let spec = parse_cron("0 9 * * *", Some("Europe/Kyiv")).unwrap();
-        assert_eq!(spec.tz, Some(chrono_tz::Europe::Kyiv));
+        assert_eq!(spec.tz, Some(TimeZone::get("Europe/Kyiv").unwrap()));
     }
 }
 
@@ -405,18 +401,21 @@ const ZONES: [&str; 5] = [
 
 /// Whether an instant's local wall clock satisfies the spec.
 fn satisfies(spec: &CronSpec, instant_ms: i64) -> bool {
-    let zone = spec.tz.unwrap_or(chrono_tz::UTC);
-    let local = zone.timestamp_millis_opt(instant_ms).single().unwrap();
-    if !spec.minutes.contains(&local.minute()) || !spec.hours.contains(&local.hour()) {
+    let zone = spec.tz.clone().unwrap_or(TimeZone::UTC);
+    let local = zone.to_datetime(instant_ms.pipe_utc());
+    let unsigned = |value: i8| u32::from(value.unsigned_abs());
+    if !spec.minutes.contains(&unsigned(local.minute()))
+        || !spec.hours.contains(&unsigned(local.hour()))
+    {
         return false;
     }
-    if !spec.months.contains(&local.month()) {
+    if !spec.months.contains(&unsigned(local.month())) {
         return false;
     }
-    let day_hit = spec.days_of_month.contains(&local.day());
+    let day_hit = spec.days_of_month.contains(&unsigned(local.day()));
     let weekday_hit = spec
         .days_of_week
-        .contains(&local.weekday().num_days_from_sunday());
+        .contains(&unsigned(local.weekday().to_sunday_zero_offset()));
     if spec.dom_restricted && spec.dow_restricted {
         day_hit || weekday_hit
     } else {
@@ -494,8 +493,8 @@ fn spec_json(spec: &CronSpec) -> Value {
         "domRestricted": spec.dom_restricted,
         "dowRestricted": spec.dow_restricted,
     });
-    if let Some(tz) = spec.tz {
-        value["tz"] = Value::from(tz.name());
+    if let Some(tz) = &spec.tz {
+        value["tz"] = Value::from(tz.iana_name().unwrap());
     }
     value
 }
@@ -542,20 +541,17 @@ fn the_fixture_instants_round_trip_through_utc() {
             case["input"].get("afterMs").and_then(Value::as_i64),
             case["input"].get("after").and_then(Value::as_str),
         ) {
-            assert_eq!(
-                Utc.timestamp_millis_opt(after).single().unwrap(),
-                ms(iso).pipe_utc()
-            );
+            assert_eq!(after.pipe_utc(), ms(iso).pipe_utc());
         }
     }
 }
 
 trait PipeUtc {
-    fn pipe_utc(self) -> DateTime<Utc>;
+    fn pipe_utc(self) -> Timestamp;
 }
 
 impl PipeUtc for i64 {
-    fn pipe_utc(self) -> DateTime<Utc> {
-        Utc.timestamp_millis_opt(self).single().unwrap()
+    fn pipe_utc(self) -> Timestamp {
+        Timestamp::from_millisecond(self).unwrap()
     }
 }
