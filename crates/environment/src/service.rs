@@ -696,16 +696,9 @@ pub async fn serve_with(
 }
 
 /// Sweeps the pool on its own task, so the accept loop never waits on the
-/// daemon. A sweep in progress finishes before `stopping` is honoured.
+/// daemon.
 async fn maintain(pool: Arc<ContainerPool>, stopping: CancellationToken) {
-    let mut every = tokio::time::interval(MAINTENANCE_EVERY);
-    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    loop {
-        tokio::select! {
-            () = stopping.cancelled() => return,
-            _ = every.tick() => pool.maintain().await,
-        }
-    }
+    pool.maintain_while_live(MAINTENANCE_EVERY, &stopping).await;
 }
 
 /// Stops the sweep, then every instance, then removes the socket.

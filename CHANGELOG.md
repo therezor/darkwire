@@ -22,7 +22,6 @@ a test holds equal; what you install is one binary, `darkwire`.
   `session.resume` may send it back. A resume from another epoch is a gap, so a session
   opened again after a restart or an eviction cannot pass off its frames as the ones a
   client missed. This protects a client that sends `epoch`. The web client does not yet.
-
 - **A transcript can be read from its end, smaller.** `GET /api/sessions/:key/messages`
   takes `order=desc` to page newest first, `clip` to clip long strings, and
   `reasoning=false` to leave reasoning out. `GET /api/sessions/:key/messages/:seq` reads
@@ -31,6 +30,20 @@ a test holds equal; what you install is one binary, `darkwire`.
   arguments or result, or a slice of one long string in them. It finds a call still
   waiting for approval or running, before it is stored. See
   [API](docs/api.md#one-tool-call).
+- **What the server keeps in memory is configurable.** `server.hub` sets how many
+  conversations keep their state, how large their replay rings and turn logs grow, and
+  a socket's budget. Two new limits are off by default: `retainedBytes` caps all of it
+  together, and `idleSeconds` drops the state of a conversation nobody has used for that
+  long. Nothing stored is lost. Read at startup. See
+  [Configuration](docs/configuration.md#serverhub).
+- **`serve --seed-config <file>`** copies a config into place when there is none yet, so
+  a package can ship its defaults and leave the user's changes alone. A bad seed stops
+  the boot and names the file.
+- **`DARKWIRE_MAX_BLOCKING_THREADS`** caps the threads that run file and database work.
+
+### Changed
+
+- The sandbox service no longer wakes every five seconds while no container is running.
 
 ### Fixed
 

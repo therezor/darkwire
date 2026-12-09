@@ -45,6 +45,7 @@ use darkwire_tools::{
 use indexmap::IndexMap;
 use nix::unistd::Pid;
 use parking_lot::Mutex;
+use tokio_util::sync::CancellationToken;
 
 /// Beyond this many live containers the least-recently-used session is reaped.
 pub const MAX_LIVE_CONTAINERS: usize = 4;
@@ -305,6 +306,9 @@ pub struct ContainerPool {
     options: ContainerPoolOptions,
     owner: String,
     live: Mutex<Live>,
+    /// Told when a container joins, so the sweep can sleep while none lives.
+    filled: tokio::sync::Notify,
+    sweeps: std::sync::atomic::AtomicU64,
     /// A handle on itself, so a turn's runner can outlive any one container
     /// without the caller having to hold two objects.
     me: std::sync::Weak<ContainerPool>,
@@ -314,6 +318,7 @@ impl std::fmt::Debug for ContainerPool {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ContainerPool")
             .field("live", &self.live.lock().entries.len())
+            .field("sweeps", &self.sweeps())
             .field("owner", &self.owner)
             .finish_non_exhaustive()
     }
@@ -437,6 +442,8 @@ impl ContainerPool {
     /// from under them. An in-flight operation re-reads on its own ticker; this
     /// is what catches an idle warm container nothing is about to call.
     pub async fn maintain(&self) {
+        self.sweeps
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.reap_idle().await;
         let valid: std::collections::BTreeSet<String> = self
             .options
@@ -473,8 +480,40 @@ impl ContainerPool {
                 counter: 0,
                 swept: false,
             }),
+            filled: tokio::sync::Notify::new(),
+            sweeps: std::sync::atomic::AtomicU64::new(0),
             me: me.clone(),
         })
+    }
+
+    /// How many sweeps have run, for diagnostics.
+    pub fn sweeps(&self) -> u64 {
+        self.sweeps.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Sweeps every `every` while a container lives, and sleeps while none
+    /// does: an empty pool has nothing to reap or re-check, so an idle server
+    /// is not woken to look. A sweep under way finishes before `stopping` is
+    /// honoured.
+    pub async fn maintain_while_live(
+        &self,
+        every: std::time::Duration,
+        stopping: &CancellationToken,
+    ) {
+        loop {
+            if self.live.lock().entries.is_empty() {
+                // `notify_one` leaves a permit when nobody waits, so a start
+                // between the check and this wait is not missed.
+                tokio::select! {
+                    () = stopping.cancelled() => return,
+                    () = self.filled.notified() => continue,
+                }
+            }
+            tokio::select! {
+                () = stopping.cancelled() => return,
+                () = tokio::time::sleep(every) => self.maintain().await,
+            }
+        }
     }
 
     /// Live container names, for tests and diagnostics.
@@ -622,6 +661,7 @@ impl ContainerPool {
         }
         let entry = self.start(spec, &approved).await?;
         self.live.lock().entries.insert(key.to_owned(), entry);
+        self.filled.notify_one();
         Ok(())
     }
 

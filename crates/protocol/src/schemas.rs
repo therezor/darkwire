@@ -332,6 +332,10 @@ pub static PROTOCOL_SCHEMAS: &[RegisteredSchema] = &[
         schema: schema_for::<config::AuthConfig>,
     },
     RegisteredSchema {
+        name: "HubConfig",
+        schema: schema_for::<config::HubConfig>,
+    },
+    RegisteredSchema {
         name: "ServerConfig",
         schema: schema_for::<config::ServerConfig>,
     },

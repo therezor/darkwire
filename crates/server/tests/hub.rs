@@ -38,9 +38,9 @@ use darkwire_server::BackgroundJobs;
 use darkwire_server::approvals::{HubApprovalGate, HubApprovalGateOptions};
 use darkwire_server::auth_store::{Carried, Revocation};
 use darkwire_server::hub::{
-    AgentMissReason, AgentResolution, CLOSE_SIGNED_OUT, ConnectOptions, Frame, HubClient, HubEvent,
-    Login, MAX_INBOUND_FRAMES, Outbound, Post, SessionHub, SessionHubOptions, TurnHandle,
-    TurnRunner,
+    AgentMissReason, AgentResolution, CLOSE_SIGNED_OUT, ConnectOptions, Frame, HubBounds,
+    HubClient, HubEvent, Login, MAX_INBOUND_FRAMES, Outbound, Post, SessionHub, SessionHubOptions,
+    TurnHandle, TurnRunner,
 };
 use futures::FutureExt as _;
 use indexmap::IndexMap;
@@ -316,12 +316,10 @@ pub(crate) struct Harness {
 
 #[derive(Default)]
 pub(crate) struct HarnessOptions {
-    pub(crate) replay_buffer_size: Option<usize>,
-    pub(crate) turn_log_max_bytes: Option<usize>,
+    pub(crate) bounds: HubBounds,
     /// Agent ids an operator has configured, and whether each is enabled.
     pub(crate) agents: Vec<(&'static str, bool)>,
     pub(crate) max_queue_depth: Option<usize>,
-    pub(crate) max_sessions: Option<usize>,
     /// Overrides the loop resolver; `None` uses the scripted runner for every
     /// agent.
     pub(crate) unconfigured: bool,
@@ -359,8 +357,7 @@ pub(crate) fn harness(options: &HarnessOptions) -> Harness {
         .then(|| BackgroundJobs::new(Arc::new(SystemClock)));
 
     let hub = SessionHub::new(SessionHubOptions {
-        replay_frames: options.replay_buffer_size,
-        turn_log_bytes: options.turn_log_max_bytes,
+        bounds: options.bounds,
         store: Arc::clone(&store),
         approvals: Arc::clone(&approvals),
         loop_for: Arc::new(move |agent_id| {
@@ -403,7 +400,6 @@ pub(crate) fn harness(options: &HarnessOptions) -> Harness {
             Arc::new(move || format!("id-{}", ids.fetch_add(1, Ordering::SeqCst) + 1))
         }),
         max_queue_depth: options.max_queue_depth,
-        max_sessions: options.max_sessions,
         steering: Arc::clone(&steering),
         jobs: jobs.clone(),
     });
@@ -2151,7 +2147,10 @@ async fn sends_a_replay_only_to_the_connection_that_asked_for_it() {
     // Another tab watching the live turn would read an incomplete replay as an
     // order to rebuild the turn it is showing.
     let h = harness(&HarnessOptions {
-        replay_buffer_size: Some(1),
+        bounds: HubBounds {
+            replay_frames: 1,
+            ..HubBounds::default()
+        },
         ..HarnessOptions::default()
     });
     let watching = h.plain();
@@ -2206,7 +2205,10 @@ async fn sends_a_replay_only_to_the_connection_that_asked_for_it() {
 #[tokio::test]
 async fn rebuilds_from_storage_when_the_resume_falls_outside_the_ring() {
     let h = harness(&HarnessOptions {
-        replay_buffer_size: Some(1),
+        bounds: HubBounds {
+            replay_frames: 1,
+            ..HubBounds::default()
+        },
         ..HarnessOptions::default()
     });
     h.store
@@ -2261,7 +2263,10 @@ async fn replays_the_open_turn_in_full_when_the_resume_falls_outside_the_ring() 
     // The ordinary outcome of reloading during a delegation: a subagent spends a
     // frame per token and the ring is counted in frames.
     let h = harness(&HarnessOptions {
-        replay_buffer_size: Some(1),
+        bounds: HubBounds {
+            replay_frames: 1,
+            ..HubBounds::default()
+        },
         ..HarnessOptions::default()
     });
     h.store
@@ -2323,7 +2328,10 @@ async fn a_replay_larger_than_the_socket_budget_is_still_delivered() {
     // Counting the replay against the live budget closed the socket with 1013,
     // and the client's resume then asked for the same replay again.
     let h = harness(&HarnessOptions {
-        replay_buffer_size: Some(1),
+        bounds: HubBounds {
+            replay_frames: 1,
+            ..HubBounds::default()
+        },
         ..HarnessOptions::default()
     });
     let client = h.plain();
@@ -2367,7 +2375,10 @@ async fn a_connection_that_resumes_without_reading_is_still_hung_up_on() {
     // replay over and over, and reading none of it, is the stalled tab the
     // live budget exists for.
     let h = harness(&HarnessOptions {
-        replay_buffer_size: Some(1),
+        bounds: HubBounds {
+            replay_frames: 1,
+            ..HubBounds::default()
+        },
         ..HarnessOptions::default()
     });
     let client = h.plain();
@@ -2422,8 +2433,11 @@ async fn names_no_turn_once_the_log_has_overrun_its_budget() {
     // A log that overran holds a *middle*, and replaying a middle over a stored
     // tail would render a turn that began halfway through.
     let h = harness(&HarnessOptions {
-        replay_buffer_size: Some(1),
-        turn_log_max_bytes: Some(80),
+        bounds: HubBounds {
+            replay_frames: 1,
+            turn_log_bytes: 80,
+            ..HubBounds::default()
+        },
         ..HarnessOptions::default()
     });
     let client = h.plain();
@@ -2572,7 +2586,10 @@ async fn keeps_a_live_session_rather_than_evicting_to_satisfy_the_cap() {
     // The cap yields to anything live rather than dropping work to satisfy a
     // number.
     let h = harness(&HarnessOptions {
-        max_sessions: Some(1),
+        bounds: HubBounds {
+            max_sessions: 1,
+            ..HubBounds::default()
+        },
         ..HarnessOptions::default()
     });
     let live = h.plain();
@@ -2607,7 +2624,10 @@ async fn keeps_a_live_session_rather_than_evicting_to_satisfy_the_cap() {
 #[tokio::test]
 async fn evicts_an_idle_session_once_the_cap_is_exceeded() {
     let h = harness(&HarnessOptions {
-        max_sessions: Some(2),
+        bounds: HubBounds {
+            max_sessions: 2,
+            ..HubBounds::default()
+        },
         ..HarnessOptions::default()
     });
     for index in 0..4u32 {

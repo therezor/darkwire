@@ -46,6 +46,7 @@ mod serve;
 mod server_runtime;
 mod stream;
 mod telegram;
+mod threads;
 mod transcript_overlay;
 mod update;
 mod version;

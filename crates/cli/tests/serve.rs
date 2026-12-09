@@ -645,3 +645,52 @@ fn a_coalescer_off_a_runtime_runs_through_rather_than_dropping_the_call() {
     notify();
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
+
+#[tokio::test]
+async fn a_first_boot_starts_from_the_seed_and_a_later_one_from_its_own_config() {
+    let home = tempfile::tempdir().unwrap();
+    let seed = home.path().join("device.yaml");
+    std::fs::write(&seed, "server:\n  hub:\n    maxSessions: 8\n").unwrap();
+    let seeded = ServeArgs {
+        seed_config: Some(seed.display().to_string()),
+        ..ServeArgs::default()
+    };
+
+    let running = start(options(home.path(), seeded.clone())).await.unwrap();
+    assert_eq!(running.hub().bounds().max_sessions, 8);
+    running.close().await;
+    let file = home.path().join("config.yaml");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "server:\n  hub:\n    maxSessions: 8\n"
+    );
+
+    std::fs::write(&file, "server:\n  hub:\n    maxSessions: 3\n").unwrap();
+    let running = start(options(home.path(), seeded)).await.unwrap();
+    assert_eq!(running.hub().bounds().max_sessions, 3);
+    running.close().await;
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "server:\n  hub:\n    maxSessions: 3\n"
+    );
+}
+
+#[tokio::test]
+async fn a_bad_seed_stops_the_boot_and_names_the_seed() {
+    let home = tempfile::tempdir().unwrap();
+    let seed = home.path().join("device.yaml");
+    std::fs::write(&seed, "server:\n  hub:\n    maxSessions: 0\n").unwrap();
+    let error = start(options(
+        home.path(),
+        ServeArgs {
+            seed_config: Some(seed.display().to_string()),
+            ..ServeArgs::default()
+        },
+    ))
+    .await
+    .err()
+    .unwrap();
+    assert_eq!(error.kind, ErrorKind::Config);
+    assert!(error.message.contains("device.yaml"), "{}", error.message);
+    assert!(!home.path().join("config.yaml").exists());
+}

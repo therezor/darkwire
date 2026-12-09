@@ -33,6 +33,7 @@ mod exec_rules;
 mod heartbeat;
 mod hosts;
 mod hub;
+mod hub_bounds;
 mod hub_calls;
 mod hub_eviction;
 mod hub_view;

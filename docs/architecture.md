@@ -196,7 +196,7 @@ which kind of number it is.
 
 The hub retains what it emits in two structures, because a reconnect and a reload ask
 different questions. The **replay ring** is bounded by a frame count and by 4 MiB of encoded
-frames, and answers "what did I miss since `seq`", across turns. The **turn log** holds the turn that is running, whole,
+frames (both set under [`server.hub`](configuration.md#serverhub)), and answers "what did I miss since `seq`", across turns. The **turn log** holds the turn that is running, whole,
 and answers "what has this turn done so far" — the one a reload asks, and the one no frame
 budget can answer, since a delegation spends a frame per token of its subagent. It merges
 adjacent deltas of the same part as it retains them, so its size follows the turn's output

@@ -91,7 +91,7 @@ pub use notifications::{CreateNotificationInput, NotificationStore};
 pub use openapi::openapi_document;
 pub use rate_limit::{Quota, RateLimitLayer, RateLimiter};
 pub use replay::ReplayBuffer;
-pub use routes::{LOGIN_ATTEMPTS_PER_MINUTE, MAX_BUFFERED_BYTES, MAX_UPLOAD_BYTES, RouteDeps};
+pub use routes::{LOGIN_ATTEMPTS_PER_MINUTE, MAX_UPLOAD_BYTES, RouteDeps};
 pub use runtime::{AgentSummary, AgentView, ExtensionCounts, ServerRuntime};
 pub use scheduler::{
     MAX_ARM_MS, NotificationBroadcast, Scheduler, SchedulerConnectOptions, SchedulerOptions,

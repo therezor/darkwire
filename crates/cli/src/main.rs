@@ -13,13 +13,24 @@
 use std::process::ExitCode;
 
 use darkwire::i18n::Env;
+use darkwire::threads::max_blocking_threads;
 use darkwire::{Streams, run};
 
 fn main() -> ExitCode {
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-    {
+    let env = Env::from_process();
+    let mut builder = tokio::runtime::Builder::new_multi_thread();
+    builder.enable_all();
+    match max_blocking_threads(&env) {
+        Ok(Some(cap)) => {
+            builder.max_blocking_threads(cap.get());
+        }
+        Ok(None) => {}
+        Err(error) => {
+            eprintln!("✖ {}", error.message);
+            return ExitCode::FAILURE;
+        }
+    }
+    let runtime = match builder.build() {
         Ok(runtime) => runtime,
         Err(error) => {
             // Before the logger, before the translations, before anything: if
@@ -29,7 +40,6 @@ fn main() -> ExitCode {
         }
     };
 
-    let env = Env::from_process();
     let mut streams = Streams::process();
     let code = runtime.block_on(run(std::env::args_os(), &env, &mut streams));
     ExitCode::from(code)

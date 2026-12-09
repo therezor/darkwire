@@ -42,7 +42,7 @@ use darkwire_core::Clock;
 use darkwire_core::paths::WirePaths;
 use darkwire_core::{
     Database, ErrorKind, LoadConfigOptions, LoadedConfig, Result, SystemClock, WireError,
-    ensure_dir, load_config,
+    ensure_dir, load_config, seed_config,
 };
 use darkwire_protocol::automation::AutomationRun;
 use darkwire_protocol::rest::ChannelStatus;
@@ -57,7 +57,7 @@ use darkwire_runtime::{
 use darkwire_security::CredentialVault;
 use darkwire_security::jail::JailCheck;
 use darkwire_security::random::{OsRandom, RandomSource};
-use darkwire_server::hub::{ConnectOptions, Frame, HubClient, HubEvent, OutboundStream};
+use darkwire_server::hub::{ConnectOptions, Frame, HubBounds, HubClient, HubEvent, OutboundStream};
 use darkwire_server::runtime::DirectChatInput;
 use darkwire_server::scheduler::SchedulerPort;
 use darkwire_server::scheduler::{
@@ -826,6 +826,11 @@ impl std::fmt::Debug for RunningServer {
 }
 
 impl RunningServer {
+    /// The hub every socket and turn goes through.
+    pub fn hub(&self) -> &Arc<SessionHub> {
+        &self.hub
+    }
+
     /// The channels that are up, which is empty when a rebuild failed.
     pub fn channel_ids(&self) -> Vec<String> {
         self.channels.channel_ids()
@@ -889,15 +894,15 @@ pub struct ServeOptions {
 /// anything the rest of boot builds: it reads the config file only to learn
 /// where the database lives, and everything after it works from the runtime's
 /// own load rather than this one.
-fn open_store(
-    globals: &Globals,
-    workspace: Option<&str>,
-    env: &Env,
-) -> Result<(LoadedConfig, Database)> {
-    let loaded = load_config(LoadConfigOptions {
-        paths: load_options(globals, workspace, env),
-        file: None,
-    })?;
+fn open_store(globals: &Globals, args: &ServeArgs, env: &Env) -> Result<(LoadedConfig, Database)> {
+    let paths = load_options(globals, args.workspaces.as_deref(), env);
+    if let Some(seed) = args.seed_config.as_deref() {
+        // The same resolution the load below makes, so the seed lands on the
+        // file it reads.
+        let file = WirePaths::resolve(paths.clone())?.config_file;
+        seed_config(&file, Path::new(seed))?;
+    }
+    let loaded = load_config(LoadConfigOptions { paths, file: None })?;
     if let Some(parent) = loaded.paths.db_file.parent() {
         ensure_dir(parent)?;
     }
@@ -932,7 +937,7 @@ pub async fn start(options: ServeOptions) -> Result<Arc<RunningServer>> {
     // (1) Read once, here, only for the database path: the runtime loads it
     // again for itself, and the config it ends up with is the one everything
     // else uses.
-    let (loaded, database) = open_store(&globals, args.workspaces.as_deref(), &env)?;
+    let (loaded, database) = open_store(&globals, &args, &env)?;
     let clock = Arc::new(SystemClock);
 
     // (2) Before the runtime, because the runtime hands it to the loop.
@@ -1199,8 +1204,7 @@ fn build_hub(
     let for_loop = Arc::clone(runtime);
     let resolver = Arc::clone(runtime);
     SessionHub::new(SessionHubOptions {
-        replay_frames: None,
-        turn_log_bytes: None,
+        bounds: HubBounds::from(&runtime.config().server.hub),
         loop_for: Arc::new(move |agent_id| {
             Ok(for_loop.loop_for(agent_id)?.map(|one| {
                 Arc::new(LoopRunner { agent_loop: one })
@@ -1225,7 +1229,6 @@ fn build_hub(
         clock: Some(Arc::clone(clock) as Arc<dyn Clock>),
         new_id: None,
         max_queue_depth: None,
-        max_sessions: None,
         steering: Arc::clone(runtime.steering()),
         jobs: Some(jobs),
     })

@@ -169,6 +169,8 @@ pub struct ServeArgs {
     pub username: Option<String>,
     /// `--ui <dir>`.
     pub ui: Option<String>,
+    /// `--seed-config <file>`: copied into place when no config exists yet.
+    pub seed_config: Option<String>,
     /// `--ready-file <path>`: where to write the listening record.
     pub ready_file: Option<String>,
     /// `--json`: print the listening record on stdout as one line.
@@ -595,6 +597,12 @@ fn serve_command(t: &Translations) -> Command {
                 .value_name("dir")
                 .help(t.t(keys::serve::options::UI)),
         )
+        .arg(
+            Arg::new("seed-config")
+                .long("seed-config")
+                .value_name("file")
+                .help(t.t(keys::serve::options::SEED_CONFIG)),
+        )
         // Two flags with no key in the bundle, which is why their help is the
         // English the bundle would otherwise carry. Both are real features
         // rather than test seams: a port of `0` is unknowable until the
@@ -755,6 +763,7 @@ fn serve_args_of(matches: &ArgMatches, env: &Env, t: &Translations) -> Result<Se
         password,
         username,
         ui: string_of(matches, "ui"),
+        seed_config: string_of(matches, "seed-config"),
         ready_file: string_of(matches, "ready-file"),
         json: flag(matches, "json"),
     })

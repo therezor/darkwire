@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use darkwire_protocol::ws::ServerMessage;
-use darkwire_server::hub::ConnectOptions;
+use darkwire_server::hub::{ConnectOptions, HubBounds};
 use serde_json::json;
 
 use crate::hub::{Harness, HarnessOptions, SESSION, TestClient, harness, until_turns, user};
@@ -104,7 +104,10 @@ async fn a_conversation_cleared_with_no_tab_open_is_cleared_for_the_tab_that_ret
 #[tokio::test]
 async fn a_resend_after_an_eviction_is_acked_rather_than_run_again() {
     let h = harness(&HarnessOptions {
-        max_sessions: Some(1),
+        bounds: HubBounds {
+            max_sessions: 1,
+            ..HubBounds::default()
+        },
         ..HarnessOptions::default()
     });
     let tab = h.plain();
@@ -137,7 +140,10 @@ async fn a_resend_after_an_eviction_is_acked_rather_than_run_again() {
 #[tokio::test]
 async fn a_state_made_again_after_an_eviction_counts_in_a_new_epoch() {
     let h = harness(&HarnessOptions {
-        max_sessions: Some(1),
+        bounds: HubBounds {
+            max_sessions: 1,
+            ..HubBounds::default()
+        },
         ..HarnessOptions::default()
     });
     let tab = h.plain();

@@ -384,6 +384,42 @@ export const AuthConfigSchema = z.object({
     .default(10 * 60 * 1000),
 });
 
+/**
+ * How much the server keeps in memory for conversations, read at startup. The
+ * defaults suit a desktop, and a small device lowers them.
+ */
+export const HubConfigSchema = z.object({
+  /** Conversations whose state stays in memory after everyone has left. */
+  maxSessions: z.number().int().min(1).default(64),
+  /** Frames one conversation's replay ring keeps for a reconnect. */
+  replayFrames: z.number().int().min(16).default(512),
+  /** Bytes one conversation's replay ring keeps. */
+  replayBytes: z
+    .number()
+    .int()
+    .min(64 * 1024)
+    .default(4 * 1024 * 1024),
+  /** Bytes of a running turn kept whole, so a reload can rebuild it. */
+  turnLogBytes: z
+    .number()
+    .int()
+    .min(64 * 1024)
+    .default(16 * 1024 * 1024),
+  /** Bytes one socket may have queued before it is closed with 1013. */
+  socketBytes: z
+    .number()
+    .int()
+    .min(1024 * 1024)
+    .default(4 * 1024 * 1024),
+  /**
+   * Replay rings and turn logs together. Past it, conversations nobody is in
+   * lose their state, least recently used first. `0` is off.
+   */
+  retainedBytes: z.number().int().nonnegative().default(0),
+  /** A conversation nobody is in loses its state after this long. `0` is off. */
+  idleSeconds: z.number().int().nonnegative().default(0),
+});
+
 export const ServerConfigSchema = z.object({
   host: z.string().min(1).default('127.0.0.1'),
   /**
@@ -413,6 +449,7 @@ export const ServerConfigSchema = z.object({
    */
   trustedProxies: z.array(z.string()).default([]),
   auth: AuthConfigSchema.prefault({}),
+  hub: HubConfigSchema.prefault({}),
 });
 
 /**
@@ -1177,7 +1214,10 @@ export const ConfigPatchSchema = z.strictObject({
     .record(z.string(), patchOf(ProviderConfigSchema).nullable())
     .optional(),
   server: patchOf(ServerConfigSchema)
-    .extend({ auth: patchOf(AuthConfigSchema).optional() })
+    .extend({
+      auth: patchOf(AuthConfigSchema).optional(),
+      hub: patchOf(HubConfigSchema).optional(),
+    })
     .optional(),
   tools: patchOf(ToolsConfigSchema)
     .extend({

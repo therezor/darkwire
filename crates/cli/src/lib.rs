@@ -40,6 +40,7 @@ pub mod serve;
 pub mod server_runtime;
 pub mod stream;
 pub mod telegram;
+pub mod threads;
 pub mod transcript_overlay;
 pub mod update;
 // Compiled only into a `test-hooks` build, and armed only by the environment on

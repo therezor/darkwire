@@ -1325,3 +1325,56 @@ async fn describes_itself_without_naming_a_session() {
     assert!(shown.contains("ContainerPool"), "{shown}");
     assert!(format!("{:?}", h.options()).contains("ContainerPoolOptions"));
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_pool_is_swept_only_while_a_container_lives() {
+    let h = Harness::new();
+    h.install("dev", &json!({}));
+    let mut options = h.options();
+    options.idle_ms = 10_000;
+    let pool = ContainerPool::new(options);
+    let stopping = tokio_util::sync::CancellationToken::new();
+    let sweeping = tokio::spawn({
+        let pool = Arc::clone(&pool);
+        let stopping = stopping.clone();
+        async move {
+            pool.maintain_while_live(Duration::from_secs(5), &stopping)
+                .await;
+        }
+    });
+
+    // Nothing lives, so nothing wakes.
+    tokio::time::sleep(Duration::from_mins(1)).await;
+    assert_eq!(pool.sweeps(), 0);
+
+    let runner = pool
+        .resolve_turn(&request("a", "w", "s", "dev"))
+        .await
+        .unwrap()
+        .unwrap();
+    run(&runner).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert!(pool.sweeps() >= 1);
+    assert_eq!(pool.live().len(), 1);
+
+    // Unused past the window: a sweep reaps it, and then nothing wakes again.
+    h.clock.advance(Duration::from_secs(11));
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert!(pool.live().is_empty());
+    let after = pool.sweeps();
+    tokio::time::sleep(Duration::from_mins(1)).await;
+    assert_eq!(pool.sweeps(), after);
+
+    // And a container started later is swept again.
+    let runner = pool
+        .resolve_turn(&request("a", "w", "s", "dev"))
+        .await
+        .unwrap()
+        .unwrap();
+    run(&runner).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert!(pool.sweeps() > after);
+
+    stopping.cancel();
+    sweeping.await.unwrap();
+}

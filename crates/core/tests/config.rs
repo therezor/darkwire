@@ -11,7 +11,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use darkwire_core::config::{
-    LoadConfigOptions, load_config, parse_config, render_config, save_config, validation_issues,
+    LoadConfigOptions, load_config, parse_config, render_config, save_config, seed_config,
+    validation_issues,
 };
 use darkwire_core::paths::{ResolveWirePaths, WORKSPACES_ENV_VAR};
 use darkwire_core::{ErrorKind, WireError};
@@ -478,4 +479,72 @@ fn a_stale_egress_field_names_the_agent_and_the_key() {
         "{}",
         error.message
     );
+}
+
+mod seed {
+    use super::*;
+
+    const SEED: &str = "# The device's defaults.\nserver:\n  hub:\n    maxSessions: 8\n";
+
+    fn seed_file(root: &Path, text: &str) -> PathBuf {
+        let seed = root.join("device.yaml");
+        fs::write(&seed, text).unwrap();
+        seed
+    }
+
+    #[test]
+    fn a_first_boot_takes_the_seed_as_written() {
+        let dir = temp();
+        let seed = seed_file(dir.path(), SEED);
+        let file = dir.path().join("home").join("config.yaml");
+        assert!(seed_config(&file, &seed).unwrap());
+        assert_eq!(fs::read_to_string(&file).unwrap(), SEED);
+        assert!(!dir.path().join("home").join("config.yaml.seed").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        let loaded = load_config(options(&dir.path().join("home"))).unwrap();
+        assert_eq!(loaded.config.server.hub.max_sessions, 8);
+    }
+
+    #[test]
+    fn a_config_that_exists_is_left_byte_for_byte() {
+        let dir = temp();
+        let seed = seed_file(dir.path(), SEED);
+        let file = write_config(dir.path(), "server:\n  port: 4000\n");
+        assert!(!seed_config(&file, &seed).unwrap());
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "server:\n  port: 4000\n"
+        );
+    }
+
+    #[test]
+    fn a_bad_seed_is_refused_by_its_own_path_and_writes_nothing() {
+        let dir = temp();
+        let file = dir.path().join("config.yaml");
+        for text in [
+            "server:\n  hub:\n    maxSessions: 0\n",
+            "server: [",
+            "- a list\n",
+        ] {
+            let seed = seed_file(dir.path(), text);
+            let error = err(seed_config(&file, &seed));
+            assert_eq!(error.kind, ErrorKind::Config, "{text}");
+            assert!(error.message.contains("device.yaml"), "{}", error.message);
+            assert!(!file.exists(), "{text}");
+            assert!(!dir.path().join("config.yaml.seed").exists(), "{text}");
+        }
+        let blocked = dir.path().join("not-a-folder");
+        fs::write(&blocked, "").unwrap();
+        let seed = seed_file(dir.path(), SEED);
+        let error = err(seed_config(&blocked.join("config.yaml"), &seed));
+        assert!(error.message.contains("not-a-folder"), "{}", error.message);
+        let missing = err(seed_config(&file, &dir.path().join("nowhere.yaml")));
+        assert!(missing.message.contains("nowhere.yaml"));
+        assert!(!file.exists());
+    }
 }

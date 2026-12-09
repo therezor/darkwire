@@ -29,7 +29,7 @@
 //!    as "wrong URL" and looks for a path that does not exist.
 //!  - **A socket that stops reading is closed, not buffered.** The hub counts
 //!    the bytes it has handed over and not yet seen drained, and emits a close
-//!    once they pass [`MAX_BUFFERED_BYTES`]; without it, one tab that stopped
+//!    once they pass `server.hub.socketBytes`; without it, one tab that stopped
 //!    draining grows the process by the whole of a turn's output for as long as
 //!    it stays open. A write the peer has not taken within [`SEND_TIMEOUT`]
 //!    drops the socket, since the close the hub queued sits behind that write.
@@ -190,7 +190,6 @@ async fn serve(state: AppState, socket: WebSocket, query: WsQuery, login: Option
         session_key: query.session,
         agent_id: query.agent,
         channel: Some(WEB_CHANNEL.to_owned()),
-        max_buffered_bytes: Some(MAX_BUFFERED_BYTES),
         auth_session: login.clone(),
         view,
         ..ConnectOptions::default()
@@ -296,15 +295,6 @@ pub const SEND_TIMEOUT: Duration = Duration::from_secs(30);
 /// Files go over the upload route, so a frame only carries typed or pasted
 /// text: twice a million-token paste (about 4 MB), for JSON escaping.
 pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
-
-/// How much a connection may have queued before it is dropped.
-///
-/// A client that stops reading is not a client to keep writing to: the frames
-/// pile up in this process, and one stalled tab would otherwise be able to
-/// exhaust the server's memory. Over the cap the socket closes with 1013 and
-/// the connection detaches, which the client sees as a disconnect it can
-/// resume from.
-pub const MAX_BUFFERED_BYTES: usize = 4 * 1024 * 1024;
 
 /// Inline because `send` is private and a stalled peer cannot be staged over a
 /// real socket without filling the kernel's buffers and waiting out the clock.

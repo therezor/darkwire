@@ -50,7 +50,8 @@ use crate::app::{ServerOptions, create_server};
 use crate::approvals::{HubApprovalGate, HubApprovalGateOptions};
 use crate::auth_store::PasswordHasher;
 use crate::hub::{
-    AgentMissReason, AgentResolution, SessionHub, SessionHubOptions, TurnHandle, TurnRunner,
+    AgentMissReason, AgentResolution, HubBounds, SessionHub, SessionHubOptions, TurnHandle,
+    TurnRunner,
 };
 use crate::runtime::{AgentSummary, AgentView, ExtensionCounts, ServerRuntime};
 use crate::scheduler::SchedulerPort;
@@ -791,8 +792,7 @@ pub fn start_test_server(options: TestServerOptions) -> Result<TestServer> {
         ..HubApprovalGateOptions::default()
     }));
     let hub = SessionHub::new(SessionHubOptions {
-        replay_frames: None,
-        turn_log_bytes: None,
+        bounds: HubBounds::default(),
         loop_for: {
             let runner: Arc<dyn TurnRunner> = Arc::clone(&runner) as Arc<dyn TurnRunner>;
             Arc::new(move |_| Ok(Some(Arc::clone(&runner))))
@@ -834,7 +834,6 @@ pub fn start_test_server(options: TestServerOptions) -> Result<TestServer> {
         clock: Some(Arc::clone(&dyn_clock)),
         new_id: None,
         max_queue_depth: None,
-        max_sessions: None,
         steering: runner.steering(),
         jobs: None,
     });

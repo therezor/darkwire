@@ -237,6 +237,58 @@ pub fn save_config(file: &Path, config: &Config) -> Result<()> {
         })
 }
 
+/// Copies `seed` to `file` when no config is there yet, and says whether it
+/// did. A package ships its defaults this way: the first boot takes them, and
+/// no later boot touches what the user has changed since.
+///
+/// The seed is checked first, and a bad one is refused under its own path with
+/// nothing written. The copy is written beside `file` and linked into place,
+/// which cannot replace a file another process wrote in the meantime. The
+/// seed's text is kept as written, comments included.
+///
+/// # Errors
+///
+/// The seed cannot be read or is not a valid config, or `file` cannot be
+/// checked or written.
+pub fn seed_config(file: &Path, seed: &Path) -> Result<bool> {
+    let unwritable = |error: std::io::Error| {
+        WireError::new(
+            ErrorKind::Config,
+            format!("{} could not be written", file.display()),
+        )
+        .with_detail("file", file.to_string_lossy())
+        .with_source(error)
+    };
+    match fs::symlink_metadata(file) {
+        Ok(_) => return Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(unwritable(error)),
+    }
+    let text = fs::read_to_string(seed).map_err(|error| {
+        WireError::new(
+            ErrorKind::Config,
+            format!("{} could not be read", seed.display()),
+        )
+        .with_detail("file", seed.to_string_lossy())
+        .with_source(error)
+    })?;
+    parse_config(&text, seed)?;
+
+    if let Some(parent) = file.parent() {
+        ensure_dir(parent)?;
+    }
+    let mut name = file.as_os_str().to_owned();
+    name.push(".seed");
+    let temporary = PathBuf::from(name);
+    let placed = write_private(&temporary, &text).and_then(|()| fs::hard_link(&temporary, file));
+    let _ = fs::remove_file(&temporary);
+    match placed {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(unwritable(error)),
+    }
+}
+
 fn temporary_path(file: &Path) -> PathBuf {
     let mut name = file.as_os_str().to_owned();
     name.push(".tmp");

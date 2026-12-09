@@ -15,7 +15,7 @@ use darkwire_protocol::ws::{
     ToolApprovalRequest, ToolApprovalRequestTag, ToolCallStarted, ToolCallTag, ToolsChanged,
     ToolsChangedTag,
 };
-use darkwire_server::hub::{ConnectOptions, HubEvent};
+use darkwire_server::hub::{ConnectOptions, HubBounds, HubEvent};
 use serde_json::json;
 
 use crate::hub::{Harness, HarnessOptions, SESSION, TestClient, harness, started, user};
@@ -339,7 +339,10 @@ async fn a_lean_resume_replays_only_what_its_view_lets_through() {
 #[tokio::test]
 async fn a_background_resume_after_deltas_rolled_the_ring_is_still_complete() {
     let h = harness(&HarnessOptions {
-        replay_buffer_size: Some(4),
+        bounds: HubBounds {
+            replay_frames: 4,
+            ..HubBounds::default()
+        },
         ..HarnessOptions::default()
     });
     let plain = h.plain();

@@ -395,6 +395,76 @@ impl Default for AuthConfig {
     }
 }
 
+/// How much the server keeps in memory for conversations, read at startup. The
+/// defaults suit a desktop, and a small device lowers them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct HubConfig {
+    /// Conversations whose state stays in memory after everyone has left.
+    #[serde(default = "default_hub_max_sessions")]
+    #[garde(range(min = 1, max = MAX_SAFE_INTEGER))]
+    pub max_sessions: u64,
+    /// Frames one conversation's replay ring keeps for a reconnect.
+    #[serde(default = "default_hub_replay_frames")]
+    #[garde(range(min = 16, max = MAX_SAFE_INTEGER))]
+    pub replay_frames: u64,
+    /// Bytes one conversation's replay ring keeps.
+    #[serde(default = "default_hub_replay_bytes")]
+    #[garde(range(min = 64 * 1024, max = MAX_SAFE_INTEGER))]
+    pub replay_bytes: u64,
+    /// Bytes of a running turn kept whole, so a reload can rebuild it.
+    #[serde(default = "default_hub_turn_log_bytes")]
+    #[garde(range(min = 64 * 1024, max = MAX_SAFE_INTEGER))]
+    pub turn_log_bytes: u64,
+    /// Bytes one socket may have queued before it is closed with 1013.
+    #[serde(default = "default_hub_socket_bytes")]
+    #[garde(range(min = 1024 * 1024, max = MAX_SAFE_INTEGER))]
+    pub socket_bytes: u64,
+    /// Replay rings and turn logs together. Past it, conversations nobody is
+    /// in lose their state, least recently used first. `0` is off.
+    #[serde(default)]
+    #[garde(range(max = MAX_SAFE_INTEGER))]
+    pub retained_bytes: u64,
+    /// A conversation nobody is in loses its state after this long. `0` is off.
+    #[serde(default)]
+    #[garde(range(max = MAX_SAFE_INTEGER))]
+    pub idle_seconds: u64,
+}
+
+fn default_hub_max_sessions() -> u64 {
+    64
+}
+
+fn default_hub_replay_frames() -> u64 {
+    512
+}
+
+fn default_hub_replay_bytes() -> u64 {
+    4 * 1024 * 1024
+}
+
+fn default_hub_turn_log_bytes() -> u64 {
+    16 * 1024 * 1024
+}
+
+fn default_hub_socket_bytes() -> u64 {
+    4 * 1024 * 1024
+}
+
+impl Default for HubConfig {
+    fn default() -> Self {
+        Self {
+            max_sessions: default_hub_max_sessions(),
+            replay_frames: default_hub_replay_frames(),
+            replay_bytes: default_hub_replay_bytes(),
+            turn_log_bytes: default_hub_turn_log_bytes(),
+            socket_bytes: default_hub_socket_bytes(),
+            retained_bytes: 0,
+            idle_seconds: 0,
+        }
+    }
+}
+
 /// The HTTP and WebSocket server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Validate)]
 #[serde(rename_all = "camelCase")]
@@ -433,6 +503,11 @@ pub struct ServerConfig {
     #[schemars(transform = prefault)]
     #[garde(dive)]
     pub auth: AuthConfig,
+    /// What it keeps in memory for conversations.
+    #[serde(default)]
+    #[schemars(transform = prefault)]
+    #[garde(dive)]
+    pub hub: HubConfig,
 }
 
 fn default_host() -> String {
@@ -451,6 +526,7 @@ impl Default for ServerConfig {
             allowed_hosts: Vec::new(),
             trusted_proxies: Vec::new(),
             auth: AuthConfig::default(),
+            hub: HubConfig::default(),
         }
     }
 }
@@ -1693,6 +1769,40 @@ pub struct AuthConfigPatch {
     pub signed_url_ttl_ms: Option<u64>,
 }
 
+/// A patch over [`HubConfig`].
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct HubConfigPatch {
+    /// See [`HubConfig::max_sessions`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(range(min = 1, max = MAX_SAFE_INTEGER))]
+    pub max_sessions: Option<u64>,
+    /// See [`HubConfig::replay_frames`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(range(min = 16, max = MAX_SAFE_INTEGER))]
+    pub replay_frames: Option<u64>,
+    /// See [`HubConfig::replay_bytes`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(range(min = 64 * 1024, max = MAX_SAFE_INTEGER))]
+    pub replay_bytes: Option<u64>,
+    /// See [`HubConfig::turn_log_bytes`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(range(min = 64 * 1024, max = MAX_SAFE_INTEGER))]
+    pub turn_log_bytes: Option<u64>,
+    /// See [`HubConfig::socket_bytes`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(range(min = 1024 * 1024, max = MAX_SAFE_INTEGER))]
+    pub socket_bytes: Option<u64>,
+    /// See [`HubConfig::retained_bytes`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(range(max = MAX_SAFE_INTEGER))]
+    pub retained_bytes: Option<u64>,
+    /// See [`HubConfig::idle_seconds`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(range(max = MAX_SAFE_INTEGER))]
+    pub idle_seconds: Option<u64>,
+}
+
 /// A patch over [`ServerConfig`].
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, Validate)]
 #[serde(rename_all = "camelCase")]
@@ -1716,6 +1826,10 @@ pub struct ServerConfigPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[garde(dive)]
     pub auth: Option<AuthConfigPatch>,
+    /// See [`ServerConfig::hub`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(dive)]
+    pub hub: Option<HubConfigPatch>,
 }
 
 /// A patch over [`McpServerConfig`].

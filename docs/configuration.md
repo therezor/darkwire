@@ -336,6 +336,7 @@ See [Providers](providers.md) for the registry table and the resolution order.
 | `auth.sessionTtlMs`       | int > 0     | 30 days       |                                                                                  |
 | `auth.rateLimitPerMinute` | int ≥ 0     | `0`           | `0` is off.                                                                      |
 | `auth.signedUrlTtlMs`     | int > 0     | 10 minutes    | Lifetime of the HMAC-signed URLs that serve workspace media to `<img>`.          |
+| `hub.*`                   | object      |               | What the server keeps in memory per conversation. See [below](#serverhub).       |
 
 What a reconnecting tab gets back, and how a reload comes back to a running turn, is in
 [API](api.md#sequencing-and-replay).
@@ -392,6 +393,46 @@ server:
 Only a peer in the list is believed. The header is read from the right, skipping hops
 that are themselves listed, so an address a client writes into the header is never used.
 An entry that is neither an address nor a CIDR block is ignored. Read at startup.
+
+### `server.hub`
+
+What the server keeps in memory for each conversation: a ring of recent frames, so a tab
+that reconnects picks up where it was, and the running turn whole, so a reload can
+rebuild it. The defaults suit a desktop. A small device lowers them.
+
+| Key             | Type         | Default | Notes                                                             |
+| --------------- | ------------ | ------- | ----------------------------------------------------------------- |
+| `maxSessions`   | int ≥ 1      | `64`    | Conversations whose state stays after everyone has left.          |
+| `replayFrames`  | int ≥ 16     | `512`   | Frames one ring keeps.                                            |
+| `replayBytes`   | int ≥ 64 KiB | 4 MiB   | Bytes one ring keeps.                                             |
+| `turnLogBytes`  | int ≥ 64 KiB | 16 MiB  | Bytes of a running turn kept whole.                               |
+| `socketBytes`   | int ≥ 1 MiB  | 4 MiB   | Bytes one socket may have queued. Past it, it closes with 1013.   |
+| `retainedBytes` | int ≥ 0      | `0`     | Rings and turn logs together. `0` is off.                         |
+| `idleSeconds`   | int ≥ 0      | `0`     | How long a conversation nobody is in keeps its state. `0` is off. |
+
+A conversation's state goes when nobody is in it and no turn runs or waits, least recently
+used first: while there are more than `maxSessions`, while all of them hold more than
+`retainedBytes`, or once it has sat unused for `idleSeconds`. A conversation in use is
+never dropped to meet a number, so a hub whose conversations are all busy can hold more.
+There is no timer. The server looks when a conversation is opened, when its last tab
+leaves, when a turn ends, and, with `retainedBytes` set, as frames are written.
+
+Losing the state loses nothing stored. A tab that comes back is told its replay is not
+complete and reads the transcript from storage. A turn past `turnLogBytes` is rebuilt the
+same way once it ends. A client tells a conversation made again from the one it
+left by the `epoch` it sends back with `session.resume`. The web client does not send one
+yet, so leave `retainedBytes` and `idleSeconds` off where people use it.
+
+```yaml
+server:
+  hub:
+    maxSessions: 8
+    replayBytes: 524288
+    turnLogBytes: 4194304
+    idleSeconds: 900
+```
+
+Read at startup.
 
 ---
 
@@ -728,15 +769,16 @@ Agents are created, renamed and deleted through `PATCH /api/settings` (which car
 
 ## Environment variables
 
-| Variable                     | Does                                                                       |
-| ---------------------------- | -------------------------------------------------------------------------- |
-| `DARKWIRE_HOME`              | The root directory. Same as `--home`.                                      |
-| `DARKWIRE_PASSWORD`          | Fallback for `darkwire serve --password`.                                  |
-| `DARKWIRE_USERNAME`          | Fallback for `darkwire serve --username`.                                  |
-| `DARKWIRE_LANG`              | Locale override. Ranks above `config.ui.locale`, which ranks above `LANG`. |
-| `DARKWIRE_LOG_LEVEL`         | Then `LOG_LEVEL`, then `info`.                                             |
-| `DARKWIRE_DEBUG`             | Any non-empty value prints stack traces instead of the friendly message.   |
-| `DARKWIRE_FIDELITY_ORIGINAL` | Path used by the optional e2e design-fidelity gate. Without it, it skips.  |
+| Variable                        | Does                                                                                                              |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `DARKWIRE_HOME`                 | The root directory. Same as `--home`.                                                                             |
+| `DARKWIRE_PASSWORD`             | Fallback for `darkwire serve --password`.                                                                         |
+| `DARKWIRE_USERNAME`             | Fallback for `darkwire serve --username`.                                                                         |
+| `DARKWIRE_LANG`                 | Locale override. Ranks above `config.ui.locale`, which ranks above `LANG`.                                        |
+| `DARKWIRE_LOG_LEVEL`            | Then `LOG_LEVEL`, then `info`.                                                                                    |
+| `DARKWIRE_DEBUG`                | Any non-empty value prints stack traces instead of the friendly message.                                          |
+| `DARKWIRE_MAX_BLOCKING_THREADS` | Caps the threads that run file and database work. Tokio's default is 512. `TOKIO_WORKER_THREADS` sets the others. |
+| `DARKWIRE_FIDELITY_ORIGINAL`    | Path used by the optional e2e design-fidelity gate. Without it, it skips.                                         |
 
 Provider keys — read only when the vault has no entry for that instance, because **the
 vault wins over the environment**:

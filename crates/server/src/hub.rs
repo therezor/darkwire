@@ -87,6 +87,7 @@ use crate::replay::{MAX_REPLAY_BYTES, ReplayBuffer};
 use crate::turn_log::TurnLog;
 use crate::view::{accepted, admits, admitted, classify};
 use darkwire_core::db::blocking;
+use darkwire_protocol::config::HubConfig;
 use darkwire_protocol::rest::{CallPart, CallSource};
 use serde_json::Value;
 
@@ -652,6 +653,24 @@ struct SessionState {
     compacting: Option<CancellationToken>,
     /// The last `context.usage`: what the next request costs and the window.
     usage: Option<(u64, u64)>,
+    /// When it last sent a frame or gained or lost a client, by the hub's clock.
+    active_ms: i64,
+}
+
+impl SessionState {
+    /// Nobody is in it and nothing is running or waiting to.
+    fn unused(&self) -> bool {
+        self.clients.is_empty()
+            && self.running.is_none()
+            && self.queue.is_empty()
+            && !self.rewinding
+    }
+
+    fn retained_bytes(&self) -> usize {
+        self.ring
+            .retained_bytes()
+            .saturating_add(self.turn_log.retained_bytes())
+    }
 }
 
 /// Everything the hub mutates, behind one lock.
@@ -660,6 +679,10 @@ struct HubInner {
     connections: HashMap<String, Connection>,
     /// The acked ids of evicted sessions, given back if one is made again.
     evicted_acks: LruCache<String, IndexMap<String, String>>,
+    bounds: HubBounds,
+    clock: Arc<dyn Clock>,
+    /// Cleared for a session whose state is dropped.
+    approvals: Arc<HubApprovalGate>,
 }
 
 // Options
@@ -735,15 +758,68 @@ pub const DEFAULT_REPLAY_FRAMES: usize = 512;
 /// what spends it is tool output.
 pub const DEFAULT_TURN_LOG_BYTES: usize = 16 * 1024 * 1024;
 
+/// What the hub keeps in memory, and when it lets go of it. Read once, when
+/// the hub is built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HubBounds {
+    /// Sessions whose state outlives their last client.
+    pub max_sessions: usize,
+    /// Frames one replay ring keeps.
+    pub replay_frames: usize,
+    /// Bytes one replay ring keeps.
+    pub replay_bytes: usize,
+    /// Bytes of a running turn kept whole for a reload.
+    pub turn_log_bytes: usize,
+    /// Bytes one connection may have queued before it is closed with 1013.
+    pub socket_bytes: usize,
+    /// Replay rings and turn logs together. `0` is off.
+    pub retained_bytes: usize,
+    /// How long a session nobody is in keeps its state. `0` is off.
+    pub idle_ms: u64,
+}
+
+impl Default for HubBounds {
+    fn default() -> HubBounds {
+        HubBounds {
+            max_sessions: DEFAULT_MAX_SESSIONS,
+            replay_frames: DEFAULT_REPLAY_FRAMES,
+            replay_bytes: MAX_REPLAY_BYTES,
+            turn_log_bytes: DEFAULT_TURN_LOG_BYTES,
+            socket_bytes: DEFAULT_MAX_BUFFERED_BYTES,
+            retained_bytes: 0,
+            idle_ms: 0,
+        }
+    }
+}
+
+impl From<&HubConfig> for HubBounds {
+    fn from(config: &HubConfig) -> HubBounds {
+        let size = |value: u64| usize::try_from(value).unwrap_or(usize::MAX);
+        HubBounds {
+            max_sessions: size(config.max_sessions),
+            replay_frames: size(config.replay_frames),
+            replay_bytes: size(config.replay_bytes),
+            turn_log_bytes: size(config.turn_log_bytes),
+            socket_bytes: size(config.socket_bytes),
+            retained_bytes: size(config.retained_bytes),
+            idle_ms: config.idle_seconds.saturating_mul(1_000),
+        }
+    }
+}
+
+impl HubBounds {
+    /// Whether a session last active at `active_ms` has sat unused too long.
+    fn stale(&self, now_ms: i64, active_ms: i64) -> bool {
+        self.idle_ms > 0
+            && u64::try_from(now_ms.saturating_sub(active_ms)).unwrap_or(0) >= self.idle_ms
+    }
+}
+
 /// How the hub is built.
 #[derive(Clone)]
 pub struct SessionHubOptions {
-    /// Frames the replay ring keeps per session. `None` is
-    /// [`DEFAULT_REPLAY_FRAMES`]; a test shrinks it to reach the fallback.
-    pub replay_frames: Option<usize>,
-    /// Bytes of the running turn kept whole. `None` is
-    /// [`DEFAULT_TURN_LOG_BYTES`]; a test shrinks it to overflow the log.
-    pub turn_log_bytes: Option<usize>,
+    /// What it keeps in memory, and when it lets go.
+    pub bounds: HubBounds,
     /// The loop to start the next turn on, resolved once per turn.
     pub loop_for: LoopResolver,
     /// Which agent an id actually names.
@@ -763,8 +839,6 @@ pub struct SessionHubOptions {
     pub new_id: Option<IdSource>,
     /// How many messages one session may hold while a turn runs.
     pub max_queue_depth: Option<usize>,
-    /// How many sessions keep their replay ring in memory.
-    pub max_sessions: Option<usize>,
     /// The steering queue the loops read. The hub opens a session's queue
     /// before its turn starts and closes it after, so it alone decides what an
     /// unread steer becomes.
@@ -805,8 +879,7 @@ struct TurnFailure {
 /// One session, many connections, one turn at a time.
 pub struct SessionHub {
     inner: Mutex<HubInner>,
-    replay_buffer_size: usize,
-    turn_log_max_bytes: usize,
+    bounds: HubBounds,
     loop_for: LoopResolver,
     resolve_agent_id: AgentResolver,
     store: Arc<SessionStore>,
@@ -815,7 +888,6 @@ pub struct SessionHub {
     clock: Arc<dyn Clock>,
     new_id: IdSource,
     max_queue_depth: usize,
-    max_sessions: usize,
     steering: Arc<SteeringQueue>,
     expiry: ExpiryWatch,
     jobs: Option<BackgroundJobs>,
@@ -861,6 +933,7 @@ impl std::fmt::Debug for SessionHub {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SessionHub")
             .field("sessions", &self.session_count())
+            .field("retained_bytes", &self.retained_bytes())
             .finish_non_exhaustive()
     }
 }
@@ -975,9 +1048,11 @@ impl SessionHub {
                 evicted_acks: LruCache::new(
                     NonZeroUsize::new(MAX_EVICTED_ACKS).unwrap_or(NonZeroUsize::MIN),
                 ),
+                bounds: options.bounds,
+                clock: Arc::clone(&clock),
+                approvals: Arc::clone(&options.approvals),
             }),
-            replay_buffer_size: options.replay_frames.unwrap_or(DEFAULT_REPLAY_FRAMES),
-            turn_log_max_bytes: options.turn_log_bytes.unwrap_or(DEFAULT_TURN_LOG_BYTES),
+            bounds: options.bounds,
             loop_for: options.loop_for,
             resolve_agent_id: options.resolve_agent_id,
             store: options.store,
@@ -986,7 +1061,6 @@ impl SessionHub {
             clock,
             new_id,
             max_queue_depth: options.max_queue_depth.unwrap_or(DEFAULT_MAX_QUEUE_DEPTH),
-            max_sessions: options.max_sessions.unwrap_or(DEFAULT_MAX_SESSIONS),
             steering: options.steering,
             expiry: ExpiryWatch::default(),
             jobs: options.jobs,
@@ -1150,6 +1224,17 @@ impl SessionHub {
         self.inner.lock().sessions.len()
     }
 
+    /// What it keeps in memory, as it was built.
+    pub fn bounds(&self) -> HubBounds {
+        self.bounds
+    }
+
+    /// Replay rings and turn logs together, as `server.hub.retainedBytes`
+    /// counts them.
+    pub fn retained_bytes(&self) -> usize {
+        self.inner.lock().retained_bytes()
+    }
+
     /// Whether a turn is running on this session.
     pub fn busy(&self, session_key: &str) -> bool {
         self.inner
@@ -1278,7 +1363,7 @@ impl SessionHub {
 
         let max_buffered_bytes = options
             .max_buffered_bytes
-            .unwrap_or(DEFAULT_MAX_BUFFERED_BYTES);
+            .unwrap_or(self.bounds.socket_bytes);
         let connection = Connection {
             tx,
             buffered: Arc::clone(&buffered),
@@ -1288,9 +1373,10 @@ impl SessionHub {
             // double its payload), and the stored tail in the envelope, which
             // the live budget stands in for.
             max_replayed_bytes: options.max_replayed_bytes.unwrap_or_else(|| {
-                self.turn_log_max_bytes
+                self.bounds
+                    .turn_log_bytes
                     .saturating_mul(2)
-                    .max(MAX_REPLAY_BYTES)
+                    .max(self.bounds.replay_bytes)
                     .saturating_add(max_buffered_bytes)
             }),
             channel: options.channel.unwrap_or_else(|| "web".to_owned()),
@@ -2647,6 +2733,8 @@ impl SessionHub {
                 );
             }
         }
+        // Others only: this session's status is still to be announced.
+        self.inner.lock().evict(&session_key);
         // The next turn's own `turn.start` and status say the session is busy
         // again; announcing idle first would make a queue look like a gap.
         if !self.drain(&session_key) {
@@ -2921,8 +3009,8 @@ impl SessionHub {
                 key: key.to_owned(),
                 seq: 0,
                 epoch: self.next_epoch(),
-                ring: ReplayBuffer::new(self.replay_buffer_size, MAX_REPLAY_BYTES),
-                turn_log: TurnLog::new(self.turn_log_max_bytes),
+                ring: ReplayBuffer::new(self.bounds.replay_frames, self.bounds.replay_bytes),
+                turn_log: TurnLog::new(self.bounds.turn_log_bytes),
                 clients: Vec::new(),
                 queue: VecDeque::new(),
                 running: None,
@@ -2930,48 +3018,14 @@ impl SessionHub {
                 rewinding: false,
                 compacting: None,
                 usage: None,
+                active_ms: self.clock.now_ms(),
             },
         );
         // Excluded from its own eviction: nothing has attached to it yet, so by
         // every measure of "idle" it is the best victim in the map — and
         // evicting the session a client is in the middle of opening would drop
         // the state that call is about to use.
-        self.evict(inner, key);
-    }
-
-    /// Drops the least-recently-used idle sessions until the cap holds.
-    ///
-    /// Stops as soon as nothing is idle, which leaves the map over its cap: the
-    /// alternative is dropping the replay ring of a conversation someone is
-    /// watching, or killing a turn, to satisfy a number that exists to bound
-    /// *idle* memory.
-    fn evict(&self, inner: &mut HubInner, exclude: &str) {
-        while inner.sessions.len() > self.max_sessions {
-            let victim = inner
-                .sessions
-                .iter()
-                // LRU end first, which is the same order the old
-                // last-touched scan produced.
-                .rev()
-                .find(|(key, state)| {
-                    key.as_str() != exclude
-                        && state.clients.is_empty()
-                        && state.running.is_none()
-                        && state.queue.is_empty()
-                        && !state.rewinding
-                })
-                .map(|(key, _)| key.clone());
-            let Some(victim) = victim else {
-                return;
-            };
-            if let Some(state) = inner.sessions.pop(&victim)
-                && !state.acked.is_empty()
-            {
-                inner.evicted_acks.put(victim.clone(), state.acked);
-            }
-            self.approvals.clear_session(&victim);
-            tracing::debug!(session_key = %victim, "evicted idle session state");
-        }
+        inner.evict(key);
     }
 
     /// Moves a connection onto another session and reports where it landed.
@@ -3266,9 +3320,7 @@ impl SessionHub {
         };
         connection.closing = true;
         let key = connection.session_key();
-        if let Some(state) = inner.sessions.get_mut(&key) {
-            state.clients.retain(|id| id != connection_id);
-        }
+        inner.remove_client(&key, connection_id);
     }
 
     fn disconnect(&self, connection_id: &str) {
@@ -3305,9 +3357,11 @@ impl HubInner {
     }
 
     fn emit(&mut self, session_key: &str, event: HubEvent) {
+        let now = self.clock.now_ms();
         let Some(state) = self.sessions.get_mut(session_key) else {
             return;
         };
+        state.active_ms = now;
         state.seq += 1;
         let message = event.sequenced(state.seq);
         Self::account(state, &message);
@@ -3320,6 +3374,59 @@ impl HubInner {
         self.send_to_session(session_key, &mut Encoded::with_text(&message, text));
         if let Some(state) = self.sessions.peek_mut(session_key) {
             state.ring.push(message, bytes);
+        }
+        if self.bounds.retained_bytes > 0 && self.retained_bytes() > self.bounds.retained_bytes {
+            self.evict(session_key);
+        }
+    }
+
+    /// Replay rings and turn logs together. Summed when asked rather than
+    /// kept as a running total, which every clear and overflow would have to
+    /// keep honest.
+    fn retained_bytes(&self) -> usize {
+        self.sessions
+            .iter()
+            .map(|(_, state)| state.retained_bytes())
+            .fold(0, usize::saturating_add)
+    }
+
+    /// Drops the state of sessions nobody is using, least recently used first:
+    /// while there are more than the cap, while all of them hold more than
+    /// their byte cap, and any that sat unused past the idle limit.
+    ///
+    /// Stops when nothing unused is left, which can leave the hub over a cap:
+    /// the alternative is dropping the replay ring of a conversation someone
+    /// is watching, or killing a turn, to satisfy a number that exists to
+    /// bound *idle* memory.
+    ///
+    /// Clears the approval gate under the hub's lock. The gate never takes the
+    /// hub's lock while holding its own, so the order is hub, then gate.
+    fn evict(&mut self, exclude: &str) {
+        let now = self.clock.now_ms();
+        loop {
+            let crowded = self.sessions.len() > self.bounds.max_sessions
+                || (self.bounds.retained_bytes > 0
+                    && self.retained_bytes() > self.bounds.retained_bytes);
+            let victim = self
+                .sessions
+                .iter()
+                .rev()
+                .find(|(key, state)| {
+                    key.as_str() != exclude
+                        && state.unused()
+                        && (crowded || self.bounds.stale(now, state.active_ms))
+                })
+                .map(|(key, _)| key.clone());
+            let Some(victim) = victim else {
+                return;
+            };
+            if let Some(state) = self.sessions.pop(&victim)
+                && !state.acked.is_empty()
+            {
+                self.evicted_acks.put(victim.clone(), state.acked);
+            }
+            self.approvals.clear_session(&victim);
+            tracing::debug!(session_key = %victim, "evicted idle session state");
         }
     }
 
@@ -3421,18 +3528,20 @@ impl HubInner {
         else {
             return;
         };
-        if previous != session_key {
-            if let Some(state) = self.sessions.get_mut(&previous) {
-                state.clients.retain(|id| id != connection_id);
-            }
-            if let Some(connection) = self.connections.get(connection_id) {
-                session_key.clone_into(&mut connection.session_key.lock());
-            }
-        }
+        let now = self.clock.now_ms();
         if let Some(state) = self.sessions.get_mut(session_key)
             && !state.clients.iter().any(|id| id == connection_id)
         {
+            state.active_ms = now;
             state.clients.push(connection_id.to_owned());
+        }
+        // Counted in the new session first, so the old one emptying cannot
+        // evict the state this connection is moving to.
+        if previous != session_key {
+            self.remove_client(&previous, connection_id);
+            if let Some(connection) = self.connections.get(connection_id) {
+                session_key.clone_into(&mut connection.session_key.lock());
+            }
         }
     }
 
@@ -3506,10 +3615,26 @@ impl HubInner {
             return;
         };
         let key = connection.session_key();
-        if let Some(state) = self.sessions.get_mut(&key) {
-            state.clients.retain(|id| id != connection_id);
-        }
+        self.remove_client(&key, connection_id);
         tracing::debug!(connection_id, session_key = %key, "hub connection closed");
+    }
+
+    /// Takes a connection out of a session. The last one out is when the
+    /// hub looks for state nobody is using.
+    fn remove_client(&mut self, session_key: &str, connection_id: &str) {
+        let now = self.clock.now_ms();
+        let Some(state) = self.sessions.get_mut(session_key) else {
+            return;
+        };
+        let before = state.clients.len();
+        state.clients.retain(|id| id != connection_id);
+        if state.clients.len() == before {
+            return;
+        }
+        state.active_ms = now;
+        if state.clients.is_empty() {
+            self.evict("");
+        }
     }
 }
 

@@ -212,6 +212,7 @@
       "host": "bind address, overriding the configured default",
       "password": "set or rotate the login password (or DARKWIRE_PASSWORD)",
       "port": "port, overriding the configured default",
+      "seedConfig": "a config to start from when there is none yet",
       "ui": "a built UI to serve, instead of the bundled one",
       "username": "set the login name alongside --password (or DARKWIRE_USERNAME)",
       "workspaces": "folder the workspaces live in, overriding the configured default"

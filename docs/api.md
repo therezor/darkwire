@@ -344,7 +344,7 @@ The answer is always a `session.replay` first, and it takes one of three shapes:
   frames after `lastSeq` follow.
 - **A fresh attach, or a gap past the ring, with a turn running**: `complete: false` and
   `resumingTurnId`, followed by that turn's own frames, in full. The server keeps the
-  running turn whole from its `turn.start` (up to 16 MiB; adjacent deltas of one part are
+  running turn whole from its `turn.start` (up to 16 MiB by default; adjacent deltas of one part are
   merged as they are kept, so length costs little and tool output is what spends it).
   Storage cannot describe a turn that has not finished; these frames can, including every
   nested `subagent.event`. The client drops whatever it held for that turn and rebuilds it
@@ -431,10 +431,11 @@ sender knows which message was not taken and stops waiting for its ack.
 
 The server reads at most 16 frames ahead of the hub per socket, each at most 8 MiB; past
 that it stops reading and TCP pushes back on the sender. A socket that buffers more than
-4 MiB of live frames is closed with code 1013. A client that cannot keep up is better told
+4 MiB of live frames (by default) is closed with code 1013. A client that cannot keep up is better told
 than starved.
 A resume's replay is counted against a budget of its own, room for one whole replay: twice
-the 16 MiB turn log, plus the 4 MiB above. Counting it
+the turn log's size, plus the live budget. Both are set under
+[`server.hub`](configuration.md#serverhub). Counting it
 against the live budget closed the socket on any replay larger than 4 MiB, which the
 client's next resume asked for again. A client that resumes over and over without reading
 still reaches the cap and is closed with 1013.

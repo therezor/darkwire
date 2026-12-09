@@ -56,7 +56,6 @@ pub mod ws;
 pub mod hooks;
 
 pub use files::{MAX_TEXT_BODY_BYTES, MAX_UPLOAD_BYTES};
-pub use ws::MAX_BUFFERED_BYTES;
 
 /// How many login attempts one caller gets per minute.
 ///

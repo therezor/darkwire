@@ -34,7 +34,9 @@ pub mod testkit;
 
 pub use capped_lines::{CappedLine, CappedLines};
 pub use clock::{Clock, SystemClock, sleep};
-pub use config::{LoadConfigOptions, LoadedConfig, load_config, parse_config, save_config};
+pub use config::{
+    LoadConfigOptions, LoadedConfig, load_config, parse_config, save_config, seed_config,
+};
 pub use cron::{CronSpec, next_cron_run, parse_cron};
 pub use db::Database;
 pub use errors::{ErrorKind, Result, WireError};

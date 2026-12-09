@@ -28,7 +28,7 @@ use darkwire_server::app::{ServerOptions, create_server};
 use darkwire_server::approvals::{HubApprovalGate, HubApprovalGateOptions};
 use darkwire_server::auth::SESSION_COOKIE;
 use darkwire_server::auth_store::AuthStore;
-use darkwire_server::hub::{AgentResolution, SessionHub, SessionHubOptions};
+use darkwire_server::hub::{AgentResolution, HubBounds, SessionHub, SessionHubOptions};
 use darkwire_server::runtime::ServerRuntime;
 use darkwire_server::testkit::{
     CountingRandom, FakeHasher, FakeRuntime, FakeRuntimeOptions, NOW, TestServer,
@@ -97,8 +97,7 @@ fn unclaimed(config: Config) -> Unclaimed {
     .expect("a fake runtime");
 
     let hub = SessionHub::new(SessionHubOptions {
-        replay_frames: None,
-        turn_log_bytes: None,
+        bounds: HubBounds::default(),
         // Nothing is configured, which is the honest state of an install nobody
         // has finished setting up. Every frame but a turn still works.
         loop_for: Arc::new(|_| Ok(None)),
@@ -114,7 +113,6 @@ fn unclaimed(config: Config) -> Unclaimed {
         clock: Some(Arc::clone(&clock)),
         new_id: None,
         max_queue_depth: None,
-        max_sessions: None,
         steering: Arc::new(darkwire_agent::SteeringQueue::new()),
         jobs: None,
     });
