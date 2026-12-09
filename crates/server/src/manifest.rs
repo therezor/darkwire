@@ -161,6 +161,10 @@ pub enum RouteId {
     SessionsBranch,
     /// `GET /api/sessions/:key/turns`
     SessionsTurns,
+    /// `GET /api/sessions/:key/calls/:callId`
+    SessionsCall,
+    /// `GET /api/sessions/:key/messages/:seq`
+    SessionsMessage,
     /// `GET /api/sessions/:key/tasks`
     SessionsTasks,
     /// `DELETE /api/sessions/:key/tasks`
@@ -299,6 +303,8 @@ impl RouteId {
             RouteId::SessionsContext => "sessions.context",
             RouteId::SessionsBranch => "sessions.branch",
             RouteId::SessionsTurns => "sessions.turns",
+            RouteId::SessionsCall => "sessions.call",
+            RouteId::SessionsMessage => "sessions.message",
             RouteId::SessionsTasks => "sessions.tasks",
             RouteId::SessionsTasksClear => "sessions.tasks.clear",
             RouteId::AgentsList => "agents.list",
@@ -355,7 +361,7 @@ impl RouteId {
 }
 
 /// The routes every build serves.
-const BASE: [Route; 69] = [
+const BASE: [Route; 71] = [
     // Status and health
     Route {
         id: RouteId::SystemHealth,
@@ -546,6 +552,18 @@ const BASE: [Route; 69] = [
         id: RouteId::SessionsTurns,
         method: RouteMethod::GET,
         path: "/api/sessions/:key/turns",
+        auth: RouteAuth::Required,
+    },
+    Route {
+        id: RouteId::SessionsCall,
+        method: RouteMethod::GET,
+        path: "/api/sessions/:key/calls/:callId",
+        auth: RouteAuth::Required,
+    },
+    Route {
+        id: RouteId::SessionsMessage,
+        method: RouteMethod::GET,
+        path: "/api/sessions/:key/messages/:seq",
         auth: RouteAuth::Required,
     },
     // The plan the conversation is running on. Its own route rather than a
@@ -872,8 +890,8 @@ const HOOKS: [Route; 5] = [
 
 /// `BASE` followed by `HOOKS`, in const so the manifest stays a `&[Route]`.
 #[cfg(feature = "test-hooks")]
-const fn with_hooks(base: &[Route; 69], hooks: &[Route; 5]) -> [Route; 74] {
-    let mut all = [base[0]; 74];
+const fn with_hooks(base: &[Route; 71], hooks: &[Route; 5]) -> [Route; 76] {
+    let mut all = [base[0]; 76];
     let mut i = 0;
     while i < base.len() {
         all[i] = base[i];
@@ -888,7 +906,7 @@ const fn with_hooks(base: &[Route; 69], hooks: &[Route; 5]) -> [Route; 74] {
 }
 
 #[cfg(feature = "test-hooks")]
-const ALL: [Route; 74] = with_hooks(&BASE, &HOOKS);
+const ALL: [Route; 76] = with_hooks(&BASE, &HOOKS);
 
 /// Every route this build serves, and the only path to one.
 #[cfg(not(feature = "test-hooks"))]

@@ -16,9 +16,11 @@
 
 use axum::extract::Query;
 use axum::http::Uri;
+use darkwire_protocol::rest::CallPart;
 use darkwire_server::queries::{
-    DEFAULT_PAGE_LIMIT, DeleteQuery, MAX_PAGE_LIMIT, NotificationListQuery, OptionalPathQuery,
-    PageQuery, PathQuery, SessionListQuery, SessionSort, TurnsQuery, WsQuery,
+    CallQuery, DEFAULT_PAGE_LIMIT, DeleteQuery, MAX_PAGE_LIMIT, MessageOrder, MessagesQuery,
+    NotificationListQuery, OptionalPathQuery, PageQuery, PathQuery, SessionListQuery, SessionSort,
+    TurnsQuery, WsQuery,
 };
 use garde::Validate as _;
 
@@ -273,6 +275,56 @@ fn each_view_parameter_reads_as_its_type() {
 fn a_coalescing_window_past_the_maximum_is_refused() {
     let query: WsQuery = parse("coalesceMs=2001").expect("it reads as a number");
     assert!(query.validate().is_err());
+}
+
+// The transcript and its calls
+
+#[test]
+fn a_transcript_request_reads_oldest_first_and_whole_unless_told() {
+    let query: MessagesQuery = parse("").expect("a transcript request");
+    assert_eq!(query.order, MessageOrder::Asc);
+    assert_eq!((query.clip, query.reasoning), (0, true));
+}
+
+#[test]
+fn a_transcript_request_reads_its_order_clip_and_reasoning() {
+    let query: MessagesQuery =
+        parse("order=desc&clip=300&reasoning=false&limit=20").expect("a transcript request");
+    assert!(query.validate().is_ok());
+    assert_eq!(query.order, MessageOrder::Desc);
+    assert_eq!((query.clip, query.reasoning, query.limit), (300, false, 20));
+    let query: MessagesQuery = parse("clip=99999999").expect("it reads as a number");
+    assert!(query.validate().is_err());
+    assert!(parse::<MessagesQuery>("order=sideways").is_err());
+}
+
+#[test]
+fn a_call_request_reads_every_parameter_as_its_type() {
+    let query: CallQuery = parse(
+        "turnId=t1&part=result&scope=sub%3A1&step=1&path=%2Fcontent&offset=5&limit=10&clip=300",
+    )
+    .expect("a call request");
+    assert!(query.validate().is_ok());
+    assert_eq!(query.part, CallPart::Result);
+    assert_eq!(query.scope.as_deref(), Some("sub:1"));
+    assert_eq!(
+        (query.step, query.offset, query.limit),
+        (Some(1), 5, Some(10))
+    );
+    assert_eq!((query.path.as_str(), query.clip), ("/content", 300));
+
+    let bare: CallQuery = parse("turnId=t1").expect("a call request");
+    assert_eq!(bare.part, CallPart::Args);
+    assert_eq!((bare.path.as_str(), bare.offset, bare.limit), ("", 0, None));
+}
+
+#[test]
+fn a_call_request_needs_its_turn_and_a_slice_that_holds_something() {
+    assert!(parse::<CallQuery>("part=args").is_err());
+    let empty: CallQuery = parse("turnId=").expect("it reads as an empty string");
+    assert!(empty.validate().is_err());
+    let nothing: CallQuery = parse("turnId=t1&limit=0").expect("it reads as a number");
+    assert!(nothing.validate().is_err());
 }
 
 // Turns

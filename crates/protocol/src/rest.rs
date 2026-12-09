@@ -27,7 +27,7 @@ use crate::config::{Config, ConfigPatch, McpTransport, ReasoningEffort};
 use crate::environment::EnvironmentDefinition;
 use crate::extension::ExtensionContribution;
 use crate::json::{MAX_SAFE_INTEGER, Nullable, True, positive, yes};
-use crate::messages::{StopReason, StoredMessage, Usage};
+use crate::messages::{Clip, StopReason, StoredMessage, Usage};
 use crate::subagent::SubagentRunRef;
 use crate::tasks::TaskItem;
 use crate::tools::ToolDefinition;
@@ -686,6 +686,104 @@ pub struct SessionMessagesResponse {
     /// and no indication anything went wrong.
     #[serde(default)]
     pub failures: IndexMap<String, String>,
+}
+
+/// Which half of a tool call: what it was asked, or what it answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CallPart {
+    /// What the model asked for.
+    #[default]
+    Args,
+    /// What the tool answered.
+    Result,
+}
+
+/// Where a call was found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CallSource {
+    /// Parked for an answer.
+    Approval,
+    /// The running turn.
+    Turn,
+    /// The frames kept after it.
+    Ring,
+    /// The stored rows.
+    Storage,
+}
+
+/// `GET /api/sessions/:key/calls/:callId`: one part of one call, whole.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+#[garde(allow_unvalidated)]
+pub struct CallResponse {
+    /// The call.
+    #[garde(length(utf16, min = 1))]
+    pub call_id: String,
+    /// The turn the call ran in. A subagent's call ran in the subagent's turn.
+    #[garde(length(utf16, min = 1))]
+    pub turn_id: String,
+    /// Which half.
+    pub part: CallPart,
+    /// Where it was found.
+    pub source: CallSource,
+    /// A JSON Pointer into the part. Empty for the whole part.
+    pub path: String,
+    /// What is at `path`. A string is the slice `offset` and `limit` asked
+    /// for. Anything else is whole, with strings longer than `clip` clipped.
+    pub value: Value,
+    /// A string's whole length, in UTF-16 units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(range(max = MAX_SAFE_INTEGER))]
+    pub total: Option<u64>,
+    /// Where the slice starts, in UTF-16 units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(range(max = MAX_SAFE_INTEGER))]
+    pub offset: Option<u64>,
+    /// Where the next slice starts. Absent when this one reached the end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(range(max = MAX_SAFE_INTEGER))]
+    pub next_offset: Option<u64>,
+    /// The strings `clip` cut, with paths into the part.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[garde(dive)]
+    pub clipped: Vec<Clip>,
+}
+
+/// `GET /api/sessions/:key/messages/:seq`: one stored row, or what is at one
+/// path in it, whole. The path is one a row's `clipped` names.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+#[garde(allow_unvalidated)]
+pub struct MessagePartResponse {
+    /// The conversation.
+    #[garde(length(utf16, min = 1))]
+    pub session_key: String,
+    /// The row.
+    #[garde(range(max = MAX_SAFE_INTEGER))]
+    pub seq: u64,
+    /// A JSON Pointer into the row. Empty for the whole row.
+    pub path: String,
+    /// What is at `path`. A string is the slice `offset` and `limit` asked
+    /// for. Anything else is whole, with strings longer than `clip` clipped.
+    pub value: Value,
+    /// A string's whole length, in UTF-16 units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(range(max = MAX_SAFE_INTEGER))]
+    pub total: Option<u64>,
+    /// Where the slice starts, in UTF-16 units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(range(max = MAX_SAFE_INTEGER))]
+    pub offset: Option<u64>,
+    /// Where the next slice starts. Absent when this one reached the end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(range(max = MAX_SAFE_INTEGER))]
+    pub next_offset: Option<u64>,
+    /// The strings `clip` cut, with paths into the row.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[garde(dive)]
+    pub clipped: Vec<Clip>,
 }
 
 /// `POST /api/sessions`.

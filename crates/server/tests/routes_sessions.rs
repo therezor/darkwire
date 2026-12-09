@@ -1342,3 +1342,333 @@ fn base64_url(value: &str) -> String {
     use base64::Engine as _;
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(value)
 }
+
+// The transcript, from the end
+
+fn seqs_of(answer: &Answer) -> Vec<u64> {
+    answer.json()["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["seq"].as_u64().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_transcript_pages_back_from_its_end() {
+    let test = server();
+    seed_session(&test, "s-1", "Planning", 5);
+
+    let mut seen = Vec::new();
+    let mut uri = "/api/sessions/s-1/messages?order=desc&limit=2".to_owned();
+    let mut pages = 0;
+    loop {
+        let page = get(&test, &uri).await;
+        assert_eq!(page.status, StatusCode::OK);
+        seen.extend(seqs_of(&page));
+        pages += 1;
+        match page.json()["nextCursor"].as_str() {
+            Some(cursor) => {
+                uri = format!("/api/sessions/s-1/messages?order=desc&limit=2&cursor={cursor}");
+            }
+            None => break,
+        }
+    }
+    assert_eq!(pages, 3);
+    assert_eq!(seen, [5, 4, 3, 2, 1]);
+}
+
+#[tokio::test]
+async fn a_cursor_read_in_the_other_order_is_refused() {
+    let test = server();
+    seed_session(&test, "s-1", "Planning", 3);
+    let forward = get(&test, "/api/sessions/s-1/messages?limit=1").await;
+    let cursor = forward.json()["nextCursor"].as_str().unwrap().to_owned();
+    let answer = get(
+        &test,
+        &format!("/api/sessions/s-1/messages?order=desc&limit=1&cursor={cursor}"),
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST);
+}
+
+/// An assistant row with reasoning and a long answer, then a long tool result
+/// in its envelope, all in turn `t1`.
+fn seed_long_turn(test: &TestServer, key: &str) {
+    let store = store(test);
+    let assistant: ChatMessage = serde_json::from_value(json!({
+        "role": "assistant",
+        "content": [{ "type": "text", "text": "a".repeat(1_000) }],
+        "reasoning": "r".repeat(700),
+        "reasoningMs": 1_200,
+        "toolCalls": [{
+            "id": "c1",
+            "name": "write",
+            "argumentsJson": json!({ "path": "a.txt", "content": format!("{}😀{}", "w".repeat(3_000), "x".repeat(10)) }).to_string(),
+        }],
+    }))
+    .unwrap();
+    let output = darkwire_security::wrap_tool_output(
+        &"o".repeat(2_000),
+        &darkwire_security::WrapToolOutputOptions::new("write", "a1b2c3d4e5f60718"),
+    )
+    .unwrap()
+    .text;
+    let tool: ChatMessage = serde_json::from_value(json!({
+        "role": "tool", "toolCallId": "c1", "name": "write", "content": output,
+    }))
+    .unwrap();
+    store
+        .append_many(
+            key,
+            vec![assistant, tool],
+            &AppendOptions {
+                turn_id: Some("t1".to_owned()),
+            },
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_small_client_reads_the_transcript_clipped_and_without_reasoning() {
+    let test = server();
+    seed_session(&test, "s-1", "Planning", 0);
+    seed_long_turn(&test, "s-1");
+
+    let answer = get(
+        &test,
+        "/api/sessions/s-1/messages?order=desc&clip=300&reasoning=false",
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::OK);
+    let rows = answer.json()["messages"].as_array().unwrap();
+    let (tool, assistant) = (&rows[0], &rows[1]);
+
+    assert!(assistant["message"].get("reasoning").is_none());
+    assert_eq!(assistant["message"]["reasoningMs"], 1_200);
+    let paths: Vec<(&str, u64)> = assistant["clipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|clip| {
+            (
+                clip["path"].as_str().unwrap(),
+                clip["chars"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            ("/message/content/0/text", 1_000),
+            ("/message/toolCalls/0/argumentsJson/content", 3_012),
+            ("/message/reasoning", 700),
+        ]
+    );
+    assert_eq!(tool["clipped"][0]["chars"], 2_000);
+    assert!(
+        !tool["message"]["content"]
+            .as_str()
+            .unwrap()
+            .contains("tool_output_")
+    );
+
+    // A browser asks for none of it and gets every row as stored.
+    let whole = get(&test, "/api/sessions/s-1/messages").await;
+    let rows = whole.json()["messages"].as_array().unwrap();
+    assert!(rows.iter().all(|row| row.get("clipped").is_none()));
+    assert_eq!(rows[0]["message"]["reasoning"].as_str().unwrap().len(), 700);
+}
+
+// One call, whole
+
+fn call_uri(query: &str) -> String {
+    format!("/api/sessions/s-1/calls/c1?turnId=t1{query}")
+}
+
+#[tokio::test]
+async fn a_stored_call_is_read_whole_or_clipped() {
+    let test = server();
+    seed_session(&test, "s-1", "Planning", 0);
+    seed_long_turn(&test, "s-1");
+
+    let whole = get(&test, &call_uri("")).await;
+    assert_eq!(whole.status, StatusCode::OK);
+    assert_eq!(whole.json()["source"], "storage");
+    assert_eq!(whole.json()["part"], "args");
+    assert_eq!(whole.json()["value"]["path"], "a.txt");
+    assert!(whole.json().get("total").is_none());
+
+    let clipped = get(&test, &call_uri("&clip=300")).await;
+    assert_eq!(clipped.json()["clipped"][0]["path"], "/content");
+    assert_eq!(clipped.json()["clipped"][0]["chars"], 3_012);
+
+    let first = get(&test, &call_uri("&step=0&path=/path")).await;
+    assert_eq!(first.json()["value"], "a.txt");
+    assert_eq!(
+        get(&test, &call_uri("&step=1")).await.status,
+        StatusCode::NOT_FOUND
+    );
+
+    let result = get(&test, &call_uri("&part=result&limit=5")).await;
+    assert_eq!(result.json()["value"], "ooooo");
+    assert_eq!(result.json()["total"], 2_000);
+    assert_eq!(result.json()["nextOffset"], 5);
+}
+
+#[tokio::test]
+async fn a_long_string_in_a_call_is_read_in_slices_that_join_up() {
+    let test = server();
+    seed_session(&test, "s-1", "Planning", 0);
+    seed_long_turn(&test, "s-1");
+
+    let mut joined = String::new();
+    let mut offset = 0;
+    loop {
+        let page = get(
+            &test,
+            &call_uri(&format!("&path=/content&offset={offset}&limit=1001")),
+        )
+        .await;
+        assert_eq!(page.status, StatusCode::OK);
+        assert_eq!(page.json()["total"], 3_012);
+        joined.push_str(page.json()["value"].as_str().unwrap());
+        match page.json()["nextOffset"].as_u64() {
+            Some(next) => offset = next,
+            None => break,
+        }
+    }
+    assert_eq!(joined, format!("{}😀{}", "w".repeat(3_000), "x".repeat(10)));
+}
+
+#[tokio::test]
+async fn a_call_that_is_not_there_is_named_for_what_is_missing() {
+    let test = server();
+    seed_session(&test, "s-1", "Planning", 0);
+    seed_long_turn(&test, "s-1");
+
+    for (uri, status) in [
+        (
+            "/api/sessions/s-1/calls/c9?turnId=t1".to_owned(),
+            StatusCode::NOT_FOUND,
+        ),
+        (call_uri("&path=/nope"), StatusCode::NOT_FOUND),
+        (call_uri("&path=content"), StatusCode::UNPROCESSABLE_ENTITY),
+        (call_uri("&limit=0"), StatusCode::UNPROCESSABLE_ENTITY),
+        (
+            "/api/sessions/s-9/calls/c1?turnId=t1".to_owned(),
+            StatusCode::NOT_FOUND,
+        ),
+    ] {
+        assert_eq!(get(&test, &uri).await.status, status, "{uri}");
+    }
+    let unnamed = get(&test, "/api/sessions/s-1/calls/c1").await;
+    assert!(unnamed.status.is_client_error());
+}
+
+#[tokio::test]
+async fn a_call_not_yet_stored_mid_turn_is_asked_for_again_later() {
+    let (test, _client, _stream) = server_mid_turn("s-1").await;
+    let answer = get(&test, "/api/sessions/s-1/calls/c1?turnId=t1").await;
+    assert_eq!(answer.status, StatusCode::CONFLICT);
+    assert_eq!(answer.json()["error"]["code"], "session_busy");
+}
+
+// One row, whole
+
+#[tokio::test]
+async fn every_string_a_page_clipped_reads_back_whole_from_its_row() {
+    let test = server();
+    seed_session(&test, "s-1", "Planning", 0);
+    seed_long_turn(&test, "s-1");
+
+    let page = get(
+        &test,
+        "/api/sessions/s-1/messages?order=desc&clip=300&reasoning=false",
+    )
+    .await;
+    let mut read = 0;
+    for row in page.json()["messages"].as_array().unwrap() {
+        let seq = row["seq"].as_u64().unwrap();
+        for clip in row["clipped"].as_array().unwrap() {
+            let (path, chars) = (
+                clip["path"].as_str().unwrap(),
+                clip["chars"].as_u64().unwrap(),
+            );
+            let mut joined = String::new();
+            let mut offset = 0;
+            loop {
+                let slice = get(
+                    &test,
+                    &format!(
+                        "/api/sessions/s-1/messages/{seq}?path={path}&offset={offset}&limit=700"
+                    ),
+                )
+                .await;
+                assert_eq!(slice.status, StatusCode::OK, "{path}");
+                assert_eq!(slice.json()["total"], chars, "{path}");
+                joined.push_str(slice.json()["value"].as_str().unwrap());
+                match slice.json()["nextOffset"].as_u64() {
+                    Some(next) => offset = next,
+                    None => break,
+                }
+            }
+            assert_eq!(joined.encode_utf16().count() as u64, chars, "{path}");
+            assert!(!joined.contains('…'), "{path}");
+            read += 1;
+        }
+    }
+    // The answer, the written file, the reasoning and the tool's result.
+    assert_eq!(read, 4);
+}
+
+#[tokio::test]
+async fn a_row_comes_whole_or_clipped_and_a_missing_one_is_a_404() {
+    let test = server();
+    seed_session(&test, "s-1", "Planning", 0);
+    seed_long_turn(&test, "s-1");
+
+    let whole = get(&test, "/api/sessions/s-1/messages/1").await;
+    assert_eq!(whole.status, StatusCode::OK);
+    assert_eq!(whole.json()["value"]["seq"], 1);
+    assert_eq!(
+        whole.json()["value"]["message"]["reasoning"]
+            .as_str()
+            .unwrap()
+            .len(),
+        700
+    );
+    let clipped = get(&test, "/api/sessions/s-1/messages/1?path=/message&clip=300").await;
+    assert_eq!(
+        clipped.json()["clipped"][0]["path"],
+        "/message/content/0/text"
+    );
+    let short = get(
+        &test,
+        "/api/sessions/s-1/messages/1?path=/message/reasoningMs&clip=300",
+    )
+    .await;
+    assert_eq!(short.json()["value"], 1_200);
+    assert!(short.json().get("clipped").is_none());
+
+    for (uri, status) in [
+        ("/api/sessions/s-1/messages/9", StatusCode::NOT_FOUND),
+        // Not the next row along.
+        ("/api/sessions/s-1/messages/0", StatusCode::NOT_FOUND),
+        (
+            "/api/sessions/s-1/messages/1?path=/nope",
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "/api/sessions/s-1/messages/1?path=message",
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "/api/sessions/s-1/messages/1?limit=0",
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        ("/api/sessions/s-9/messages/1", StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(get(&test, uri).await.status, status, "{uri}");
+    }
+}

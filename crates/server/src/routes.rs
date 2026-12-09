@@ -235,6 +235,8 @@ fn mount(
         RouteId::SessionsContext => handler!(sessions::context),
         RouteId::SessionsBranch => handler!(sessions::branch),
         RouteId::SessionsTurns => handler!(sessions::turns),
+        RouteId::SessionsCall => handler!(sessions::call),
+        RouteId::SessionsMessage => handler!(sessions::message),
         RouteId::SessionsTasks => handler!(sessions::tasks),
         RouteId::SessionsTasksClear => handler!(sessions::clear_tasks),
 

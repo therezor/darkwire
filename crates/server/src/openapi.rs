@@ -49,6 +49,12 @@ pub enum QueryShape {
     TurnsQuery,
     /// Whether the context comes with its text or as totals only.
     ContextQuery,
+    /// A transcript page, its order and how small its rows are.
+    MessagesQuery,
+    /// Which call, which part, and how much of it.
+    CallQuery,
+    /// Which part of a stored row, and how much of it.
+    MessagePartQuery,
 }
 
 /// A path-parameter shape one route accepts.
@@ -62,6 +68,10 @@ pub enum PathShape {
     NameParams,
     /// Addressed by signed token.
     TokenParams,
+    /// One tool call in a conversation.
+    CallParams,
+    /// One stored row in a conversation.
+    MessageParams,
 }
 
 /// What one route contributes to the document, beyond its manifest entry.
@@ -429,9 +439,9 @@ pub static ROUTE_DOCS: &[RouteDoc] = &[
     },
     RouteDoc {
         id: RouteId::SessionsMessages,
-        summary: "A session transcript, oldest first",
+        summary: "A session transcript: oldest first, or newest first from the end",
         body: None,
-        query: Some(QueryShape::PageQuery),
+        query: Some(QueryShape::MessagesQuery),
         params: Some(PathShape::SessionParams),
         responses: &[(200, "SessionMessagesResponse")],
     },
@@ -466,6 +476,22 @@ pub static ROUTE_DOCS: &[RouteDoc] = &[
         query: Some(QueryShape::TurnsQuery),
         params: Some(PathShape::SessionParams),
         responses: &[(200, "TurnStatsResponse")],
+    },
+    RouteDoc {
+        id: RouteId::SessionsCall,
+        summary: "One part of one tool call, whole, or a slice of one string in it",
+        body: None,
+        query: Some(QueryShape::CallQuery),
+        params: Some(PathShape::CallParams),
+        responses: &[(200, "CallResponse")],
+    },
+    RouteDoc {
+        id: RouteId::SessionsMessage,
+        summary: "One stored row, whole, or a slice of one string in it",
+        body: None,
+        query: Some(QueryShape::MessagePartQuery),
+        params: Some(PathShape::MessageParams),
+        responses: &[(200, "MessagePartResponse")],
     },
     RouteDoc {
         id: RouteId::SessionsTasks,
@@ -819,6 +845,11 @@ fn query_schema(shape: QueryShape) -> Value {
         QueryShape::OptionalPathQuery => schema_of::<OptionalPathQuery>(&mut generator),
         QueryShape::DeleteQuery => schema_of::<DeleteQuery>(&mut generator),
         QueryShape::TurnsQuery => schema_of::<TurnsQuery>(&mut generator),
+        QueryShape::MessagesQuery => schema_of::<crate::queries::MessagesQuery>(&mut generator),
+        QueryShape::CallQuery => schema_of::<crate::queries::CallQuery>(&mut generator),
+        QueryShape::MessagePartQuery => {
+            schema_of::<crate::queries::MessagePartQuery>(&mut generator)
+        }
     }
 }
 
@@ -830,6 +861,8 @@ fn path_schema(shape: PathShape) -> Value {
         PathShape::IdParams => schema_of::<crate::queries::IdParams>(&mut generator),
         PathShape::NameParams => schema_of::<crate::queries::NameParams>(&mut generator),
         PathShape::TokenParams => schema_of::<crate::queries::TokenParams>(&mut generator),
+        PathShape::CallParams => schema_of::<crate::queries::CallParams>(&mut generator),
+        PathShape::MessageParams => schema_of::<crate::queries::MessageParams>(&mut generator),
     }
 }
 

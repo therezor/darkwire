@@ -84,7 +84,8 @@ pub use keychain::{
 pub use nonce::{
     InjectionFinding, InjectionSignal, TOOL_OUTPUT_NONCE_BYTES, WrapToolOutputOptions,
     WrappedToolOutput, create_tool_output_nonce, describe_injection_findings,
-    detect_prompt_injection, tool_output_policy, tool_output_tag, wrap_tool_output,
+    detect_prompt_injection, tool_output_policy, tool_output_tag, unwrap_tool_output,
+    wrap_tool_output,
 };
 pub use policy_store::{EnvironmentListing, InstalledEnvironment, PolicyStore};
 pub use random::{OsRandom, RandomSource};

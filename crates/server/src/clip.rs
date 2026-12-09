@@ -20,11 +20,14 @@
 //! `command` on an approval is never touched: the user judges a call by its
 //! argv, and a rule is built from it.
 
+use std::borrow::Cow;
+
 use darkwire_protocol::messages::{ChatMessage, Clip, StoredMessage};
 use darkwire_protocol::ws::{
     NestedAgentEvent, NotificationBody, Posted, Sequenced, ServerMessage, SessionTruncated, Steer,
     SubagentEventBody, ToolApprovalRequest, ToolCallStarted, ToolResult, TurnStart,
 };
+use darkwire_security::unwrap_tool_output;
 use serde_json::Value;
 
 /// The shortest limit a view may set. Below it the marker outweighs the text
@@ -76,6 +79,55 @@ pub fn clip_text(text: &str, limit: usize) -> Option<(String, u64)> {
         &text[tail_start..]
     );
     Some((clipped, u64::try_from(total).unwrap_or(u64::MAX)))
+}
+
+/// Part of a string, by UTF-16 units.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Slice {
+    /// The part.
+    pub text: String,
+    /// The whole string's length.
+    pub total: u64,
+    /// Where the part starts.
+    pub offset: u64,
+    /// Where the next part starts. `None` when this one reached the end.
+    pub next: Option<u64>,
+}
+
+/// Up to `limit` units of `text` from `offset` on, all of the rest when
+/// `limit` is `None`.
+///
+/// A part never splits a character. An `offset` inside one starts at the
+/// character, and a part always holds at least one character, so a client
+/// walking `next` reaches the end however small its limit.
+pub fn slice_text(text: &str, offset: u64, limit: Option<u64>) -> Slice {
+    let mut skipped = 0u64;
+    let mut start = None;
+    let mut end = text.len();
+    let mut taken = 0u64;
+    for (at, ch) in text.char_indices() {
+        let width = if ch.len_utf16() == 2 { 2 } else { 1 };
+        if start.is_none() {
+            if skipped + width <= offset {
+                skipped += width;
+                continue;
+            }
+            start = Some(at);
+        }
+        if limit.is_some_and(|limit| taken > 0 && taken + width > limit) {
+            end = at;
+            break;
+        }
+        taken += width;
+    }
+    let total = u64::try_from(text.encode_utf16().count()).unwrap_or(u64::MAX);
+    let stop = skipped + taken;
+    Slice {
+        text: text[start.unwrap_or(end)..end].to_owned(),
+        total,
+        offset: skipped,
+        next: (stop < total).then_some(stop),
+    }
 }
 
 /// A frame with its long strings clipped, or `None` when nothing was long.
@@ -143,6 +195,14 @@ pub fn clip_stored(stored: &StoredMessage, limit: usize) -> Option<StoredMessage
     if !has_long(&value, limit) {
         return None;
     }
+    // A tool row is stored in the envelope the model read it in. Cut as it
+    // stands, the envelope would count in `chars`, and the length would not
+    // match the result a client fetches whole.
+    if let ChatMessage::Tool(tool) = &stored.message
+        && let Cow::Owned(unwrapped) = unwrap_tool_output(&tool.content)
+    {
+        value["content"] = Value::String(unwrapped);
+    }
     let mut clips = Vec::new();
     let mut path = String::from("/message");
     clip_in_place(&mut value, limit, &mut path, &mut clips);
@@ -165,6 +225,40 @@ pub fn clip_stored(stored: &StoredMessage, limit: usize) -> Option<StoredMessage
         message,
         clipped: clips,
     })
+}
+
+/// What is at `pointer` in a stored row, as a clipped row names its paths: a
+/// tool row's content out of its envelope, and a path through a tool call's
+/// `argumentsJson` carried on into the JSON that string holds.
+pub fn stored_at(stored: &StoredMessage, pointer: &str) -> Option<Value> {
+    let mut value = serde_json::to_value(stored).ok()?;
+    if let ChatMessage::Tool(tool) = &stored.message
+        && let Cow::Owned(unwrapped) = unwrap_tool_output(&tool.content)
+    {
+        value["message"]["content"] = Value::String(unwrapped);
+    }
+    if pointer.is_empty() {
+        return Some(value);
+    }
+    let mut tokens = pointer.strip_prefix('/')?.split('/').peekable();
+    while let Some(token) = tokens.next() {
+        let token = token.replace("~1", "/").replace("~0", "~");
+        value = match value {
+            Value::Object(mut fields) => fields.remove(&token)?,
+            Value::Array(mut items) => {
+                let index: usize = token.parse().ok()?;
+                (index < items.len()).then(|| items.swap_remove(index))?
+            }
+            _ => return None,
+        };
+        if token == ARGUMENTS_JSON
+            && tokens.peek().is_some()
+            && let Value::String(json) = &value
+        {
+            value = serde_json::from_str(json).ok()?;
+        }
+    }
+    Some(value)
 }
 
 fn sequenced<T>(seq: u64, event: T) -> Sequenced<T>
@@ -315,8 +409,9 @@ fn clip(path: &str, chars: u64) -> Clip {
 }
 
 /// A copy of `value` with its long strings clipped, built without copying
-/// those strings whole. `None` when nothing was long.
-fn clip_value(value: &Value, base: &str, limit: usize) -> Option<(Value, Vec<Clip>)> {
+/// those strings whole, and each cut with a path under `base`. `None` when
+/// nothing was long.
+pub fn clip_value(value: &Value, base: &str, limit: usize) -> Option<(Value, Vec<Clip>)> {
     if !has_long(value, limit) {
         return None;
     }

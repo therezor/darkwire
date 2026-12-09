@@ -20,6 +20,7 @@
 //! cannot express.
 
 use darkwire_core::ids::DEFAULT_WORKSPACE_ID;
+use darkwire_protocol::rest::CallPart;
 use darkwire_protocol::ws::{
     ConfigureSocketMessage, ConfigureSocketTag, MAX_CLIP_CHARS, MAX_COALESCE_MS, SocketView,
     SubagentView,
@@ -78,6 +79,116 @@ pub enum SessionSort {
     Created,
     /// Alphabetical.
     Title,
+}
+
+/// The most UTF-16 units one slice of a call answers with.
+pub const MAX_SLICE_CHARS: u64 = 1_048_576;
+
+/// Which end a message listing reads from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MessageOrder {
+    /// Oldest first, from the start.
+    #[default]
+    Asc,
+    /// Newest first, from the end.
+    Desc,
+}
+
+/// `GET /api/sessions/:key/messages`.
+#[derive(Debug, Clone, Deserialize, JsonSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct MessagesQuery {
+    /// Rows per page.
+    #[serde(default = "default_page_limit")]
+    #[garde(range(min = 1, max = MAX_PAGE_LIMIT))]
+    pub limit: u32,
+    /// Opaque; echoed back from `nextCursor`. It belongs to the order it was
+    /// issued for.
+    #[serde(default)]
+    #[garde(skip)]
+    pub cursor: Option<String>,
+    /// `desc` reads from the end, newest first.
+    #[serde(default)]
+    #[garde(skip)]
+    pub order: MessageOrder,
+    /// Clips each string longer than this many UTF-16 units, as a socket's
+    /// `clipChars` does. `0` is off.
+    #[serde(default)]
+    #[garde(range(max = MAX_CLIP_CHARS))]
+    pub clip: u64,
+    /// `false` leaves an assistant row's reasoning out, and lists it in
+    /// `clipped` with its length.
+    #[serde(default = "yes")]
+    #[garde(skip)]
+    pub reasoning: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// `GET /api/sessions/:key/calls/:callId`.
+#[derive(Debug, Clone, Deserialize, JsonSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct CallQuery {
+    /// The turn the call ran in: for a subagent's call, the subagent's turn.
+    #[garde(length(min = 1))]
+    pub turn_id: String,
+    /// `args` or `result`.
+    #[serde(default)]
+    #[garde(skip)]
+    pub part: CallPart,
+    /// The subagent session the call ran in. Absent for the conversation's
+    /// own.
+    #[serde(default)]
+    #[garde(inner(length(min = 1)))]
+    pub scope: Option<String>,
+    /// Which of the calls under this id in the turn, counted from 0. Absent is
+    /// the last.
+    #[serde(default)]
+    #[garde(skip)]
+    pub step: Option<u32>,
+    /// A JSON Pointer into the part. Absent is the whole part.
+    #[serde(default)]
+    #[garde(skip)]
+    pub path: String,
+    /// Where a string's slice starts, in UTF-16 units.
+    #[serde(default)]
+    #[garde(skip)]
+    pub offset: u64,
+    /// How long a string's slice may be. Absent is the rest of it.
+    #[serde(default)]
+    #[garde(inner(range(min = 1, max = MAX_SLICE_CHARS)))]
+    pub limit: Option<u64>,
+    /// Clips each string in an answer that is not one string, as `clipChars`
+    /// does. `0` is off.
+    #[serde(default)]
+    #[garde(range(max = MAX_CLIP_CHARS))]
+    pub clip: u64,
+}
+
+/// `GET /api/sessions/:key/messages/:seq`.
+#[derive(Debug, Clone, Deserialize, JsonSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct MessagePartQuery {
+    /// A JSON Pointer into the row, as its `clipped` names one. Absent is the
+    /// whole row.
+    #[serde(default)]
+    #[garde(skip)]
+    pub path: String,
+    /// Where a string's slice starts, in UTF-16 units.
+    #[serde(default)]
+    #[garde(skip)]
+    pub offset: u64,
+    /// How long a string's slice may be. Absent is the rest of it.
+    #[serde(default)]
+    #[garde(inner(range(min = 1, max = MAX_SLICE_CHARS)))]
+    pub limit: Option<u64>,
+    /// Clips each string in an answer that is not one string. `0` is off.
+    #[serde(default)]
+    #[garde(range(max = MAX_CLIP_CHARS))]
+    pub clip: u64,
 }
 
 /// `GET /api/sessions`.
@@ -322,6 +433,32 @@ pub struct SessionParams {
     #[garde(length(min = 1))]
     pub key: String,
 }
+
+/// One tool call in a conversation.
+#[derive(Debug, Clone, Deserialize, JsonSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct CallParams {
+    /// The conversation.
+    #[garde(length(min = 1))]
+    pub key: String,
+    /// The call.
+    #[garde(length(min = 1))]
+    pub call_id: String,
+}
+
+/// One stored row in a conversation.
+#[derive(Debug, Clone, Deserialize, JsonSchema, Validate)]
+pub struct MessageParams {
+    /// The conversation.
+    #[garde(length(min = 1))]
+    pub key: String,
+    /// The row.
+    #[garde(range(max = MAX_SAFE_SEQ))]
+    pub seq: u64,
+}
+
+/// The largest seq a row can have: the store's own integer.
+const MAX_SAFE_SEQ: u64 = i64::MAX as u64;
 
 /// A route addressed by id.
 #[derive(Debug, Clone, Deserialize, JsonSchema, Validate)]

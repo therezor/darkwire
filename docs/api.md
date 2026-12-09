@@ -82,15 +82,64 @@ the schema, and changing either revokes every other session.
 
 ### Sessions
 
-| Method               | Path                          | Auth       | Notes                                                                                       |
-| -------------------- | ----------------------------- | ---------- | ------------------------------------------------------------------------------------------- |
-| GET / POST           | `/api/sessions`               | `required` | Lists every origin. `origin` narrows to one, `excludeOrigin` drops one, `workspace` scopes. |
-| GET / PATCH / DELETE | `/api/sessions/:key`          | `required` | `PATCH` renames, or moves the session to another agent or workspace.                        |
-| GET / DELETE         | `/api/sessions/:key/messages` | `required` |                                                                                             |
-| GET                  | `/api/sessions/:key/context`  | `required` | What would be sent to the model, and the token breakdown. `?summary=true`: totals only.     |
-| GET                  | `/api/sessions/:key/turns`    | `required` | Per-turn stats: model, provider, iterations, stop reason, tokens.                           |
-| GET / DELETE         | `/api/sessions/:key/tasks`    | `required` | The plan the session is running on, as the `todo` tool left it. `DELETE` empties it.        |
-| POST                 | `/api/sessions/:key/branch`   | `required` | Forks the session at a message. While a turn runs, only up to its last finished step.       |
+| Method               | Path                               | Auth       | Notes                                                                                       |
+| -------------------- | ---------------------------------- | ---------- | ------------------------------------------------------------------------------------------- |
+| GET / POST           | `/api/sessions`                    | `required` | Lists every origin. `origin` narrows to one, `excludeOrigin` drops one, `workspace` scopes. |
+| GET / PATCH / DELETE | `/api/sessions/:key`               | `required` | `PATCH` renames, or moves the session to another agent or workspace.                        |
+| GET / DELETE         | `/api/sessions/:key/messages`      | `required` | [The transcript](#the-transcript). `order=desc` reads from the end.                         |
+| GET                  | `/api/sessions/:key/context`       | `required` | What would be sent to the model, and the token breakdown. `?summary=true`: totals only.     |
+| GET                  | `/api/sessions/:key/turns`         | `required` | Per-turn stats: model, provider, iterations, stop reason, tokens.                           |
+| GET                  | `/api/sessions/:key/calls/:callId` | `required` | [One tool call](#one-tool-call), whole or a slice at a time.                                |
+| GET                  | `/api/sessions/:key/messages/:seq` | `required` | One row, or a slice of one string in it. [The transcript](#the-transcript).                 |
+| GET / DELETE         | `/api/sessions/:key/tasks`         | `required` | The plan the session is running on, as the `todo` tool left it. `DELETE` empties it.        |
+| POST                 | `/api/sessions/:key/branch`        | `required` | Forks the session at a message. While a turn runs, only up to its last finished step.       |
+
+#### The transcript
+
+`GET /api/sessions/:key/messages` pages oldest first, with `limit` and `cursor`. With
+`order=desc` it pages newest first from the end, so a client can open a long conversation
+at its last screen and read back from there. A cursor belongs to the order it was issued
+for, and one sent with the other order is a `400`.
+
+Two parameters make the rows smaller, for a client with little memory:
+
+- `clip=N` clips each string longer than `N` UTF-16 units, as a socket's `clipChars` does,
+  and lists each cut in the row's `clipped`. A clipped tool row comes out of the nonce
+  envelope first, so its `chars` is the length of the result itself.
+- `reasoning=false` leaves out an assistant row's `reasoning` and lists it in `clipped`,
+  with its length, at `/message/reasoning`. `reasoningMs` stays.
+
+`GET /api/sessions/:key/messages/:seq` answers with one row, and is the way back to what
+was cut. `path` takes a `clipped` entry's path as it is, and `offset`, `limit` and `clip`
+work as they do for [one tool call](#one-tool-call). A string's `total` equals the
+`chars` its clip reported.
+
+#### One tool call
+
+`GET /api/sessions/:key/calls/:callId?turnId=` answers with one part of one call, whole.
+It finds a call before it is stored: in the approval prompt that parked it, in the
+running turn, or in the frames kept after it, then in storage.
+
+| Parameter | Does                                                                                    |
+| --------- | --------------------------------------------------------------------------------------- |
+| `turnId`  | Required. The turn the call ran in. For a subagent's call, the subagent's own turn      |
+| `part`    | `args` (the default) or `result`                                                        |
+| `scope`   | The subagent session the call ran in. Absent for the conversation's own                 |
+| `step`    | Which call under this id, counted from 0 in the turn. Absent is the last                |
+| `path`    | A JSON Pointer into the args, a frame's `clipped` path less `/args`. Empty for a result |
+| `offset`  | Where a string's slice starts, in UTF-16 units                                          |
+| `limit`   | How long a string's slice may be, at most 1,048,576. Absent is the rest of it           |
+| `clip`    | Clips each string in an answer that is not one string                                   |
+
+When `path` names a string, the answer is a slice of it: `value`, `total`, `offset`, and
+`nextOffset` until the end. A slice never splits a character. Anything else comes back
+whole in `value`. `source` says where it was found: `approval`, `turn`, `ring` or
+`storage`. A result comes out of its nonce envelope.
+
+A call is stored when its step ends. A call the server cannot find while its
+conversation runs a turn may not be stored yet: the turn outgrew what the server keeps in
+memory. That answer is `409 session_busy`, to ask again once the step ends. Otherwise it
+is a `404`.
 
 ### Agents, tools, environments
 
@@ -342,7 +391,8 @@ key. The frame gains `clipped: [{ path, chars }]`, one JSON Pointer per string c
 length before the cut. A path into `argumentsJson` continues into the JSON that string
 holds. It covers `tool.call`, `tool.approvalRequest`, `tool.result`, `turn.start`'s
 `posted`, `steer`, `notification` bodies, the rows of `session.truncated` and the same
-frames nested in a `subagent.event`. An approval's `command` is never clipped, since it is
+frames nested in a `subagent.event`. A stored tool row comes out of its nonce envelope
+before it is clipped. An approval's `command` is never clipped, since it is
 what the user approves. `clipped` is not `truncated`: truncated means the model saw the
 cut too.
 

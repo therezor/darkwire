@@ -24,6 +24,7 @@ import {
 } from './config.js';
 import { EnvironmentDefinitionSchema } from './environment.js';
 import {
+  ClipSchema,
   StopReasonSchema,
   StoredMessageSchema,
   UsageSchema,
@@ -471,6 +472,67 @@ export const SessionMessagesResponseSchema = z.object({
 export type SessionMessagesResponse = z.infer<
   typeof SessionMessagesResponseSchema
 >;
+
+/** Which half of a tool call: what it was asked, or what it answered. */
+export const CallPartSchema = z.enum(['args', 'result']);
+export type CallPart = z.infer<typeof CallPartSchema>;
+
+/**
+ * Where a call was found. `approval` is a call parked for an answer, `turn` the
+ * running turn, `ring` the frames kept after it, `storage` the stored rows.
+ */
+export const CallSourceSchema = z.enum(['approval', 'turn', 'ring', 'storage']);
+export type CallSource = z.infer<typeof CallSourceSchema>;
+
+/** `GET /api/sessions/:key/calls/:callId`: one part of one call, whole. */
+export const CallResponseSchema = z.object({
+  callId: z.string().min(1),
+  /** The turn the call ran in. A subagent's call ran in the subagent's turn. */
+  turnId: z.string().min(1),
+  part: CallPartSchema,
+  source: CallSourceSchema,
+  /** A JSON Pointer into the part. Empty for the whole part. */
+  path: z.string(),
+  /**
+   * What is at `path`. A string is the slice `offset` and `limit` asked for.
+   * Anything else is whole, with strings longer than `clip` clipped.
+   */
+  value: z.unknown(),
+  /** A string's whole length, in UTF-16 units. */
+  total: z.number().int().nonnegative().optional(),
+  /** Where the slice starts, in UTF-16 units. */
+  offset: z.number().int().nonnegative().optional(),
+  /** Where the next slice starts. Absent when this one reached the end. */
+  nextOffset: z.number().int().nonnegative().optional(),
+  /** The strings `clip` cut, with paths into the part. */
+  clipped: z.array(ClipSchema).optional(),
+});
+export type CallResponse = z.infer<typeof CallResponseSchema>;
+
+/**
+ * `GET /api/sessions/:key/messages/:seq`: one stored row, or what is at one path
+ * in it, whole. The path is one a row's `clipped` names.
+ */
+export const MessagePartResponseSchema = z.object({
+  sessionKey: z.string().min(1),
+  seq: z.number().int().nonnegative(),
+  /** A JSON Pointer into the row. Empty for the whole row. */
+  path: z.string(),
+  /**
+   * What is at `path`. A string is the slice `offset` and `limit` asked for.
+   * Anything else is whole, with strings longer than `clip` clipped.
+   */
+  value: z.unknown(),
+  /** A string's whole length, in UTF-16 units. */
+  total: z.number().int().nonnegative().optional(),
+  /** Where the slice starts, in UTF-16 units. */
+  offset: z.number().int().nonnegative().optional(),
+  /** Where the next slice starts. Absent when this one reached the end. */
+  nextOffset: z.number().int().nonnegative().optional(),
+  /** The strings `clip` cut, with paths into the row. */
+  clipped: z.array(ClipSchema).optional(),
+});
+export type MessagePartResponse = z.infer<typeof MessagePartResponseSchema>;
 
 export const CreateSessionRequestSchema = z.object({
   key: z.string().min(1).optional(),

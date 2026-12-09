@@ -78,6 +78,7 @@ use crate::approvals::HubApprovalGate;
 use crate::auth_store::Revocation;
 use crate::automation_port::{RootSession, root_session};
 use crate::background::BackgroundJobs;
+use crate::calls::{CallKey, find_in_frames};
 use crate::clip::{MIN_CLIP_CHARS, clip_message};
 use crate::coalesce::{Coalescer, mergeable};
 use crate::errors::{code_str, resolve_error};
@@ -86,6 +87,8 @@ use crate::replay::{MAX_REPLAY_BYTES, ReplayBuffer};
 use crate::turn_log::TurnLog;
 use crate::view::{accepted, admits, admitted, classify};
 use darkwire_core::db::blocking;
+use darkwire_protocol::rest::{CallPart, CallSource};
+use serde_json::Value;
 
 /// How full a conversation's window has to be, in percent, before the next
 /// message summarises it into a new session first.
@@ -1154,6 +1157,32 @@ impl SessionHub {
             .sessions
             .peek(session_key)
             .is_some_and(|state| state.running.is_some())
+    }
+
+    /// `key`'s `part` from a call parked for an answer, the running turn or
+    /// the ring, and which of them had it. `None` sends the caller to storage.
+    pub fn find_call(
+        &self,
+        session_key: &str,
+        key: &CallKey<'_>,
+        part: CallPart,
+    ) -> Option<(Value, CallSource)> {
+        if part == CallPart::Args
+            && key.step.is_none()
+            && let Some(request) = self.approvals.pending(session_key, key.call_id)
+            && request.turn_id == key.turn_id
+            && request.session_key == key.scope.unwrap_or(session_key)
+        {
+            return Some((request.args, CallSource::Approval));
+        }
+        let inner = self.inner.lock();
+        let state = inner.sessions.peek(session_key)?;
+        find_in_frames(state.turn_log.frames(), key, part)
+            .map(|value| (value, CallSource::Turn))
+            .or_else(|| {
+                find_in_frames(state.ring.frames(), key, part)
+                    .map(|value| (value, CallSource::Ring))
+            })
     }
 
     /// Whether a branch at `seq` copies only rows that are already final.

@@ -1,0 +1,9 @@
+{
+  "type": "string",
+  "enum": [
+    "approval",
+    "turn",
+    "ring",
+    "storage"
+  ]
+}

@@ -28,6 +28,7 @@
 //! Offsets are UTF-16 code units, because the finding is shown beside content
 //! the browser indexes that way.
 
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use darkwire_core::{ErrorKind, Result, WireError};
@@ -288,6 +289,67 @@ pub fn wrap_tool_output(
         forged_delimiters,
         findings,
     })
+}
+
+/// The tool's own output, out of the envelope [`wrap_tool_output`] put it in.
+///
+/// Content that is not an envelope comes back as it is: a result stored before
+/// wrapping existed, or one that failed before it was wrapped. The delimiters
+/// the wrapper escaped inside the content are restored, so this is the exact
+/// inverse of the wrapper.
+pub fn unwrap_tool_output(content: &str) -> Cow<'_, str> {
+    let Some((tag, body)) = envelope(content) else {
+        return Cow::Borrowed(content);
+    };
+    Cow::Owned(unescape(body, tag))
+}
+
+/// The tag and the body of an envelope, or `None` for anything else.
+fn envelope(content: &str) -> Option<(&str, &str)> {
+    let bytes = content.as_bytes();
+    let prefix = TOOL_OUTPUT_TAG_PREFIX.as_bytes();
+    let after_open = 1 + prefix.len();
+    if bytes.first() != Some(&b'<')
+        || bytes.len() < after_open
+        || !bytes[1..after_open].eq_ignore_ascii_case(prefix)
+    {
+        return None;
+    }
+    let nonce_len = bytes[after_open..]
+        .iter()
+        .take_while(|byte| byte.is_ascii_hexdigit())
+        .count();
+    let tag_end = after_open + nonce_len;
+    let tag = &content[1..tag_end];
+    if !is_nonce(&tag[TOOL_OUTPUT_TAG_PREFIX.len()..])
+        || !matches!(bytes.get(tag_end), Some(b' ' | b'>'))
+    {
+        return None;
+    }
+    let body_start = tag_end + content[tag_end..].find(">\n")? + 2;
+    let close = format!("\n</{tag}>");
+    let body_end = content.len().checked_sub(close.len())?;
+    if body_end < body_start || !bytes[body_end..].eq_ignore_ascii_case(close.as_bytes()) {
+        return None;
+    }
+    Some((tag, &content[body_start..body_end]))
+}
+
+/// `body` with the backslash the wrapper put after `<` in front of `tag`, or
+/// `/tag`, taken out again.
+fn unescape(body: &str, tag: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut copied = 0;
+    for (at, _) in body.match_indices("<\\") {
+        let rest = &body.as_bytes()[at + 2..];
+        let rest = rest.strip_prefix(b"/").unwrap_or(rest);
+        if rest.len() >= tag.len() && rest[..tag.len()].eq_ignore_ascii_case(tag.as_bytes()) {
+            out.push_str(&body[copied..=at]);
+            copied = at + 2;
+        }
+    }
+    out.push_str(&body[copied..]);
+    out
 }
 
 /// A single sentence for the notice event's message field.

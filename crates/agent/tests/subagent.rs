@@ -25,10 +25,12 @@ use darkwire_agent::subagent::{
 };
 use darkwire_agent::testkit::{ScriptedTurn, raw_tool_call, tool_call};
 use darkwire_core::ErrorKind;
+use darkwire_protocol::messages::ChatMessage;
 use darkwire_protocol::{
     AgentEnvironment, AgentSettings, EnvironmentNetwork, NetworkMode, SUBAGENT_METADATA_KEY,
     SUBAGENT_ORIGIN, StopReason, ToolPermission, default_subagent_prompt, subagent_tool_name,
 };
+use darkwire_security::unwrap_tool_output;
 use serde_json::json;
 
 fn binding(agent_id: &str) -> SubagentBinding {
@@ -831,5 +833,70 @@ async fn stop_reaches_a_delegation_still_waiting_in_the_batch() {
     assert_eq!(
         results[1]["content"],
         json!(darkwire_agent::CANCELLED_TOOL_RESULT)
+    );
+}
+
+/// What a client fetching a child's call whole relies on: the turn id its
+/// frames carry is the one its rows are stored under, and the call and result
+/// in those frames are the ones in the rows.
+#[tokio::test]
+async fn a_childs_call_in_its_frames_is_the_call_its_rows_store() {
+    let resolver = MapResolver::new();
+    let parent = Harness::build(Setup {
+        turns: vec![
+            ScriptedTurn::calls(vec![tool_call(
+                "c1",
+                "ask_researcher",
+                &json!({"task": "look"}),
+            )]),
+            ScriptedTurn::text("done"),
+        ],
+        subagents: vec![binding("researcher")],
+        resolve_loop: Some(resolver.clone()),
+        ..Setup::default()
+    });
+    let child = Harness::build(Setup {
+        turns: vec![
+            ScriptedTurn::calls(vec![tool_call("k1", "read", &json!({"path": "a.txt"}))]),
+            ScriptedTurn::text("Found it."),
+        ],
+        tools: vec![FakeTool::reading("read", "file contents")],
+        ..Setup::default()
+    });
+    resolver.insert("researcher", child.agent_loop.clone());
+
+    let (events, _) = parent.say("web:1", "delegate").await;
+    let wrapped = events_of(&events, "subagent.event");
+    let child_key = wrapped[0]["sessionKey"].as_str().unwrap();
+    let inner: Vec<&serde_json::Value> = wrapped.iter().map(|event| &event["event"]).collect();
+    assert_eq!(inner[0]["type"], "turn.start");
+    let child_turn = inner[0]["turnId"].as_str().unwrap();
+    let of = |tag: &str| *inner.iter().find(|event| event["type"] == tag).unwrap();
+    let (call, result) = (of("tool.call"), of("tool.result"));
+    assert_eq!(call["turnId"], child_turn);
+    assert_eq!(result["turnId"], child_turn);
+
+    let rows = child.store.turn_messages(child_key, child_turn).unwrap();
+    let stored_args = rows
+        .iter()
+        .find_map(|row| match &row.message {
+            ChatMessage::Assistant(message) => message.tool_calls.iter().find(|c| c.id == "k1"),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&stored_args.arguments_json).unwrap(),
+        call["args"]
+    );
+    let stored_result = rows
+        .iter()
+        .find_map(|row| match &row.message {
+            ChatMessage::Tool(message) if message.tool_call_id == "k1" => Some(&message.content),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        unwrap_tool_output(stored_result),
+        result["content"].as_str().unwrap()
     );
 }

@@ -874,6 +874,39 @@ fn appends_a_block_in_one_transaction_with_contiguous_seqs() {
 }
 
 #[test]
+fn reads_back_only_the_rows_one_turn_wrote() {
+    let (store, _) = make_store();
+    let turn = |id: &str| AppendOptions {
+        turn_id: Some(id.to_owned()),
+    };
+    store
+        .append_many(
+            "s",
+            vec![
+                user_message("first"),
+                assistant_message("", vec![call("a")]),
+            ],
+            &turn("t1"),
+        )
+        .unwrap();
+    store
+        .append("s", tool_message("a", "read", "x"), &turn("t2"))
+        .unwrap();
+    store
+        .append("other", user_message("elsewhere"), &turn("t1"))
+        .unwrap();
+
+    let seqs: Vec<i64> = store
+        .turn_messages("s", "t1")
+        .unwrap()
+        .iter()
+        .map(|row| row.seq)
+        .collect();
+    assert_eq!(seqs, [1, 2]);
+    assert!(store.turn_messages("s", "missing").unwrap().is_empty());
+}
+
+#[test]
 fn is_a_no_op_for_an_empty_block() {
     let (store, _) = make_store();
     assert!(

@@ -1071,6 +1071,23 @@ impl SessionStore {
         Ok(records)
     }
 
+    /// Every row one turn wrote, oldest first.
+    pub fn turn_messages(
+        &self,
+        session_key: &str,
+        turn_id: &str,
+    ) -> Result<Vec<StoredMessageRecord>> {
+        let guard = self.db.lock();
+        let mut statement = guard.prepare_cached(
+            "SELECT * FROM messages WHERE session_key = ? AND turn_id = ? ORDER BY seq ASC",
+        )?;
+        statement
+            .query_and_then(params![session_key, turn_id], |row| {
+                row_to_message(session_key, row)
+            })?
+            .collect()
+    }
+
     /// Patches a session, creating it first if needed, and returns the result.
     ///
     /// Writes only the columns the patch names, in one transaction. Writing

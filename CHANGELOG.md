@@ -23,6 +23,15 @@ a test holds equal; what you install is one binary, `darkwire`.
   opened again after a restart or an eviction cannot pass off its frames as the ones a
   client missed. This protects a client that sends `epoch`. The web client does not yet.
 
+- **A transcript can be read from its end, smaller.** `GET /api/sessions/:key/messages`
+  takes `order=desc` to page newest first, `clip` to clip long strings, and
+  `reasoning=false` to leave reasoning out. `GET /api/sessions/:key/messages/:seq` reads
+  back what was cut, a slice at a time. See [API](docs/api.md#the-transcript).
+- **One tool call, whole.** `GET /api/sessions/:key/calls/:callId` answers with a call's
+  arguments or result, or a slice of one long string in them. It finds a call still
+  waiting for approval or running, before it is stored. See
+  [API](docs/api.md#one-tool-call).
+
 ### Fixed
 
 - Clearing a conversation with no tab open is no longer undone by the next tab's resume.

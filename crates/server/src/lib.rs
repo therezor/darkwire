@@ -26,6 +26,7 @@ pub mod automation_port;
 pub mod automation_store;
 pub mod background;
 pub mod boot;
+pub mod calls;
 pub mod client_address;
 pub mod clip;
 pub mod coalesce;

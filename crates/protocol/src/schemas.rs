@@ -813,6 +813,22 @@ pub static PROTOCOL_SCHEMAS: &[RegisteredSchema] = &[
         schema: schema_for::<rest::SessionMessagesResponse>,
     },
     RegisteredSchema {
+        name: "CallPart",
+        schema: schema_for::<rest::CallPart>,
+    },
+    RegisteredSchema {
+        name: "CallSource",
+        schema: schema_for::<rest::CallSource>,
+    },
+    RegisteredSchema {
+        name: "CallResponse",
+        schema: schema_for::<rest::CallResponse>,
+    },
+    RegisteredSchema {
+        name: "MessagePartResponse",
+        schema: schema_for::<rest::MessagePartResponse>,
+    },
+    RegisteredSchema {
         name: "CreateSessionRequest",
         schema: schema_for::<rest::CreateSessionRequest>,
     },

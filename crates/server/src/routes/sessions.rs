@@ -26,31 +26,38 @@ use axum::Json;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use darkwire_core::ErrorKind;
 use darkwire_core::session_store::{
     CreateSession, ForkSession, ListSessions, ReadMessages, SessionCursor, SessionOrderBy,
     SessionRecord, SessionStore, TurnStatsRecord, UpdateSession,
 };
 use darkwire_core::to_stored_message;
 use darkwire_protocol::json::Object;
-use darkwire_protocol::messages::Usage;
+use darkwire_protocol::messages::{ChatMessage, Clip, StoredMessage, Usage};
 use darkwire_protocol::rest::{
-    BranchSessionRequest, ContextQuery, ContextResponse, CreateSessionRequest, SessionListResponse,
-    SessionMessagesResponse, SessionSummary, TasksResponse, TurnStats, TurnStatsResponse,
-    UpdateSessionRequest,
+    BranchSessionRequest, CallResponse, CallSource, ContextQuery, ContextResponse,
+    CreateSessionRequest, MessagePartResponse, SessionListResponse, SessionMessagesResponse,
+    SessionSummary, TasksResponse, TurnStats, TurnStatsResponse, UpdateSessionRequest,
 };
 use darkwire_protocol::subagent::subagent_runs_of;
 use darkwire_protocol::uuid::new_uuid;
+use darkwire_protocol::ws::ErrorCode;
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::calls::{CallKey, find_in_rows};
+use crate::clip::{MIN_CLIP_CHARS, clip_stored, clip_value, slice_text, stored_at};
 use crate::context::build_context_response;
 use crate::cursor::{
     MessageCursor, SessionListCursor, assert_one_paging_mode, decode_message_cursor,
     decode_session_cursor, encode_message_cursor, encode_session_cursor, paginate,
 };
 use crate::errors::HttpError;
-use crate::queries::{PageQuery, SessionListQuery, SessionParams, SessionSort, TurnsQuery};
+use crate::queries::{
+    CallParams, CallQuery, MessageOrder, MessageParams, MessagePartQuery, MessagesQuery,
+    SessionListQuery, SessionParams, SessionSort, TurnsQuery,
+};
 use crate::routes::AppState;
 use crate::runtime::ServerRuntime;
 use crate::schema::{parse_body, validated};
@@ -440,50 +447,77 @@ pub async fn delete(
     }
 }
 
-/// A session transcript, oldest first.
+/// A session transcript: oldest first, or newest first from the end.
 pub async fn messages(
     State(state): State<AppState>,
     Path(params): Path<SessionParams>,
-    query: Result<Query<PageQuery>, QueryRejection>,
+    query: Result<Query<MessagesQuery>, QueryRejection>,
 ) -> Result<Json<SessionMessagesResponse>, HttpError> {
     let query = read_query(query)?;
     let store = state.runtime.store();
     let record = require_session(&store, &params.key).await?;
 
-    let after_seq = match query.cursor.as_deref() {
-        Some(cursor) => Some(decode_message_cursor(cursor)?.seq),
+    let backward = query.order == MessageOrder::Desc;
+    let resume = match query.cursor.as_deref() {
+        Some(cursor) => {
+            let cursor = decode_message_cursor(cursor)?;
+            if cursor.backward != backward {
+                return Err(HttpError::bad_request(
+                    "That cursor was issued for the other order",
+                ));
+            }
+            Some(cursor.seq)
+        }
         None => None,
     };
 
     let limit = usize::try_from(query.limit).unwrap_or(usize::MAX);
     let key = params.key.clone();
-    let (rows, failures) = blocking(move || {
+    let (mut rows, failures) = blocking(move || {
         let rows = store.messages(
             &key,
             &ReadMessages {
-                after_seq,
+                after_seq: resume.filter(|_| !backward),
+                before_seq: resume.filter(|_| backward),
                 limit: Some(limit + 1),
-                ..ReadMessages::default()
+                from_end: backward,
             },
         )?;
         Ok((rows, store.turn_failures(&key)?))
     })
     .await?;
+    if backward {
+        // The store answers oldest first, which puts the extra row at the front.
+        rows.reverse();
+    }
 
     let page = paginate(
         rows,
         limit,
-        |last| encode_message_cursor(&MessageCursor { seq: last.seq }),
+        |last| {
+            encode_message_cursor(&MessageCursor {
+                seq: last.seq,
+                backward,
+            })
+        },
         true,
     );
 
+    let clip = match query.clip {
+        0 => 0,
+        chars => usize::try_from(chars.max(MIN_CLIP_CHARS)).unwrap_or(usize::MAX),
+    };
     Ok(Json(SessionMessagesResponse {
         session_key: params.key.clone(),
-        messages: page.rows.into_iter().map(to_stored_message).collect(),
+        messages: page
+            .rows
+            .into_iter()
+            .map(|row| shrink(to_stored_message(row), clip, query.reasoning))
+            .collect(),
         next_cursor: page.next_cursor,
         // The one thing in a transcript these rows cannot describe: a
         // subagent's steps live in the subagent's own session. Sent whole
-        // rather than paged with the messages — it is a handful of entries, and
+        // rather than paged with the messages. It is a handful of entries, and
         // a page that carried only its own share would leave a card on the next
         // page unable to say it had a run.
         subagent_runs: subagent_runs_of(&as_object(&record.metadata)),
@@ -492,6 +526,178 @@ pub async fn messages(
         // question, no answer, and no sign that anything went wrong.
         failures: failures.into_iter().collect(),
     }))
+}
+
+/// A row as a small client asked for it: without its reasoning, and with its
+/// long strings clipped.
+fn shrink(mut row: StoredMessage, clip: usize, reasoning: bool) -> StoredMessage {
+    let mut dropped = None;
+    if !reasoning
+        && let ChatMessage::Assistant(message) = &mut row.message
+        && let Some(text) = message.reasoning.take()
+    {
+        let chars = u64::try_from(text.encode_utf16().count()).unwrap_or(u64::MAX);
+        dropped = Some(Clip {
+            path: "/message/reasoning".to_owned(),
+            chars,
+        });
+    }
+    if clip > 0
+        && let Some(clipped) = clip_stored(&row, clip)
+    {
+        row = clipped;
+    }
+    row.clipped.extend(dropped);
+    row
+}
+
+/// One part of one tool call, whole, or a slice of one string in it.
+pub async fn call(
+    State(state): State<AppState>,
+    Path(params): Path<CallParams>,
+    query: Result<Query<CallQuery>, QueryRejection>,
+) -> Result<Json<CallResponse>, HttpError> {
+    let query = read_query(query)?;
+    if !query.path.is_empty() && !query.path.starts_with('/') {
+        return Err(HttpError::unprocessable("path must be a JSON Pointer"));
+    }
+    let store = state.runtime.store();
+    require_session(&store, &params.key).await?;
+
+    let key = CallKey {
+        call_id: &params.call_id,
+        turn_id: &query.turn_id,
+        scope: query.scope.as_deref(),
+        step: query
+            .step
+            .map(|step| usize::try_from(step).unwrap_or(usize::MAX)),
+    };
+    let mut found = state.hub.find_call(&params.key, &key, query.part);
+    if found.is_none() {
+        let session = query.scope.clone().unwrap_or_else(|| params.key.clone());
+        let turn_id = query.turn_id.clone();
+        let rows = blocking(move || store.turn_messages(&session, &turn_id)).await?;
+        found = find_in_rows(rows.iter().map(|row| &row.message), &key, query.part)
+            .map(|value| (value, CallSource::Storage));
+    }
+    let Some((value, source)) = found else {
+        if state.hub.busy(&params.key) {
+            // The turn log gave up on a turn too large to keep, and the call's
+            // step has not been written yet.
+            return Err(HttpError::new(
+                StatusCode::CONFLICT,
+                ErrorCode::SessionBusy,
+                ErrorKind::Conflict,
+                "That call is stored when its step ends. Ask again then.",
+            ));
+        }
+        return Err(HttpError::not_found("No such call"));
+    };
+    let Some(at) = value.pointer(&query.path) else {
+        return Err(HttpError::not_found("Nothing at that path"));
+    };
+    let part = part_of(at, &query.path, query.offset, query.limit, query.clip);
+    Ok(Json(CallResponse {
+        call_id: params.call_id.clone(),
+        turn_id: query.turn_id.clone(),
+        part: query.part,
+        source,
+        path: query.path.clone(),
+        value: part.value,
+        total: part.total,
+        offset: part.offset,
+        next_offset: part.next_offset,
+        clipped: part.clipped,
+    }))
+}
+
+/// One stored row, or what is at one path in it, whole: the way back to a
+/// string the transcript clipped.
+pub async fn message(
+    State(state): State<AppState>,
+    Path(params): Path<MessageParams>,
+    query: Result<Query<MessagePartQuery>, QueryRejection>,
+) -> Result<Json<MessagePartResponse>, HttpError> {
+    let query = read_query(query)?;
+    if !query.path.is_empty() && !query.path.starts_with('/') {
+        return Err(HttpError::unprocessable("path must be a JSON Pointer"));
+    }
+    let store = state.runtime.store();
+    require_session(&store, &params.key).await?;
+
+    let seq = i64::try_from(params.seq).unwrap_or(i64::MAX);
+    let key = params.key.clone();
+    let rows = blocking(move || {
+        store.messages(
+            &key,
+            &ReadMessages {
+                after_seq: Some(seq - 1),
+                before_seq: None,
+                limit: Some(1),
+                from_end: false,
+            },
+        )
+    })
+    .await?;
+    let Some(row) = rows.into_iter().next().filter(|row| row.seq == seq) else {
+        return Err(HttpError::not_found("No such message"));
+    };
+    let Some(at) = stored_at(&to_stored_message(row), &query.path) else {
+        return Err(HttpError::not_found("Nothing at that path"));
+    };
+    let part = part_of(&at, &query.path, query.offset, query.limit, query.clip);
+    Ok(Json(MessagePartResponse {
+        session_key: params.key.clone(),
+        seq: params.seq,
+        path: query.path.clone(),
+        value: part.value,
+        total: part.total,
+        offset: part.offset,
+        next_offset: part.next_offset,
+        clipped: part.clipped,
+    }))
+}
+
+/// What a request for one part of something whole gets back.
+struct Part {
+    value: Value,
+    total: Option<u64>,
+    offset: Option<u64>,
+    next_offset: Option<u64>,
+    clipped: Vec<Clip>,
+}
+
+/// A string as the slice asked for. Anything else whole, its strings clipped
+/// when `clip` asks.
+fn part_of(at: &Value, path: &str, offset: u64, limit: Option<u64>, clip: u64) -> Part {
+    let mut part = Part {
+        value: Value::Null,
+        total: None,
+        offset: None,
+        next_offset: None,
+        clipped: Vec::new(),
+    };
+    match at {
+        Value::String(text) => {
+            let slice = slice_text(text, offset, limit);
+            part.value = Value::String(slice.text);
+            part.total = Some(slice.total);
+            part.offset = Some(slice.offset);
+            part.next_offset = slice.next;
+        }
+        other if clip > 0 => {
+            let limit = usize::try_from(clip.max(MIN_CLIP_CHARS)).unwrap_or(usize::MAX);
+            match clip_value(other, path, limit) {
+                Some((value, clipped)) => {
+                    part.value = value;
+                    part.clipped = clipped;
+                }
+                None => part.value = other.clone(),
+            }
+        }
+        other => part.value = other.clone(),
+    }
+    part
 }
 
 /// Drops a session transcript, keeping the session.

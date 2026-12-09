@@ -10,7 +10,8 @@ use darkwire_protocol::ws::{
     Sequenced, ServerMessage, SessionTruncated, SessionTruncatedTag, ToolApprovalRequest,
     ToolApprovalRequestTag, ToolCallStarted, ToolCallTag, ToolResult, ToolResultTag,
 };
-use darkwire_server::clip::{clip_message, clip_stored, clip_text};
+use darkwire_security::{WrapToolOutputOptions, wrap_tool_output};
+use darkwire_server::clip::{Slice, clip_message, clip_stored, clip_text, slice_text, stored_at};
 use serde_json::{Value, json};
 
 fn call(args: Value) -> ServerMessage {
@@ -337,4 +338,125 @@ fn stored_arguments_that_are_not_an_object_are_clipped_as_a_string() {
         message.tool_calls[1].arguments_json,
         "{\"path\":\"a\",\"n\":1,\"all\":true}"
     );
+}
+
+#[test]
+fn slices_joined_give_back_the_string_and_never_split_a_character() {
+    let text = format!("{}😀{}é{}", "a".repeat(9), "b".repeat(7), "c".repeat(5));
+    for limit in [1, 2, 3, 10, 100] {
+        let mut joined = String::new();
+        let mut offset = 0;
+        loop {
+            let slice = slice_text(&text, offset, Some(limit));
+            assert_eq!(slice.offset, offset);
+            assert_eq!(slice.total, 24);
+            joined.push_str(&slice.text);
+            match slice.next {
+                Some(next) => offset = next,
+                None => break,
+            }
+        }
+        assert_eq!(joined, text, "limit {limit}");
+    }
+}
+
+#[test]
+fn a_slice_that_starts_inside_a_character_starts_at_the_character() {
+    let text = "ab😀cd";
+    assert_eq!(
+        slice_text(text, 3, Some(2)),
+        Slice {
+            text: "😀".to_owned(),
+            total: 6,
+            offset: 2,
+            next: Some(4),
+        }
+    );
+}
+
+#[test]
+fn a_slice_past_the_end_is_empty_and_the_rest_is_all_of_it() {
+    assert_eq!(slice_text("abc", 10, Some(2)).text, "");
+    assert_eq!(slice_text("abc", 10, Some(2)).next, None);
+    let rest = slice_text("abcdef", 2, None);
+    assert_eq!((rest.text.as_str(), rest.next), ("cdef", None));
+}
+
+#[test]
+fn a_slice_counts_the_same_length_a_clip_reports() {
+    let text = "é😀".repeat(300);
+    let (_, chars) = clip_text(&text, 256).unwrap();
+    assert_eq!(slice_text(&text, 0, Some(1)).total, chars);
+}
+
+fn tool_row(content: &str) -> StoredMessage {
+    stored(json!({ "role": "tool", "toolCallId": "c1", "name": "read", "content": content }))
+}
+
+#[test]
+fn a_long_stored_result_is_clipped_out_of_its_envelope() {
+    let output = "r".repeat(1_000);
+    let wrapped = wrap_tool_output(
+        &output,
+        &WrapToolOutputOptions::new("read", "a1b2c3d4e5f60718"),
+    )
+    .unwrap()
+    .text;
+    let clipped = clip_stored(&tool_row(&wrapped), 256).unwrap();
+    assert_eq!(clipped.clipped[0].path, "/message/content");
+    assert_eq!(clipped.clipped[0].chars, 1_000);
+    let ChatMessage::Tool(message) = &clipped.message else {
+        panic!("not a tool message");
+    };
+    assert!(!message.content.contains("tool_output_"));
+}
+
+#[test]
+fn a_short_stored_result_keeps_its_envelope() {
+    let wrapped = wrap_tool_output(
+        "short",
+        &WrapToolOutputOptions::new("read", "a1b2c3d4e5f60718"),
+    )
+    .unwrap()
+    .text;
+    assert!(clip_stored(&tool_row(&wrapped), 256).is_none());
+    // Long only because of the envelope: nothing to cut once it is off.
+    let output = "s".repeat(240);
+    let wrapped = wrap_tool_output(
+        &output,
+        &WrapToolOutputOptions::new("read", "a1b2c3d4e5f60718"),
+    )
+    .unwrap()
+    .text;
+    assert!(wrapped.len() > 256);
+    assert!(clip_stored(&tool_row(&wrapped), 256).is_none());
+}
+
+#[test]
+fn a_clipped_path_reads_through_a_rows_tool_call_json() {
+    let row = stored(json!({ "role": "assistant", "content": [], "toolCalls": [
+        { "id": "c1", "name": "write", "argumentsJson": "{\"a/b\":[\"x\",\"y\"]}" },
+        { "id": "c2", "name": "exec", "argumentsJson": "not json" },
+    ] }));
+    let at = |pointer: &str| stored_at(&row, pointer);
+    assert_eq!(
+        at("/message/toolCalls/0/argumentsJson/a~1b/1"),
+        Some(json!("y"))
+    );
+    assert_eq!(
+        at("/message/toolCalls/1/argumentsJson"),
+        Some(json!("not json"))
+    );
+    assert_eq!(at("/message/toolCalls/0/name"), Some(json!("write")));
+    assert_eq!(at("").unwrap()["seq"], 4);
+    for missing in [
+        "message",
+        "/message/toolCalls/2",
+        "/message/toolCalls/x",
+        "/message/toolCalls/1/argumentsJson/a",
+        "/message/toolCalls/0/name/more",
+        "/nope",
+    ] {
+        assert_eq!(at(missing), None, "{missing}");
+    }
 }

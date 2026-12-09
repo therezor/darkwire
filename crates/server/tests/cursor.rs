@@ -23,7 +23,10 @@ fn raw(json: &str) -> String {
 
 #[test]
 fn round_trips_a_message_position() {
-    let cursor = MessageCursor { seq: 42 };
+    let cursor = MessageCursor {
+        seq: 42,
+        backward: false,
+    };
     assert_eq!(
         decode_message_cursor(&encode_message_cursor(&cursor)).unwrap(),
         cursor
@@ -70,7 +73,13 @@ fn round_trips_an_automation_run_position() {
 fn does_not_look_like_the_value_it_carries() {
     // Opaque on purpose: a cursor that reads as `42` is a cursor a client does
     // arithmetic on, and then the server can never change what one addresses.
-    assert!(!encode_message_cursor(&MessageCursor { seq: 42 }).contains("42"));
+    assert!(
+        !encode_message_cursor(&MessageCursor {
+            seq: 42,
+            backward: false
+        })
+        .contains("42")
+    );
 }
 
 #[test]
@@ -116,13 +125,19 @@ fn refuses_a_cursor_for_the_wrong_listing() {
     // A message cursor handed to the session listing decodes as base64 and as
     // JSON and still does not address a position. It has to be rejected on its
     // fields, not on its encoding.
-    let message = encode_message_cursor(&MessageCursor { seq: 1 });
+    let message = encode_message_cursor(&MessageCursor {
+        seq: 1,
+        backward: false,
+    });
     assert!(decode_session_cursor(&message).is_err());
 }
 
 #[test]
 fn accepts_a_cursor_a_client_re_padded_on_its_way_back() {
-    let cursor = encode_message_cursor(&MessageCursor { seq: 7 });
+    let cursor = encode_message_cursor(&MessageCursor {
+        seq: 7,
+        backward: false,
+    });
     let padded = format!("{cursor}{}", "=".repeat((4 - cursor.len() % 4) % 4));
     assert_eq!(decode_message_cursor(&padded).unwrap().seq, 7);
 }
@@ -165,4 +180,16 @@ fn paginate_issues_no_cursor_for_an_empty_page() {
     let page = paginate(Vec::<u8>::new(), 3, |last| format!("after-{last}"), true);
     assert!(page.rows.is_empty());
     assert_eq!(page.next_cursor, None);
+}
+
+#[test]
+fn a_message_cursor_remembers_which_way_it_reads() {
+    let cursor = MessageCursor {
+        seq: 9,
+        backward: true,
+    };
+    assert_eq!(
+        decode_message_cursor(&encode_message_cursor(&cursor)).unwrap(),
+        cursor
+    );
 }

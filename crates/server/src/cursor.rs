@@ -59,6 +59,9 @@ fn malformed() -> HttpError {
 pub struct MessageCursor {
     /// The last `seq` the caller has already been sent.
     pub seq: i64,
+    /// The listing reads from the end, so the next page is the rows before
+    /// `seq` rather than after it.
+    pub backward: bool,
 }
 
 /// Where a session listing resumes, in the `updatedAtMs DESC, key ASC` order.
@@ -125,6 +128,8 @@ fn decode<T: for<'de> Deserialize<'de>>(cursor: &str) -> Result<T, HttpError> {
 #[derive(Serialize, Deserialize)]
 struct WireMessage {
     s: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    b: bool,
 }
 
 /// The wire shape of a session cursor.
@@ -150,13 +155,19 @@ struct WireRun {
 
 /// A cursor naming the last message already sent.
 pub fn encode_message_cursor(cursor: &MessageCursor) -> String {
-    encode(&WireMessage { s: cursor.seq })
+    encode(&WireMessage {
+        s: cursor.seq,
+        b: cursor.backward,
+    })
 }
 
 /// Reads a message cursor, or refuses one this server did not issue.
 pub fn decode_message_cursor(cursor: &str) -> Result<MessageCursor, HttpError> {
     let wire: WireMessage = decode(cursor)?;
-    Ok(MessageCursor { seq: wire.s })
+    Ok(MessageCursor {
+        seq: wire.s,
+        backward: wire.b,
+    })
 }
 
 /// A cursor naming the last session row already sent.

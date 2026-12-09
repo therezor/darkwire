@@ -161,6 +161,11 @@ impl ReplayBuffer {
             .collect()
     }
 
+    /// Every frame held, oldest first.
+    pub fn frames(&self) -> impl Iterator<Item = &ServerMessage> {
+        self.entries.iter().map(|(message, _)| message)
+    }
+
     /// What a client resuming at `last_seq` still needs.
     ///
     /// `complete` answers one question — "is what follows the whole gap?" — and
