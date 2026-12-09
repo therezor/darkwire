@@ -47,25 +47,25 @@ tokio-util = { version = "=0.7.20", features = ["rt"] }
 futures = "=0.3.34"
 
 # serialisation: the wire contract
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = { version = "=1.0.154", features = ["preserve_order"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157", features = ["preserve_order"] }
 # Pure safe Rust, panic-free, with limits on alias expansion. An extension
 # manifest is a third party's YAML, and the libyaml translation the serde_yaml
 # forks run on is archived (RUSTSEC-2024-0449).
-serde-saphyr = { version = "=2.1.0", default-features = false, features = ["serialize", "deserialize"] }
+serde-saphyr = { version = "=3.0.0", default-features = false, features = ["serialize", "deserialize"] }
 schemars = { version = "=1.2.3", features = ["indexmap2"] }
-serde_with = "=3.24.0"
+serde_with = "=3.25.0"
 garde = { version = "=0.23.0", features = ["derive", "regex"] }
 indexmap = { version = "=2.14.2", features = ["serde"] }
 
 # errors and logging
 thiserror = "=2.0.21"
-anyhow = "=1.0.104"
+anyhow = "=1.0.105"
 tracing = "=0.1.44"
 tracing-subscriber = { version = "=0.3.23", features = ["json", "env-filter"] }
 
 # storage
-rusqlite = { version = "=0.41.1", features = ["bundled"] }
+rusqlite = { version = "=0.43.0", features = ["bundled"] }
 parking_lot = "=0.12.5"
 
 # network
@@ -75,36 +75,36 @@ parking_lot = "=0.12.5"
 # bytes it cannot read. `zstd` is deliberately absent: `zstd-sys` builds C from
 # source, and one missing encoding is a smaller cost than a C toolchain.
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "stream", "json", "http2", "gzip", "deflate", "brotli"] }
-hickory-resolver = "=0.26.3"
+hickory-resolver = "=0.26.4"
 axum = { version = "=0.8.9", features = ["ws", "macros"] }
 axum-extra = { version = "=0.12.6", features = ["cookie"] }
 tower = "=0.5.3"
 tower-http = { version = "=0.7.1", features = ["fs"] }
-rust-embed = "=8.13.0"
+rust-embed = "=8.14.0"
 
 # `darkwire update` reads the binary out of a release tarball. flate2 is
 # already in the tree under tower-http; tar without `xattr`, because only the
 # file's bytes are kept.
-flate2 = "=1.1.10"
+flate2 = "=1.1.11"
 tar = { version = "=0.4.46", default-features = false }
 
 # crypto
 aes-gcm = "=0.11.1"
-sha2 = "=0.11.1"
+sha2 = "=0.11.3"
 hmac = "=0.13.0"
 argon2 = "=0.6.0"
 subtle = "=2.6.1"
-rand = "=0.10.3"
+rand = "=0.10.5"
 base64 = "=0.23.1"
-uuid = { version = "=1.29.0", features = ["v7", "serde"] }
+uuid = { version = "=1.29.3", features = ["v7", "serde"] }
 
 # the web tools: a page into the least markdown that still answers a question
 # Already in the tree under dom_smoothie. Named directly because the search
 # backends select against a SERP, and a selector engine is the difference
 # between a parser that survives a markup change and one that does not.
-dom_query = "=0.29.0"
-dom_smoothie = "=0.19.0"
-htmd = "=0.5.6"
+dom_query = "=0.30.0"
+dom_smoothie = "=0.20.0"
+htmd = "=0.7.0"
 # Charset decoding. `GuardedResponse::text` is lossy UTF-8, so a Shift-JIS or
 # GBK page arrives as mojibake and the model reports the site as broken.
 encoding_rs = "=0.8.44"
@@ -118,23 +118,23 @@ chrono-tz = "=0.10.4"
 iana-time-zone = "=0.1.65"
 icu_plurals = "=2.4.0"
 icu_locale_core = "=2.4.0"
-regex = "=1.13.1"
+regex = "=1.13.2"
 semver = { version = "=1.0.28", features = ["serde"] }
 unicode-width = "=0.2.3"
-unicode-segmentation = "=1.13.3"
+unicode-segmentation = "=1.14.0"
 
 # terminal
-clap = { version = "=4.6.7", features = ["derive", "env"] }
-owo-colors = "=4.4.0"
+clap = { version = "=4.6.10", features = ["derive", "env"] }
+owo-colors = "=4.4.2"
 crossterm = { version = "=0.29.0", features = ["event-stream"] }
 ratatui = { version = "=0.30.2", features = ["scrolling-regions", "unstable-backend-writer"] }
 
 # protocol clients and processes
-rmcp = { version = "=3.8.0", features = ["client", "transport-child-process", "transport-streamable-http-client", "transport-streamable-http-client-reqwest", "client-side-sse"] }
+rmcp = { version = "=3.13.0", features = ["client", "transport-child-process", "transport-streamable-http-client", "transport-streamable-http-client-reqwest", "client-side-sse"] }
 oauth2 = { version = "=5.0.0", default-features = false }
-jsonschema = { version = "=0.60.2", default-features = false }
-nix = { version = "=0.31.3", features = ["signal", "fs", "process"] }
-walkdir = "=2.5.0"
+jsonschema = { version = "=0.65.0", default-features = false }
+nix = { version = "=0.32.0", features = ["signal", "fs", "process"] }
+walkdir = "=2.5.1"
 # Workspace files opened relative to an open root directory, so a path component
 # swapped for a symlink after the jail looked cannot lead out of it.
 cap-std = "=4.0.3"
@@ -144,13 +144,13 @@ cap-fs-ext = "=4.0.3"
 # ripgrep as a library, for the `grep` and `find` tools. In-process rather than
 # a child `rg`, because the file tools must hold inside the workspace jail and
 # must work in a container image that ships no search binary.
-grep-searcher = "=0.1.17"
-grep-regex = "=0.1.14"
-grep-matcher = "=0.1.9"
-ignore = "=0.4.34"
-globset = "=0.4.21"
+grep-searcher = "=0.1.18"
+grep-regex = "=0.1.15"
+grep-matcher = "=0.1.10"
+ignore = "=0.4.35"
+globset = "=0.4.22"
 # Already under the crates above; named here because `read` counts newlines.
-memchr = "=2.8.3"
+memchr = "=2.8.4"
 lru = "=0.18.5"
 dashmap = "=6.2.1"
 

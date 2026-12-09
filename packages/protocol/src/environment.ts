@@ -138,6 +138,9 @@ export const EnvironmentDefinitionSchema = z
      * it, and reported on its row so an operator is told rather than left with
      * a file that quietly means less than it says.
      */
+    // The declaration itself. typescript-eslint 8.75 checks the keys of a
+    // literal passed to `z.object` against the type it infers from them.
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     shared: z.boolean().optional(),
     runtime: ContainerRuntimeSchema.default('runc'),
     /** Where the workspace is mounted inside the container. */

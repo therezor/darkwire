@@ -30,7 +30,7 @@
     "lint": "eslint src test"
   },
   "dependencies": {
-    "i18next": "^26.7.1"
+    "i18next": "^27.2.11"
   },
   "repository": {
     "type": "git",

@@ -21,7 +21,6 @@ import {
   lazyRouteComponent,
   Outlet,
   redirect,
-  type Router,
 } from '@tanstack/react-router';
 import type { JSX } from 'react';
 import { z } from 'zod';
@@ -347,7 +346,8 @@ const routeTree = rootRoute.addChildren([
   tokensRoute,
 ]);
 
-export function createAppRouter(): Router<typeof routeTree, 'never', true> {
+// Inferred: `createRouter` returns a `RouterCore`, not the `Router` subclass.
+export function createAppRouter() {
   return createRouter({
     routeTree,
     defaultPreload: 'intent',
