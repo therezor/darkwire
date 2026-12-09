@@ -73,8 +73,9 @@ parking_lot = "=0.12.5"
 # any bot wall reads in one line, and the decompression features because Chrome
 # sends `accept-encoding` and a client that cannot decode what it asked for gets
 # bytes it cannot read. `zstd` is deliberately absent: `zstd-sys` builds C from
-# source, and one missing encoding is a smaller cost than a C toolchain.
-reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "stream", "json", "http2", "gzip", "deflate", "brotli"] }
+# source, and one missing encoding is a smaller cost than a C toolchain. `form`
+# because an OAuth token endpoint takes a form body.
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "stream", "json", "form", "http2", "gzip", "deflate", "brotli"] }
 hickory-resolver = "=0.26.4"
 axum = { version = "=0.8.9", features = ["ws", "macros"] }
 axum-extra = { version = "=0.12.6", features = ["cookie"] }
@@ -130,7 +131,6 @@ ratatui = { version = "=0.30.2", features = ["scrolling-regions", "unstable-back
 # protocol clients and processes
 # No default features: the defaults add a server and chrono, and this is a client.
 rmcp = { version = "=3.13.0", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client", "transport-streamable-http-client-reqwest", "client-side-sse"] }
-oauth2 = { version = "=5.0.0", default-features = false }
 jsonschema = { version = "=0.65.0", default-features = false }
 nix = { version = "=0.32.0", features = ["signal", "fs", "process"] }
 walkdir = "=2.5.1"

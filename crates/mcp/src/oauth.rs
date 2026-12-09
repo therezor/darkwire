@@ -1,9 +1,9 @@
 //! The OAuth flow for one MCP server, backed by the credential vault.
 //!
-//! Written here on `oauth2` rather than taken from the SDK: RFC 8414
-//! discovery, RFC 7591 dynamic client registration, the PKCE S256 code
-//! exchange and the refresh grant, in that order of use. Three decisions about
-//! storage, each with a different answer:
+//! Written here on the workspace's `reqwest` rather than taken from the SDK or
+//! an OAuth crate: RFC 8414 discovery, RFC 7591 dynamic client registration,
+//! the PKCE S256 code exchange and the refresh grant, in that order of use.
+//! Three decisions about storage, each with a different answer:
 //!
 //! - **Tokens and dynamic client registration go to the vault.** They are
 //!   long-lived credentials this process obtained, not settings a person
@@ -36,14 +36,10 @@ use base64::Engine as _;
 use darkwire_core::{Clock, ErrorKind, Result, WireError};
 use darkwire_protocol::McpOAuthConfig;
 use darkwire_security::{DnsResolver, NetworkPolicy, RandomSource, validate_target};
-use oauth2::basic::BasicClient;
-use oauth2::url::Url;
-use oauth2::{
-    AuthType, AuthUrl, AuthorizationCode, ClientId, ClientSecret, CsrfToken, EndpointNotSet,
-    EndpointSet, HttpRequest, HttpResponse, PkceCodeChallenge, PkceCodeVerifier, RedirectUrl,
-    RefreshToken, RequestTokenError, Scope, TokenResponse as _, TokenUrl,
-};
+use reqwest::header::ACCEPT;
+use reqwest::{StatusCode, Url};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 
 use crate::store::{McpSecretSlot, McpSecretStore};
 
@@ -216,62 +212,6 @@ fn write_json<T: Serialize>(
     store.write(server_id, slot, &text)
 }
 
-/// The error the HTTP adapter hands `oauth2`.
-#[derive(Debug)]
-struct HttpError(String);
-
-impl std::fmt::Display for HttpError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for HttpError {}
-
-/// One request through the workspace's `reqwest`, in the shape `oauth2` wants.
-async fn send(
-    client: reqwest::Client,
-    request: HttpRequest,
-) -> std::result::Result<HttpResponse, HttpError> {
-    let (parts, body) = request.into_parts();
-    let url = Url::parse(&parts.uri.to_string())
-        .map_err(|error| HttpError(format!("token endpoint is not a URL: {error}")))?;
-    let response = client
-        .request(parts.method, url)
-        .headers(parts.headers)
-        .body(body)
-        .send()
-        .await
-        .map_err(|error| HttpError(error.to_string()))?;
-    let mut builder = oauth2::http::Response::builder().status(response.status());
-    if let Some(headers) = builder.headers_mut() {
-        headers.extend(response.headers().clone());
-    }
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|error| HttpError(error.to_string()))?;
-    builder
-        .body(bytes.to_vec())
-        .map_err(|error| HttpError(error.to_string()))
-}
-
-/// The workspace's `reqwest` in the shape `oauth2` drives, with a boxed
-/// `Send` future so the flow itself stays sendable across tasks.
-struct HttpAdapter(reqwest::Client);
-
-impl<'c> oauth2::AsyncHttpClient<'c> for HttpAdapter {
-    type Error = HttpError;
-    type Future = futures::future::BoxFuture<'c, std::result::Result<HttpResponse, HttpError>>;
-
-    fn call(&'c self, request: HttpRequest) -> Self::Future {
-        Box::pin(send(self.0.clone(), request))
-    }
-}
-
-type ConfiguredClient =
-    BasicClient<EndpointSet, EndpointNotSet, EndpointNotSet, EndpointNotSet, EndpointSet>;
-
 /// RFC 8414 authorization server metadata, the three fields this flow reads.
 #[derive(Debug, Deserialize)]
 struct ServerMetadata {
@@ -298,36 +238,82 @@ struct RegistrationResponse {
     client_secret: Option<String>,
 }
 
+/// RFC 6749 section 5.1, the fields this flow keeps.
+#[derive(Debug, Deserialize)]
+struct TokenResponse {
+    access_token: String,
+    token_type: String,
+    #[serde(default)]
+    expires_in: Option<u64>,
+    #[serde(default)]
+    refresh_token: Option<String>,
+    #[serde(default)]
+    scope: Option<String>,
+}
+
+/// RFC 6749 section 5.2.
+#[derive(Debug, Deserialize)]
+struct ErrorResponse {
+    error: String,
+    #[serde(default)]
+    error_description: Option<String>,
+    #[serde(default)]
+    error_uri: Option<String>,
+}
+
+impl std::fmt::Display for ErrorResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.error)?;
+        if let Some(description) = &self.error_description {
+            write!(f, ": {description}")?;
+        }
+        if let Some(uri) = &self.error_uri {
+            write!(f, " (see {uri})")?;
+        }
+        Ok(())
+    }
+}
+
 fn oauth_error(server_id: &str, message: impl Into<String>) -> WireError {
     WireError::new(ErrorKind::PermissionDenied, message.into()).with_detail("server", server_id)
 }
 
-/// `RequestTokenError` as the taxonomy: a server that answered is
-/// `permission_denied`, one that did not is `network`.
-fn token_error<T: oauth2::ErrorResponse + 'static>(
+/// What the token endpoint said, as the taxonomy: a server that answered with
+/// an RFC 6749 error is `permission_denied`, one that did not answer is
+/// `network`, and one that answered with something else is `provider`.
+async fn token_response(
     server_id: &str,
     what: &str,
-    error: RequestTokenError<HttpError, T>,
-) -> WireError {
-    match error {
-        RequestTokenError::ServerResponse(response) => {
-            oauth_error(server_id, format!("{what} was refused: {response}"))
-                .with_detail("refused", true)
-        }
-        RequestTokenError::Request(inner) => {
-            WireError::new(ErrorKind::Network, format!("{what} failed: {inner}"))
-                .with_detail("server", server_id)
-        }
-        RequestTokenError::Parse(inner, _) => WireError::new(
-            ErrorKind::Provider,
-            format!("{what} answered with something that is not a token response: {inner}"),
-        )
-        .with_detail("server", server_id),
-        RequestTokenError::Other(message) => {
-            WireError::new(ErrorKind::Network, format!("{what} failed: {message}"))
-                .with_detail("server", server_id)
-        }
+    sent: reqwest::Result<reqwest::Response>,
+) -> Result<TokenResponse> {
+    let network = |detail: String| {
+        WireError::new(ErrorKind::Network, format!("{what} failed: {detail}"))
+            .with_detail("server", server_id)
+    };
+    let response = sent.map_err(|error| network(error.to_string()))?;
+    let status = response.status();
+    let body = response
+        .bytes()
+        .await
+        .map_err(|error| network(error.to_string()))?;
+    if body.is_empty() {
+        return Err(network(format!("HTTP {status} with an empty body")));
     }
+    if status != StatusCode::OK
+        && let Ok(refusal) = serde_json::from_slice::<ErrorResponse>(&body)
+    {
+        return Err(
+            oauth_error(server_id, format!("{what} was refused: {refusal}"))
+                .with_detail("refused", true),
+        );
+    }
+    serde_json::from_slice::<TokenResponse>(&body).map_err(|error| {
+        WireError::new(
+            ErrorKind::Provider,
+            format!("{what} answered with something that is not a token response: {error}"),
+        )
+        .with_detail("server", server_id)
+    })
 }
 
 /// `{origin}/.well-known/{suffix}` and, for a URL with a path, the path-aware
@@ -542,18 +528,27 @@ impl OAuthFlow {
         let mut bytes = vec![0u8; VERIFIER_BYTES];
         self.options.random.fill(&mut bytes);
         let verifier = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&bytes);
-        let challenge =
-            PkceCodeChallenge::from_code_verifier_sha256(&PkceCodeVerifier::new(verifier.clone()));
+        let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(Sha256::digest(verifier.as_bytes()));
         self.save_code_verifier(verifier);
 
-        let state = self.options.state.clone();
-        let (url, _) = client
-            .authorize_url(move || CsrfToken::new(state))
-            .add_scopes(self.options.config.scopes.iter().cloned().map(Scope::new))
-            .set_pkce_challenge(challenge)
+        let mut url = endpoints.authorization;
+        {
+            let mut query = url.query_pairs_mut();
+            query
+                .append_pair("response_type", "code")
+                .append_pair("client_id", &client.client_id)
+                .append_pair("state", &self.options.state)
+                .append_pair("code_challenge", &challenge)
+                .append_pair("code_challenge_method", "S256")
+                .append_pair("redirect_uri", &self.options.redirect_url);
+            let scope = self.options.config.scopes.join(" ");
+            if !scope.is_empty() {
+                query.append_pair("scope", &scope);
+            }
             // RFC 8707: the token is for this server and no other.
-            .add_extra_param("resource", resource_url.to_owned())
-            .url();
+            query.append_pair("resource", resource_url);
+        }
 
         self.report_authorization_url(&url);
         Ok(url)
@@ -562,97 +557,93 @@ impl OAuthFlow {
     /// Exchanges the code the callback received and stores what came back.
     pub async fn finish_authorization(&self, resource_url: &str, code: &str) -> Result<()> {
         let verifier = self.code_verifier()?;
-        let endpoints = self.endpoints(resource_url).await?;
-        let client = self.client(&endpoints).await?;
-        let http = self.http();
-        let response = client
-            .exchange_code(AuthorizationCode::new(code.to_owned()))
-            .set_pkce_verifier(PkceCodeVerifier::new(verifier))
-            .add_extra_param("resource", resource_url.to_owned())
-            .request_async(&http)
-            .await
-            .map_err(|error| {
-                token_error(
-                    &self.options.server_id,
-                    "The authorization code exchange",
-                    error,
-                )
-            })?;
+        let grant = [
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("code_verifier", verifier.as_str()),
+            ("redirect_uri", self.options.redirect_url.as_str()),
+        ];
+        let response = self
+            .request_token(resource_url, "The authorization code exchange", &grant)
+            .await?;
         *self.verifier.lock() = None;
-        self.store_response(&response, None).map(|_| ())
+        self.store_response(response, None).map(|_| ())
     }
 
     /// The refresh grant.
     async fn refresh(&self, resource_url: &str, refresh_token: &str) -> Result<StoredTokens> {
-        let endpoints = self.endpoints(resource_url).await?;
-        let client = self.client(&endpoints).await?;
-        let http = self.http();
-        let response = client
-            .exchange_refresh_token(&RefreshToken::new(refresh_token.to_owned()))
-            .add_extra_param("resource", resource_url.to_owned())
-            .request_async(&http)
-            .await
-            .map_err(|error| token_error(&self.options.server_id, "The token refresh", error))?;
+        let grant = [
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token),
+        ];
+        let response = self
+            .request_token(resource_url, "The token refresh", &grant)
+            .await?;
         // A server may rotate the refresh token or leave it out of the
         // response; either way the one that worked is the one to keep.
-        self.store_response(&response, Some(refresh_token))
+        self.store_response(response, Some(refresh_token))
+    }
+
+    /// One grant against the token endpoint. A public client names itself in
+    /// the body, and so does a registered one holding a secret.
+    async fn request_token(
+        &self,
+        resource_url: &str,
+        what: &str,
+        grant: &[(&str, &str)],
+    ) -> Result<TokenResponse> {
+        let endpoints = self.endpoints(resource_url).await?;
+        let client = self.client(&endpoints).await?;
+        let mut form = grant.to_vec();
+        form.push(("client_id", &client.client_id));
+        if let Some(secret) = &client.client_secret {
+            form.push(("client_secret", secret));
+        }
+        form.push(("resource", resource_url));
+        let sent = self
+            .options
+            .http
+            .post(endpoints.token)
+            .header(ACCEPT, "application/json")
+            .form(&form)
+            .send()
+            .await;
+        token_response(&self.options.server_id, what, sent).await
     }
 
     fn store_response(
         &self,
-        response: &oauth2::basic::BasicTokenResponse,
+        response: TokenResponse,
         previous_refresh: Option<&str>,
     ) -> Result<StoredTokens> {
-        let expires_at_ms = response.expires_in().and_then(|expires_in| {
-            i64::try_from(expires_in.as_millis())
+        let expires_at_ms = response.expires_in.and_then(|seconds| {
+            i64::try_from(seconds)
                 .ok()
-                .map(|ms| self.options.clock.now_ms() + ms)
+                .and_then(|seconds| seconds.checked_mul(1000))
+                .map(|ms| self.options.clock.now_ms().saturating_add(ms))
         });
         let tokens = StoredTokens {
-            access_token: response.access_token().secret().clone(),
-            token_type: format!("{:?}", response.token_type()).to_lowercase(),
+            access_token: response.access_token,
+            token_type: response.token_type.to_ascii_lowercase(),
             refresh_token: response
-                .refresh_token()
-                .map(|token| token.secret().clone())
+                .refresh_token
                 .or_else(|| previous_refresh.map(str::to_owned)),
             expires_at_ms,
-            scope: response.scopes().map(|scopes| {
-                scopes
-                    .iter()
-                    .map(|s| s.to_string())
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            }),
+            scope: response
+                .scope
+                .map(|scope| scope.split_whitespace().collect::<Vec<_>>().join(" ")),
         };
         self.save_tokens(&tokens)?;
         Ok(tokens)
     }
 
-    fn http(&self) -> HttpAdapter {
-        HttpAdapter(self.options.http.clone())
-    }
-
-    /// The configured `oauth2` client, registering first if this server has
-    /// never issued us an id.
-    async fn client(&self, endpoints: &Endpoints) -> Result<ConfiguredClient> {
-        let information = match self.client_information() {
-            Some(information) => information,
-            None => self.register(endpoints).await?,
-        };
-        let auth = AuthUrl::from_url(endpoints.authorization.clone());
-        let token = TokenUrl::from_url(endpoints.token.clone());
-        let redirect = RedirectUrl::new(self.options.redirect_url.clone()).map_err(|error| {
-            WireError::new(ErrorKind::Internal, "The callback URL is not a URL").with_source(error)
-        })?;
-        let mut client = BasicClient::new(ClientId::new(information.client_id))
-            .set_auth_uri(auth)
-            .set_token_uri(token)
-            .set_redirect_uri(redirect)
-            .set_auth_type(AuthType::RequestBody);
-        if let Some(secret) = information.client_secret {
-            client = client.set_client_secret(ClientSecret::new(secret));
+    /// The identity to present, registering first if this server has never
+    /// issued us one.
+    async fn client(&self, endpoints: &Endpoints) -> Result<ClientInformation> {
+        match self.client_information() {
+            Some(information) => Ok(information),
+            None => self.register(endpoints).await,
         }
-        Ok(client)
     }
 
     /// RFC 7591 dynamic client registration.

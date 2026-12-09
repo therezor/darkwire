@@ -757,3 +757,133 @@ async fn guards_a_discovered_endpoint_but_not_the_operators_own() {
 fn the_seen_urls_recorder_starts_empty() {
     assert!(standard().seen.lock().is_empty());
 }
+
+/// A flow whose token endpoint answers with `response`, after one exchange.
+async fn exchange_against(response: ResponseTemplate) -> (Built, darkwire_core::WireError) {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(response)
+        .mount(&server)
+        .await;
+    let built = build(
+        config(
+            &format!("{}/authorize", server.uri()),
+            &format!("{}/token", server.uri()),
+            "configured-id",
+            &[],
+        ),
+        None,
+    );
+    let resource = format!("{}/mcp", server.uri());
+    built.flow.begin_authorization(&resource).await.unwrap();
+    let error = built
+        .flow
+        .finish_authorization(&resource, "the-code")
+        .await
+        .unwrap_err();
+    (built, error)
+}
+
+#[tokio::test]
+async fn the_challenge_is_the_s256_digest_of_the_verifier() {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+
+    let built = standard();
+    let url = built
+        .flow
+        .begin_authorization("http://127.0.0.1:9/mcp")
+        .await
+        .unwrap();
+    let query: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+    let verifier = built.flow.code_verifier().unwrap();
+    let expected = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(sha2::Sha256::digest(verifier.as_bytes()));
+    assert_eq!(query["code_challenge"], expected);
+    assert_eq!(query["scope"], "read write");
+}
+
+#[tokio::test]
+async fn a_registered_client_secret_goes_in_the_token_request_body() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .and(body_string_contains("client_id=issued-id"))
+        .and(body_string_contains("client_secret=issued-secret"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": "at",
+            "token_type": "Bearer"
+        })))
+        .mount(&server)
+        .await;
+    let built = build(
+        config(
+            &format!("{}/authorize", server.uri()),
+            &format!("{}/token", server.uri()),
+            "configured-id",
+            &[],
+        ),
+        None,
+    );
+    built
+        .flow
+        .save_client_information(&ClientInformation {
+            client_id: "issued-id".to_owned(),
+            client_secret: Some("issued-secret".to_owned()),
+        })
+        .unwrap();
+    let resource = format!("{}/mcp", server.uri());
+    built.flow.begin_authorization(&resource).await.unwrap();
+    built
+        .flow
+        .finish_authorization(&resource, "the-code")
+        .await
+        .unwrap();
+
+    let stored = built.flow.tokens().unwrap();
+    assert_eq!(stored.token_type, "bearer");
+    assert_eq!(stored.expires_at_ms, None);
+    assert_eq!(stored.scope, None);
+}
+
+#[tokio::test]
+async fn a_refusal_names_the_error_its_description_and_where_to_read_more() {
+    let (_, error) = exchange_against(ResponseTemplate::new(400).set_body_json(json!({
+        "error": "invalid_grant",
+        "error_description": "the code has expired",
+        "error_uri": "https://auth.test/errors"
+    })))
+    .await;
+    assert_eq!(error.kind, ErrorKind::PermissionDenied);
+    assert_eq!(error.details["refused"], true);
+    assert!(
+        error
+            .message
+            .ends_with("invalid_grant: the code has expired (see https://auth.test/errors)"),
+        "{}",
+        error.message
+    );
+}
+
+#[tokio::test]
+async fn an_empty_answer_is_a_network_failure_rather_than_a_refusal() {
+    let (built, error) = exchange_against(ResponseTemplate::new(502)).await;
+    assert_eq!(error.kind, ErrorKind::Network);
+    assert!(error.details.get("refused").is_none());
+    // The verifier survives, so the operator's code can still be exchanged.
+    assert!(built.flow.code_verifier().is_ok());
+}
+
+#[tokio::test]
+async fn an_answer_that_is_not_a_token_response_is_a_provider_error() {
+    for response in [
+        ResponseTemplate::new(200).set_body_json(json!({ "token": "at" })),
+        ResponseTemplate::new(500).set_body_string("<html>down</html>"),
+    ] {
+        let (built, error) = exchange_against(response).await;
+        assert_eq!(error.kind, ErrorKind::Provider);
+        assert!(error.message.contains("not a token response"));
+        assert!(built.flow.tokens().is_none());
+    }
+}

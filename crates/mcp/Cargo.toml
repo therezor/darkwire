@@ -28,7 +28,6 @@ base64.workspace = true
 futures.workspace = true
 indexmap.workspace = true
 jsonschema.workspace = true
-oauth2.workspace = true
 reqwest.workspace = true
 rmcp.workspace = true
 serde.workspace = true
