@@ -6,26 +6,21 @@
 
 use darkwire_i18n::device_keys as k;
 use darkwire_i18n::time_zone_names;
-use darkwire_protocol::rest::{
-    AuthSessionResponse, DEFAULT_USERNAME, PASSWORD_MIN_LENGTH, USERNAME_MAX_LENGTH,
-};
+use darkwire_protocol::rest::{AuthSessionResponse, DEFAULT_USERNAME};
 use gh0st_app::prelude::*;
 use serde_json::{Value, json};
 
 use crate::app::{Failure, Shared, keys};
 use crate::net::fetch::{Fetches, NetError};
 use crate::net::http::Response;
+use crate::pages::password::Form;
 use crate::pages::pick::{Choice, Pick, Picked};
 use crate::pages::{failed, refused, status_word, unwinding};
 
 const PASSWORD: u32 = 1;
 const TIMEZONE: u32 = 2;
 const SIGN_OUT: u32 = 3;
-const NAME: u32 = 10;
-const CURRENT: u32 = 11;
-const NEW: u32 = 12;
-const CONFIRM: u32 = 13;
-const FIND: u32 = 14;
+const FIND: u32 = 10;
 
 /// The rows, in order.
 const ROW_NAME: usize = 0;
@@ -54,10 +49,8 @@ pub struct Account {
     /// `ui.timezone`, once read.
     zone: Option<String>,
     fetches: Fetches<Req>,
-    /// A password change in progress: each held only until it is sent.
-    name: String,
-    current: String,
-    new: String,
+    /// A password change in progress.
+    form: Form,
     /// The zones a search matched, and the one picked.
     zones: Vec<String>,
     picked: Picked,
@@ -74,9 +67,7 @@ impl Account {
             me: None,
             zone: None,
             fetches: Fetches::default(),
-            name: String::new(),
-            current: String::new(),
-            new: String::new(),
+            form: Form::default(),
             zones: Vec::new(),
             picked: Picked::default(),
         }
@@ -104,11 +95,6 @@ impl Account {
         if let Err(e) = self.fetches.start(cx, req.clone(), &addr, request) {
             self.done(cx, req, Err(e));
         }
-    }
-
-    fn forget(&mut self) {
-        self.current.clear();
-        self.new.clear();
     }
 
     fn done(&mut self, cx: &mut Cx, req: Req, result: Result<Response, NetError>) {
@@ -188,37 +174,6 @@ impl Account {
         self.send(cx, Req::Me, "GET", "/api/auth/me", None);
     }
 
-    /// The first of the password dialogs: the name, which may change too.
-    fn ask_name(&self, cx: &mut Cx, error: Option<&str>) {
-        let a = self.app.borrow();
-        let mut dialog = Dialog::text(&a.tr(k::account::NAME_TITLE), "")
-            .value(if self.name.is_empty() {
-                self.username()
-            } else {
-                &self.name
-            })
-            .yes(&a.tr(k::account::NEXT));
-        if let Some(why) = error {
-            dialog = dialog.error(why);
-        }
-        drop(a);
-        cx.ask(NAME, dialog);
-    }
-
-    fn ask_new(&self, cx: &mut Cx, error: Option<&str>) {
-        let a = self.app.borrow();
-        let line = a.tr_with(
-            k::account::NEW_LINE,
-            darkwire_i18n::args!["min" => PASSWORD_MIN_LENGTH],
-        );
-        let mut dialog = Dialog::password(&a.tr(k::account::NEW)).line(&line);
-        if let Some(why) = error {
-            dialog = dialog.error(why);
-        }
-        drop(a);
-        cx.ask(NEW, dialog);
-    }
-
     fn ask_zone(&self, cx: &mut Cx, error: Option<&str>) {
         let a = self.app.borrow();
         let mut dialog = Dialog::text(&a.tr(k::account::TIMEZONE), &a.tr(k::account::FIND_ZONE));
@@ -276,10 +231,14 @@ impl Account {
     }
 
     fn act(&mut self, cx: &mut Cx, id: u32) {
+        // Keys work for 300 ms before the busy card shows.
+        if self.fetches.any() {
+            return;
+        }
         match id {
             PASSWORD if self.has_password() => {
-                self.name.clear();
-                self.ask_name(cx, None);
+                let known = self.username().to_owned();
+                self.form.open(&self.app.borrow(), cx, &known, true);
             }
             TIMEZONE => self.ask_zone(cx, None),
             SIGN_OUT => {
@@ -289,16 +248,6 @@ impl Account {
             _ => {}
         }
     }
-}
-
-/// A login name the server takes: `[a-z0-9][a-z0-9._-]*`, at most 64.
-fn fits_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || ".-_".contains(c))
-        && name.len() <= USERNAME_MAX_LENGTH
 }
 
 impl Page for Account {
@@ -320,7 +269,7 @@ impl Page for Account {
     }
 
     fn stop(&mut self, _: &mut Cx) {
-        self.forget();
+        self.form.forget();
         self.app.borrow_mut().depth -= 1;
     }
 
@@ -359,63 +308,24 @@ impl Page for Account {
 
     fn answer(&mut self, id: u32, answer: Answer, cx: &mut Cx) {
         let Answer::Yes(mut text) = answer else {
-            self.forget();
+            self.form.forget();
             return;
         };
-        match id {
-            NAME => {
-                // The server folds the case, so this does too.
-                let name = text.trim().to_lowercase();
-                if fits_name(&name) {
-                    self.name = name;
-                    let title = self.app.borrow().tr(k::account::CURRENT);
-                    cx.ask(CURRENT, Dialog::password(&title));
-                } else {
-                    self.name = name;
-                    let why = self.app.borrow().tr(k::account::BAD_NAME);
-                    self.ask_name(cx, Some(&why));
-                }
-            }
-            CURRENT => {
-                self.current = std::mem::take(&mut text);
-                self.ask_new(cx, None);
-            }
-            NEW if text.chars().count() < PASSWORD_MIN_LENGTH => {
-                let why = self.app.borrow().tr_with(
-                    k::account::SHORT,
-                    darkwire_i18n::args!["min" => PASSWORD_MIN_LENGTH],
-                );
-                self.ask_new(cx, Some(&why));
-            }
-            NEW => {
-                self.new = std::mem::take(&mut text);
-                let title = self.app.borrow().tr(k::account::CONFIRM);
-                cx.ask(CONFIRM, Dialog::password(&title));
-            }
-            CONFIRM if text != self.new => {
-                self.new.clear();
-                let why = self.app.borrow().tr(k::account::MISMATCH);
-                self.ask_new(cx, Some(&why));
-            }
-            CONFIRM => {
-                let mut body = json!({"password": self.new, "currentPassword": self.current});
-                if self.name != self.username() {
-                    body["username"] = self.name.clone().into();
-                }
-                self.forget();
+        if Form::owns(id) {
+            let filled = self.form.answer(&self.app.borrow(), cx, id, &mut text);
+            if let Some(filled) = filled {
                 let busy = self.app.borrow().tr(k::account::CHANGING);
                 cx.busy(&busy);
-                let name = self.name.clone();
                 self.send(
                     cx,
-                    Req::Password(name),
+                    Req::Password(filled.name),
                     "POST",
                     "/api/setup/password",
-                    Some(&body.to_string()),
+                    Some(&filled.body),
                 );
             }
-            FIND => self.find_zone(cx, &text),
-            _ => {}
+        } else if id == FIND {
+            self.find_zone(cx, &text);
         }
         text.clear();
     }

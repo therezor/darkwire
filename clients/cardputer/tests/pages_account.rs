@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::fake::{Fake, Reply};
 use crate::flows::{UNAUTHORIZED, at_login, signed_in, signed_in_at, wait};
-use crate::pages_notifications::{closed_to_login, heard, lint, shown, toasted};
+use crate::pages_notifications::{answered, closed_to_login, heard, lint, shown, toasted};
 
 /// What the password route answers.
 #[derive(Clone, Copy)]
@@ -24,6 +24,8 @@ enum Change {
     Throttled,
     /// A 200 with no session: every session went with the old password.
     NoCookie,
+    /// As `Done`, 300 ms late.
+    Slow,
 }
 
 /// What `/api/auth/me` answers.
@@ -73,6 +75,10 @@ fn server(change: Change, me: Me, zone: &'static str) -> Fake {
             ("PATCH", "/api/settings") => ok(json!({})),
             ("POST", "/api/setup/password") => match change {
                 Change::Done => Reply::Session("fresh"),
+                Change::Slow => {
+                    std::thread::sleep(Duration::from_millis(300));
+                    Reply::Session("fresh")
+                }
                 Change::Wrong => refused(),
                 Change::Dead => {
                     dead.store(true, Ordering::SeqCst);
@@ -107,8 +113,7 @@ fn account_at(fake: &Fake, h: i32) -> (Driver, Shared) {
     let (mut d, app) = signed_in_at(fake, h);
     shown(&mut d, "u");
     assert_eq!(d.title(), app.borrow().tr("account.title"));
-    heard(fake, &mut d, "GET /api/settings");
-    d.pump(50);
+    answered(fake, &mut d, "GET /api/settings");
     (d, app)
 }
 
@@ -143,6 +148,18 @@ fn saved_user(d: &Driver) -> Option<String> {
 }
 
 #[test]
+fn keys_while_a_password_is_changed_do_nothing() {
+    let fake = server(Change::Slow, Me::Signed, ZONE);
+    let (mut d, app) = account(&fake);
+    change_password(&mut d, None);
+    heard(&fake, &mut d, "POST /api/setup/password");
+    d.keys("enter\np");
+    assert!(d.dialog().is_none(), "no second change begun");
+    let text = app.borrow().tr("account.changed");
+    toasted(&mut d, &text);
+}
+
+#[test]
 fn a_new_password_keeps_the_token_the_answer_carries() {
     let fake = plain();
     let (mut d, app) = account(&fake);
@@ -167,7 +184,7 @@ fn a_new_name_is_folded_checked_sent_and_kept_for_the_next_sign_in() {
     d.keys("p");
     d.keys(&"backspace\n".repeat(8));
     d.keys("type Ops!\nenter");
-    assert_eq!(error(&d), Some(app.borrow().tr("account.badName")));
+    assert_eq!(error(&d), Some(app.borrow().tr("password.badName")));
     d.keys("esc");
     change_password(&mut d, Some("Ops"));
     heard(&fake, &mut d, "POST /api/setup/password");
@@ -189,10 +206,10 @@ fn a_short_or_mismatched_password_asks_again_and_sends_nothing() {
     d.keys(&format!("p\nenter\ntype {OLD}\nenter\ntype short\nenter"));
     let short = app
         .borrow()
-        .tr_with("account.short", darkwire_i18n::args!["min" => 12_usize]);
+        .tr_with("password.short", darkwire_i18n::args!["min" => 12_usize]);
     assert_eq!(error(&d), Some(short));
     d.keys(&format!("type {NEW}\nenter\ntype {NEW}x\nenter"));
-    assert_eq!(error(&d), Some(app.borrow().tr("account.mismatch")));
+    assert_eq!(error(&d), Some(app.borrow().tr("password.mismatch")));
     d.keys("esc");
     d.pump(50);
     assert!(d.dialog().is_none());
@@ -308,6 +325,12 @@ fn a_timezone_is_found_by_part_of_its_name() {
     // More than one match: a list to pick from.
     d.keys("t\ntype new york\nenter");
     assert_eq!(d.depth(), 2, "one match is set at once");
+    let until = Instant::now() + Duration::from_secs(10);
+    while fake.answered("PATCH /api/settings") < 2 {
+        assert!(Instant::now() < until, "{:?}", fake.requests());
+        d.pump(10);
+    }
+    d.pump(50);
     d.keys("t\ntype dakota\nenter");
     assert_eq!(d.depth(), 3, "the matches");
     d.keys("enter");

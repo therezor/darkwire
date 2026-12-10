@@ -88,6 +88,7 @@ impl Page for Connect {
             a.unread = None;
             a.opening = None;
             a.signing_out = false;
+            a.setup_read = false;
             a.store = crate::store::Store::default();
             a.link.take()
         };

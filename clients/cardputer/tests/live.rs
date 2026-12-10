@@ -174,10 +174,23 @@ struct Server {
     child: Child,
     port: u16,
     home: PathBuf,
+    /// The first run's one-time code, on an unclaimed server.
+    code: Option<String>,
+    /// Where the fake model answers.
+    model: String,
 }
 
 impl Server {
     fn start(bin: &Path) -> Self {
+        Self::launch(bin, true)
+    }
+
+    /// A first run: no password and no provider.
+    fn first_run(bin: &Path) -> Self {
+        Self::launch(bin, false)
+    }
+
+    fn launch(bin: &Path, claimed: bool) -> Self {
         static N: AtomicU32 = AtomicU32::new(0);
         let home = env::temp_dir().join(format!(
             "darkwire-cardputer-{}-{}",
@@ -186,13 +199,24 @@ impl Server {
         ));
         let workspaces = home.join("workspaces");
         fs::create_dir_all(&workspaces).unwrap();
-        let config = json!({
-            "workspaces": workspaces,
-            "providers": {"fake": {"type": "ollama", "label": "Fake", "apiBase": fake_model(), "models": ["qwen3"]}},
-            "agents": {"list": {"default": {"provider": "auto", "model": "qwen3", "tools": {"read": "allow", "exec": "ask", "todo": "allow"}}}},
-            "server": {"host": "127.0.0.1"},
-            "ui": {"locale": "en"},
-        });
+        let model = fake_model();
+        let tools = json!({"read": "allow", "exec": "ask", "todo": "allow"});
+        let config = if claimed {
+            json!({
+                "workspaces": workspaces,
+                "providers": {"fake": {"type": "ollama", "label": "Fake", "apiBase": model, "models": ["qwen3"]}},
+                "agents": {"list": {"default": {"provider": "auto", "model": "qwen3", "tools": tools}}},
+                "server": {"host": "127.0.0.1"},
+                "ui": {"locale": "en"},
+            })
+        } else {
+            json!({
+                "workspaces": workspaces,
+                "agents": {"list": {"default": {"tools": tools}}},
+                "server": {"host": "127.0.0.1"},
+                "ui": {"locale": "en"},
+            })
+        };
         fs::write(home.join("config.yaml"), config.to_string()).unwrap();
         let ready = home.join("ready.json");
         let child = Command::new(bin)
@@ -200,15 +224,13 @@ impl Server {
             .arg(&home)
             .arg("--workspaces")
             .arg(&workspaces)
-            .args([
-                "--host",
-                "127.0.0.1",
-                "--port",
-                "0",
-                "--password",
-                PASSWORD,
-                "--ready-file",
-            ])
+            .args(["--host", "127.0.0.1", "--port", "0"])
+            .args(if claimed {
+                vec!["--password", PASSWORD]
+            } else {
+                Vec::new()
+            })
+            .arg("--ready-file")
             .arg(&ready)
             .env_clear()
             .env("PATH", env::var_os("PATH").unwrap_or_default())
@@ -224,13 +246,15 @@ impl Server {
             .spawn()
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(30);
-        let port = loop {
-            if let Some(port) = fs::read(&ready)
+        let (port, code) = loop {
+            let record = fs::read(&ready)
                 .ok()
-                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-                .and_then(|v| v["port"].as_u64())
+                .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+            if let Some(record) = record
+                && let Some(port) = record["port"].as_u64()
             {
-                break u16::try_from(port).unwrap();
+                let code = record["setupCode"].as_str().map(str::to_owned);
+                break (u16::try_from(port).unwrap(), code);
             }
             assert!(
                 Instant::now() < deadline,
@@ -238,7 +262,13 @@ impl Server {
             );
             thread::sleep(Duration::from_millis(50));
         };
-        Self { child, port, home }
+        Self {
+            child,
+            port,
+            home,
+            code,
+            model,
+        }
     }
 }
 
@@ -299,8 +329,9 @@ fn signed_in(server: &Server, w: i32, h: i32) -> (Driver, Shared) {
     d.keys("down\nenter");
     d.keys(&format!("type http://127.0.0.1:{}\nenter", server.port));
     assert_eq!(d.depth(), 2, "no token: Login opens");
-    d.pump(300);
-    d.keys("enter\ntype darkwire\nenter");
+    let user = app.borrow().tr("login.username");
+    asked_on(&mut d, "enter", &user);
+    d.keys("type darkwire\nenter");
     d.keys(&format!("type {PASSWORD}\nenter"));
     until(&mut d, &app, "the token", |a| a.token.is_some());
     until(&mut d, &app, "the socket", |a| a.status == Status::Online);
@@ -946,10 +977,12 @@ fn a_new_password_moves_the_device_to_a_new_session_and_the_old_one_is_refused()
     let (mut d, app) = signed_in(&server, 320, 170);
     let old = app.borrow().token.clone().unwrap();
     shown(&mut d, "u");
+    let name = app.borrow().tr("password.nameTitle");
 
     // One wrong attempt only: the login throttle counts it.
+    asked_on(&mut d, "p", &name);
     d.keys(&format!(
-        "p\nenter\ntype not-the-password\nenter\ntype {NEW}\nenter\ntype {NEW}\nenter"
+        "enter\ntype not-the-password\nenter\ntype {NEW}\nenter\ntype {NEW}\nenter"
     ));
     let wrong = app.borrow().tr("account.wrong");
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -959,8 +992,9 @@ fn a_new_password_moves_the_device_to_a_new_session_and_the_old_one_is_refused()
     }
     assert_eq!(app.borrow().token.as_deref(), Some(old.as_str()));
 
+    asked_on(&mut d, "p", &name);
     d.keys(&format!(
-        "p\nenter\ntype {PASSWORD}\nenter\ntype {NEW}\nenter\ntype {NEW}\nenter"
+        "enter\ntype {PASSWORD}\nenter\ntype {NEW}\nenter\ntype {NEW}\nenter"
     ));
     until(&mut d, &app, "the new token", |a| {
         a.token.as_deref().is_some_and(|t| t != old)
@@ -984,4 +1018,108 @@ fn a_new_password_moves_the_device_to_a_new_session_and_the_old_one_is_refused()
         &json!({"username": "darkwire", "password": NEW}),
     );
     assert_eq!(status, 200, "the new password signs in");
+}
+
+/// Presses `key` until it opens the dialog `title`. A page ignores keys
+/// while a request is out, so this waits for its answer.
+fn asked_on(d: &mut Driver, key: &str, title: &str) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while d.dialog().map(|(t, _)| t) != Some(title) {
+        assert!(Instant::now() < deadline, "{:?}, not {title}", d.dialog());
+        if d.dialog().is_none() {
+            d.keys(key);
+        }
+        d.pump(50);
+    }
+}
+
+#[test]
+fn a_first_run_claims_the_server_adds_a_provider_and_gets_an_answer() {
+    const NEW: &str = "a-first-cardputer-password";
+    let Some(bin) = bin() else {
+        eprintln!("skipped: no darkwire binary; set DARKWIRE_BIN or build the release");
+        return;
+    };
+    let server = Server::first_run(&bin);
+    let code = server.code.clone().expect("a first run prints a code");
+    let app = App::new(Box::new(Memory::default())).shared();
+    let mut d = Driver::sized(Sessions::new(app.clone()), 320, 170);
+    d.keys("down\nenter");
+    d.keys(&format!("type http://127.0.0.1:{}\nenter", server.port));
+    assert_eq!(d.depth(), 2, "no token: Login");
+    let code_title = app.borrow().tr("login.codeTitle");
+    asked_on(&mut d, "enter", &code_title);
+
+    // One wrong code only: the login throttle counts it.
+    d.keys("type WRONG-CODE-0000\nenter");
+    asked_on(&mut d, "enter", &code_title);
+    assert!(app.borrow().token.is_none());
+    d.keys(&"backspace\n".repeat(16));
+    d.keys(&format!("type {code}\nenter"));
+    let name = app.borrow().tr("password.nameTitle");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while d.dialog().map(|(t, _)| t.to_owned()) != Some(name.clone()) {
+        assert!(Instant::now() < deadline, "{:?}", d.dialog());
+        d.pump(20);
+    }
+    let claim_key = app.borrow().claim_key().unwrap();
+    let claim = app.borrow_mut().vault.load(&claim_key).unwrap();
+    d.keys(&format!("enter\ntype {NEW}\nenter\ntype {NEW}\nenter"));
+    until(&mut d, &app, "the socket", |a| a.status == Status::Online);
+    let token = app.borrow().token.clone().unwrap();
+
+    // No provider yet: the list opens Setup. Ollama's row among the types
+    // the device lists.
+    let setup = app.borrow().tr("setup.title");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while d.title() != setup {
+        assert!(Instant::now() < deadline, "{}", d.title());
+        d.pump(20);
+    }
+    let (_, types) = get(server.port, &token, "/api/providers");
+    let types: Value = serde_json::from_str(&types).unwrap();
+    let row = types["types"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["isOAuth"] != true)
+        .position(|t| t["id"] == "ollama")
+        .unwrap();
+    let address = app.borrow().tr("setup.address");
+    asked_on(&mut d, "enter", &address);
+    d.keys("esc");
+    d.keys(&"down\n".repeat(row));
+    d.keys(&format!("enter\ntype {}\nenter\nenter", server.model));
+    // Setup ignores Enter while a request is out, so this picks the first
+    // model once the rows are there.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while app.borrow().depth > 0 {
+        assert!(Instant::now() < deadline, "setup never finished");
+        if d.dialog().is_none() {
+            d.keys("enter");
+        }
+        d.pump(100);
+    }
+    let (_, status) = get(server.port, &token, "/api/status");
+    let status: Value = serde_json::from_str(&status).unwrap();
+    assert_eq!(status["configured"], true, "{status}");
+    assert_eq!(status["model"], "qwen3", "{status}");
+
+    d.keys("enter\nenter\ntype hello\nenter");
+    until(&mut d, &app, "the answer", |a| {
+        !a.store.busy && answers(a).iter().any(|t| t.trim() == ANSWER)
+    });
+    assert_eq!(
+        get(server.port, &claim, "/api/auth/me").0,
+        401,
+        "the claim is spent"
+    );
+    let (status, _) = send(
+        server.port,
+        &token,
+        "POST",
+        "/api/auth/login",
+        &json!({"username": "darkwire", "password": NEW}),
+    );
+    assert_eq!(status, 200, "the first password signs in");
 }

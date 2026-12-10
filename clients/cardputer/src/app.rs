@@ -344,6 +344,8 @@ pub struct App {
     /// Account asked to sign out: the list does it, since a request a page
     /// makes closes with the page.
     pub signing_out: bool,
+    /// Whether this run has asked the server if it is configured.
+    pub setup_read: bool,
     /// The words chips and bars hold.
     pub words: &'static Words,
     started: Instant,
@@ -379,6 +381,7 @@ impl App {
             unread: None,
             opening: None,
             signing_out: false,
+            setup_read: false,
             words,
             started: Instant::now(),
             random: [0; 32],
@@ -503,12 +506,26 @@ impl App {
         path: &str,
         body: Option<&[u8]>,
     ) -> Option<(Addr, Vec<u8>)> {
+        self.request_as(self.token.as_deref(), method, path, body)
+    }
+
+    /// As [`request`](Self::request), with `token` in place of the app's.
+    pub fn request_as(
+        &self,
+        token: Option<&str>,
+        method: &str,
+        path: &str,
+        body: Option<&[u8]>,
+    ) -> Option<(Addr, Vec<u8>)> {
         let addr = self.addr.clone()?;
         let host = self.server.as_ref()?.host_header();
-        Some((
-            addr,
-            http::request(method, &host, path, self.token.as_deref(), body),
-        ))
+        Some((addr, http::request(method, &host, path, token, body)))
+    }
+
+    /// Where the keyring holds a claim's session until the first password
+    /// is set: apart from the sign-in, so the list never uses it.
+    pub fn claim_key(&self) -> Option<String> {
+        self.server.as_ref().map(|s| format!("{s} claim"))
     }
 
     /// Sends a frame now, or once the connection is back.
@@ -662,6 +679,7 @@ impl App {
         self.unread = None;
         self.opening = None;
         self.signing_out = false;
+        self.setup_read = false;
         if let Some(server) = self.server.as_ref().map(ToString::to_string) {
             self.vault.forget(&server);
         }

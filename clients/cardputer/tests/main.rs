@@ -29,6 +29,7 @@ mod pages_jobs;
 mod pages_notifications;
 mod pages_reader;
 mod pages_sessions;
+mod pages_setup;
 mod pages_tasks;
 mod pages_workspaces;
 mod render_markdown;

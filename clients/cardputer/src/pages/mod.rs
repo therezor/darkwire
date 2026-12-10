@@ -14,11 +14,13 @@ pub mod info;
 pub mod jobs;
 pub mod login;
 pub mod notifications;
+pub mod password;
 pub mod pick;
 pub mod reader;
 pub mod run;
 pub mod runs;
 pub mod sessions;
+pub mod setup;
 pub mod tasks;
 pub mod workspaces;
 

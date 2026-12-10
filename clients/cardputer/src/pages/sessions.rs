@@ -28,6 +28,7 @@ use crate::pages::chat::Chat;
 use crate::pages::connect::Connect;
 use crate::pages::login::Login;
 use crate::pages::notifications::{self, Notifications};
+use crate::pages::setup::Setup;
 use crate::pages::status_word;
 use crate::pages::workspaces::Workspaces;
 use crate::store::Effect;
@@ -65,6 +66,8 @@ enum Req {
     Workspaces,
     /// How many notifications are unread.
     Unread,
+    /// Whether the server has a provider and a model.
+    Status,
 }
 
 /// The first page.
@@ -615,28 +618,8 @@ impl Sessions {
         let mut a = self.app.borrow_mut();
         match req {
             Req::List | Req::More => {
-                match serde_json::from_slice::<SessionListResponse>(&response.body) {
-                    Ok(page) => {
-                        if req == Req::List {
-                            a.sessions = page.sessions;
-                        } else {
-                            a.sessions.extend(page.sessions);
-                        }
-                        a.sessions_more = page.next_cursor;
-                        a.sessions_load = Load::Idle;
-                        // A choice can go in another client; the server would
-                        // then make its folder again, unlisted.
-                        if req == Req::List && a.workspace != DEFAULT_WORKSPACE_ID {
-                            drop(a);
-                            self.start_fetch(cx, Req::Workspaces, "GET", "/api/workspaces", None);
-                            a = self.app.borrow_mut();
-                        }
-                        drop(a);
-                        self.count_unread(cx, false);
-                        a = self.app.borrow_mut();
-                    }
-                    Err(_) => a.sessions_load = Load::Failed(a.tr(k::error::UNREADABLE)),
-                }
+                drop(a);
+                return self.listed(cx, &req, &response.body);
             }
             Req::Tail(key) => {
                 match serde_json::from_slice::<SessionMessagesResponse>(&response.body) {
@@ -677,6 +660,10 @@ impl Sessions {
                     .map(|list| list.unread_count);
                 self.bell = notifications::bell(&a);
             }
+            Req::Status => {
+                drop(a);
+                return self.status_read(cx, &response.body);
+            }
             Req::Workspaces => {
                 if let Ok(list) = serde_json::from_slice::<WorkspaceListResponse>(&response.body)
                     && !list.workspaces.iter().any(|w| w.id == a.workspace)
@@ -695,6 +682,63 @@ impl Sessions {
         drop(a);
         self.fit();
         cx.redraw();
+    }
+
+    /// The list's first page, or the next.
+    fn listed(&mut self, cx: &mut Cx, req: &Req, body: &[u8]) {
+        let mut a = self.app.borrow_mut();
+        match serde_json::from_slice::<SessionListResponse>(body) {
+            Ok(page) => {
+                if *req == Req::List {
+                    a.sessions = page.sessions;
+                } else {
+                    a.sessions.extend(page.sessions);
+                }
+                a.sessions_more = page.next_cursor;
+                a.sessions_load = Load::Idle;
+                // A choice can go in another client; the server would
+                // then make its folder again, unlisted.
+                if *req == Req::List && a.workspace != DEFAULT_WORKSPACE_ID {
+                    drop(a);
+                    self.start_fetch(cx, Req::Workspaces, "GET", "/api/workspaces", None);
+                    a = self.app.borrow_mut();
+                }
+                drop(a);
+                self.count_unread(cx, false);
+                if !self.app.borrow().setup_read {
+                    self.start_fetch(cx, Req::Status, "GET", "/api/status", None);
+                }
+                a = self.app.borrow_mut();
+            }
+            Err(_) => a.sessions_load = Load::Failed(a.tr(k::error::UNREADABLE)),
+        }
+        drop(a);
+        self.fit();
+        cx.redraw();
+    }
+
+    /// Opens Setup when the server has no provider or model yet.
+    fn status_read(&mut self, cx: &mut Cx, body: &[u8]) {
+        let mut a = self.app.borrow_mut();
+        a.setup_read = true;
+        // Two fields of many: the rest change with the server's features.
+        let Some(status) = serde_json::from_slice::<serde_json::Value>(body)
+            .ok()
+            .filter(|s| s["configured"] == false)
+        else {
+            return;
+        };
+        // Only over the bare list. Otherwise the next load asks again.
+        if a.depth > 0 || cx.asking() || a.token.is_none() {
+            a.setup_read = false;
+            return;
+        }
+        drop(a);
+        let provider = status["provider"]
+            .as_str()
+            .filter(|p| !p.is_empty())
+            .map(str::to_owned);
+        cx.push(Setup::new(self.app.clone(), provider));
     }
 
     /// Keeps the selection on a row after the rows changed under it.
@@ -758,7 +802,7 @@ impl Sessions {
             Req::List | Req::More => a.sessions_load = Load::Failed(why),
             Req::Tail(_) => a.tail_load = Load::Failed(why),
             // Neither is worth a word: the strip and the chip stay as they were.
-            Req::Tasks(_) | Req::Context(_) | Req::Workspaces | Req::Unread => {}
+            Req::Tasks(_) | Req::Context(_) | Req::Workspaces | Req::Unread | Req::Status => {}
             Req::Find(query, cursor) => {
                 drop(a);
                 match self.search.as_mut().filter(|s| s.query == *query) {

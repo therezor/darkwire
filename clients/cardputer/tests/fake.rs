@@ -100,6 +100,29 @@ impl Fake {
             .count()
     }
 
+    /// How many requests, the socket's aside, still wait for their answer.
+    pub fn pending(&self) -> usize {
+        let shared = self.shared.lock().unwrap();
+        let asked = shared
+            .requests
+            .iter()
+            .filter(|r| !r.starts_with("GET /ws"))
+            .count();
+        asked - shared.answered.len()
+    }
+
+    /// Every body sent with exactly the request `line`, oldest first.
+    pub fn bodies(&self, line: &str) -> Vec<serde_json::Value> {
+        let shared = self.shared.lock().unwrap();
+        shared
+            .requests
+            .iter()
+            .zip(&shared.bodies)
+            .filter(|(r, _)| *r == line)
+            .filter_map(|(_, b)| serde_json::from_str(b).ok())
+            .collect()
+    }
+
     /// The body sent with the first request whose line starts `line`.
     pub fn body(&self, line: &str) -> Option<serde_json::Value> {
         let shared = self.shared.lock().unwrap();
