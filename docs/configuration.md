@@ -420,8 +420,8 @@ leaves, when a turn ends, and, with `retainedBytes` set, as frames are written.
 Losing the state loses nothing stored. A tab that comes back is told its replay is not
 complete and reads the transcript from storage. A turn past `turnLogBytes` is rebuilt the
 same way once it ends. A client tells a conversation made again from the one it
-left by the `epoch` it sends back with `session.resume`. The web client does not send one
-yet, so leave `retainedBytes` and `idleSeconds` off where people use it.
+left by the `epoch` it sends back with `session.resume`, as the web client and the
+CardputerZero app both do.
 
 ```yaml
 server:

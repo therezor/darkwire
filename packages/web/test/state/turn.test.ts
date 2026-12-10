@@ -164,6 +164,78 @@ describe('the turn store', () => {
     expect(state()).toMatchObject({ busy: true, runningTurnId: 't2' });
   });
 
+  describe('the epoch the cursor is counted in', () => {
+    const connected = (epoch: string, lastSeq: number) =>
+      ({
+        type: 'connected',
+        protocolVersion: 2,
+        sessionKey: 'web:1',
+        workspaceId: 'default',
+        serverTimeMs: 0,
+        lastSeq,
+        epoch,
+      }) as const;
+    const replay = (sessionKey: string, epoch: string, seq: number) =>
+      ({
+        type: 'session.replay',
+        seq,
+        sessionKey,
+        complete: false,
+        epoch,
+      }) as const;
+
+    it('counts from zero again in a new epoch, whatever the numbers say', () => {
+      state().attach('web:1');
+      state().apply(connected('e.1', 0));
+      state().applySeq(150);
+
+      // The state was rebuilt and has already passed 150: a resume from 150
+      // in the new epoch would be told it missed nothing.
+      state().apply(connected('e.2', 200));
+
+      expect(state()).toMatchObject({ epoch: 'e.2', lastSeq: 0 });
+    });
+
+    it('keeps the cursor while the epoch holds', () => {
+      state().attach('web:1');
+      state().apply(connected('e.1', 0));
+      state().applySeq(150);
+
+      state().apply(connected('e.1', 150));
+
+      expect(state()).toMatchObject({ epoch: 'e.1', lastSeq: 150 });
+    });
+
+    it('takes a replay’s epoch and the seq it is stamped with', () => {
+      state().attach('web:1');
+      state().apply(connected('e.1', 0));
+      state().applySeq(150);
+
+      state().apply(replay('web:1', 'e.2', 40));
+
+      expect(state()).toMatchObject({ epoch: 'e.2', lastSeq: 40 });
+    });
+
+    it('takes no epoch from another session’s frame', () => {
+      state().attach('web:1');
+      state().apply(connected('e.1', 0));
+      state().applySeq(150);
+
+      state().apply(replay('web:2', 'e.9', 3));
+
+      expect(state()).toMatchObject({ epoch: 'e.1', lastSeq: 150 });
+    });
+
+    it('forgets the epoch with the cursor on another session', () => {
+      state().attach('web:1');
+      state().apply(connected('e.1', 0));
+
+      state().attach('web:2');
+
+      expect(state().epoch).toBeUndefined();
+    });
+  });
+
   it('leaves everything alone when re-attaching to the same session', () => {
     state().attach('web:1');
     state().applySeq(12);

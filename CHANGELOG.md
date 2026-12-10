@@ -21,7 +21,7 @@ a test holds equal; what you install is one binary, `darkwire`.
 - **Epochs.** `connected`, `session.replay` and `socket.synced` carry an `epoch`, and
   `session.resume` may send it back. A resume from another epoch is a gap, so a session
   opened again after a restart or an eviction cannot pass off its frames as the ones a
-  client missed. This protects a client that sends `epoch`. The web client does not yet.
+  client missed. The web client sends it, and counts its cursor from zero in a new one.
 - **A transcript can be read from its end, smaller.** `GET /api/sessions/:key/messages`
   takes `order=desc` to page newest first, `clip` to clip long strings, and
   `reasoning=false` to leave reasoning out. `GET /api/sessions/:key/messages/:seq` reads

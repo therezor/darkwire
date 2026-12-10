@@ -134,13 +134,18 @@ export function openConnection(sessionKey: string | undefined): void {
     onOpen: (send) => {
       // A new socket: nothing is in flight from before.
       switchingTo = undefined;
-      const { sessionKey: attached, lastSeq } = useTurnStore.getState();
+      const { sessionKey: attached, lastSeq, epoch } = useTurnStore.getState();
       if (attached === undefined) return;
       // Always first, and the server attaches this socket by it. A reconnect
       // asks for what arrived while it was down; a page that has nothing on
       // screen asks with 0, and gets the running turn while REST supplies the
       // rest.
-      send({ type: 'session.resume', sessionKey: attached, lastSeq });
+      send({
+        type: 'session.resume',
+        sessionKey: attached,
+        lastSeq,
+        ...(epoch === undefined ? {} : { epoch }),
+      });
     },
     onSignedOut: () => {
       for (const listener of signedOutListeners) listener();

@@ -137,6 +137,11 @@ interface TurnState {
   /** The last server `seq` applied, which a reconnect resumes from. */
   readonly lastSeq: number;
   /**
+   * What `lastSeq` is counted in. A server that rebuilt the session's state
+   * counts from zero in a new one, so the resume sends both.
+   */
+  readonly epoch: string | undefined;
+  /**
    * The server's clock minus this one's, taken at connect. An approval
    * deadline is in server time, and the two clocks need not agree.
    */
@@ -190,9 +195,23 @@ const INITIAL = {
   queueDepth: 0,
   jobs: [] as readonly RunningJob[],
   lastSeq: 0,
+  epoch: undefined,
   clockOffsetMs: 0,
   transcript: EMPTY_TRANSCRIPT,
 };
+
+/** The epoch a frame says this session's `seq` is counted in, if it says. */
+function epochOf(
+  message: ServerMessage,
+  sessionKey: string | undefined,
+): string | undefined {
+  if (message.type !== 'connected' && message.type !== 'session.replay') {
+    return undefined;
+  }
+  return sessionKey === undefined || message.sessionKey === sessionKey
+    ? message.epoch
+    : undefined;
+}
 
 export const useTurnStore = create<TurnState>((set) => ({
   ...INITIAL,
@@ -214,6 +233,7 @@ export const useTurnStore = create<TurnState>((set) => ({
         : {
             sessionKey,
             lastSeq: 0,
+            epoch: undefined,
             busy: false,
             runningTurnId: undefined,
             queueDepth: 0,
@@ -247,13 +267,23 @@ export const useTurnStore = create<TurnState>((set) => ({
       // is assembled.
       const next: { -readonly [K in keyof TurnState]?: TurnState[K] } = {};
 
-      if ('seq' in message && message.seq > state.lastSeq) {
+      // A new epoch is a state counted from zero again: the old cursor names
+      // frames it never sent, and a resume from it would be told it missed
+      // nothing.
+      const epoch = epochOf(message, state.sessionKey);
+      const recount = epoch !== undefined && epoch !== state.epoch;
+      const lastSeq = recount ? 0 : state.lastSeq;
+      if (recount) {
+        next.epoch = epoch;
+        next.lastSeq = 0;
+      }
+      if ('seq' in message && message.seq > lastSeq) {
         next.lastSeq = message.seq;
       }
       // Older than a frame already applied: the ring re-sending history after
       // a resume announced the session as it is now. Its transcript still
       // counts. What it says about whether a turn is running no longer does.
-      const stale = 'seq' in message && message.seq < state.lastSeq;
+      const stale = 'seq' in message && message.seq < lastSeq;
 
       switch (message.type) {
         case 'connected':
@@ -262,9 +292,6 @@ export const useTurnStore = create<TurnState>((set) => ({
           next.sessionKey = message.sessionKey;
           next.workspaceId = message.workspaceId;
           next.clockOffsetMs = message.serverTimeMs - Date.now();
-          // A server that restarted counts from zero again. Keeping the higher
-          // number would resume from a seq it never emitted.
-          if (message.lastSeq < state.lastSeq) next.lastSeq = message.lastSeq;
           break;
         case 'session.status':
           if (stale) break;

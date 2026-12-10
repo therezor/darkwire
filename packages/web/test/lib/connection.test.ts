@@ -146,6 +146,29 @@ describe('opening', () => {
     });
   });
 
+  it('resumes in the epoch its cursor was counted in', () => {
+    open('web:1');
+    deliver({
+      type: 'connected',
+      epoch: 'e.7',
+      workspaceId: 'default',
+      protocolVersion: 2,
+      sessionKey: 'web:1',
+      serverTimeMs: 0,
+      lastSeq: 0,
+    });
+    deliver(START);
+
+    socket().onopen?.();
+
+    expect(socket().sent.at(-1)).toEqual({
+      type: 'session.resume',
+      sessionKey: 'web:1',
+      lastSeq: 1,
+      epoch: 'e.7',
+    });
+  });
+
   it('takes the session the server minted when the URL named none', () => {
     openConnection(undefined);
     socket().onopen?.();
