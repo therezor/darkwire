@@ -317,7 +317,8 @@
     "deleteLine": "Its folder and files stay on disk.",
     "deleteMoving_one": "Its {{count}} chat moves to Default first. Its files stay on disk.",
     "deleteMoving_other": "Its {{count}} chats move to Default first. Its files stay on disk.",
-    "deleted": "Workspace deleted"
+    "deleted": "Workspace deleted",
+    "saving": "Saving…"
   },
   "files": {
     "title": "Files",

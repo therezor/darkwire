@@ -888,6 +888,17 @@ impl Page for Slash {
     }
 
     fn back(&mut self, _: &mut Cx) -> bool {
+        // Closed now, the change is made with no word of it, and a fork is
+        // never moved to.
+        let changing = self.fetches.any_where(|a| {
+            matches!(
+                a,
+                Ask::Save | Ask::Session | Ask::Clear | Ask::Branch | Ask::Run
+            )
+        });
+        if changing {
+            return false;
+        }
         if matches!(self.view, View::Values(..)) && self.typed.is_none() {
             self.view = View::Menu;
             self.list = List::stopping();

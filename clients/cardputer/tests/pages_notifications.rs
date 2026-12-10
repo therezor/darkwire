@@ -72,8 +72,11 @@ pub(crate) fn server(refused: &'static str) -> Fake {
             ("POST", "/api/notifications/n1/read") => {
                 ok(notification("n1", "Build finished", true, "success", Some("s1")))
             }
-            ("POST", "/api/notifications/read")
-            | ("DELETE", "/api/notifications/n1" | "/api/notifications/n2" | "/api/notifications" | "/api/automation/jobs/j2") => {
+            ("POST", "/api/notifications/read") => {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                Reply::Http(204, String::new())
+            }
+            ("DELETE", "/api/notifications/n1" | "/api/notifications/n2" | "/api/notifications" | "/api/automation/jobs/j2") => {
                 Reply::Http(204, String::new())
             }
             ("GET", "/api/automation/jobs") => ok(json!({"jobs": [
@@ -81,10 +84,13 @@ pub(crate) fn server(refused: &'static str) -> Fake {
                 job("j2", "Paused", false, 0, 0),
                 job("j3", "Busy", true, 1, 0),
             ]})),
-            ("POST", "/api/automation/jobs/j1/run") => Reply::Http(
+            ("POST", "/api/automation/jobs/j1/run") => {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                Reply::Http(
                 202,
                 json!({"id": "r9", "jobId": "j1", "startedAtMs": 1, "status": "pending"}).to_string(),
-            ),
+            )
+            }
             ("POST", "/api/automation/jobs/j3/run") => Reply::Http(
                 409,
                 json!({"error": {"kind": "conflict", "message": "\"Busy\" is already running.", "retryable": false}})
@@ -400,4 +406,22 @@ fn deleting_every_loaded_row_reads_the_next_page() {
     d.keys("d");
     heard(&fake, &mut d, "DELETE /api/notifications/n2");
     heard(&fake, &mut d, "GET /api/notifications?limit=30&cursor=c2");
+}
+
+#[test]
+fn a_change_cut_off_by_esc_has_the_list_count_again() {
+    const COUNT: &str = "GET /api/notifications?limit=1";
+    let fake = server("");
+    let (mut d, app) = signed_in(&fake);
+    wait(&mut d, &app, "the count", |a| a.unread.is_some());
+    shown(&mut d, "b");
+    d.keys("a");
+    heard(&fake, &mut d, "POST /api/notifications/read");
+    let before = crate::pages_files::count(&fake, COUNT);
+    d.keys("esc");
+    let until = Instant::now() + Duration::from_secs(10);
+    while crate::pages_files::count(&fake, COUNT) == before {
+        assert!(Instant::now() < until, "{:?}", fake.requests());
+        d.pump(10);
+    }
 }

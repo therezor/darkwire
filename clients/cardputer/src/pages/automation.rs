@@ -250,6 +250,8 @@ impl Page for Automation {
         let path = format!("/api/automation/jobs/{}", encode(&job.id));
         match id {
             RUNS => cx.push(Runs::new(self.app.clone(), &job.id, &job.name)),
+            // A second would cancel the first: it runs, and is told as a failure.
+            RUN_NOW if self.fetches.pending(&Req::Run(job.name.clone())) => {}
             RUN_NOW => {
                 let path = format!("{path}/run");
                 self.send(cx, Req::Run(job.name), "POST", &path, None);

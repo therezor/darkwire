@@ -16,6 +16,16 @@ fn run_now_starts_a_job_and_a_busy_one_says_why() {
     shown(&mut d, "a");
     d.keys("r");
     heard(&fake, &mut d, "POST /api/automation/jobs/j1/run");
+    // A second press while the first is out sends nothing more.
+    d.keys("r");
+    crate::pages_notifications::answered(&fake, &mut d, "POST /api/automation/jobs/j1/run");
+    let runs = |fake: &crate::fake::Fake| {
+        fake.requests()
+            .iter()
+            .filter(|r| r.starts_with("POST /api/automation/jobs/j1/run"))
+            .count()
+    };
+    assert_eq!(runs(&fake), 1);
     let started = app.borrow().tr_with(
         "automation.started",
         darkwire_i18n::args!["name" => "Nightly"],

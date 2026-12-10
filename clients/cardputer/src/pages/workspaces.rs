@@ -162,9 +162,23 @@ impl Workspaces {
         let Some((addr, request)) = request else {
             return;
         };
-        if let Err(e) = self.fetches.start(cx, req.clone(), &addr, request) {
-            self.done(cx, req, Err(e));
+        let change = !matches!(req, Req::List | Req::Row);
+        match self.fetches.start(cx, req.clone(), &addr, request) {
+            Ok(()) if change => self.saving(cx),
+            Ok(()) => {}
+            Err(e) => self.done(cx, req, Err(e)),
         }
+    }
+
+    /// A change is out. Another would race it, and its answer has to land:
+    /// a moved folder takes its chats and the choice with it.
+    fn changing(&self) -> bool {
+        self.fetches
+            .any_where(|r| !matches!(r, Req::List | Req::Row))
+    }
+
+    fn saving(&self, cx: &mut Cx) {
+        cx.busy(&self.app.borrow().tr(k::workspaces::SAVING));
     }
 
     fn load(&mut self, cx: &mut Cx) {
@@ -276,6 +290,9 @@ impl Workspaces {
 
     /// Enter: where new chats start, or this chat's workspace.
     fn pick(&mut self, cx: &mut Cx) {
+        if self.changing() {
+            return;
+        }
         let Some(w) = self.selected() else { return };
         let same = w.id == self.current(&self.app.borrow());
         match self.mode.clone() {
@@ -301,6 +318,9 @@ impl Workspaces {
     }
 
     fn ask(&mut self, cx: &mut Cx, id: u32) {
+        if self.changing() {
+            return;
+        }
         let target = if id == NEW { None } else { self.selected() };
         if id != NEW && target.is_none() {
             return;
@@ -338,6 +358,9 @@ impl Workspaces {
 
     /// Move chats: a pick of the other workspaces.
     fn ask_where(&mut self, cx: &mut Cx) {
+        if self.changing() {
+            return;
+        }
         let Some(from) = self.selected() else { return };
         self.others = self
             .workspaces()
@@ -539,13 +562,28 @@ impl Page for Workspaces {
     fn ready(&mut self, watch: Watch, cx: &mut Cx) {
         if let Some((req, result)) = self.fetches.ready(watch, cx) {
             self.done(cx, req, result);
+            if !self.changing() {
+                cx.idle();
+            }
         }
     }
 
     fn timer(&mut self, timer: Timer, cx: &mut Cx) {
         if let Some((req, result)) = self.fetches.timer(timer, cx) {
             self.done(cx, req, result);
+            if !self.changing() {
+                cx.idle();
+            }
         }
+    }
+
+    fn back(&mut self, cx: &mut Cx) -> bool {
+        // Closed now, the change's answer would land nowhere.
+        if self.changing() {
+            self.saving(cx);
+            return false;
+        }
+        true
     }
 
     fn draw(&self, ui: &mut Ui) {

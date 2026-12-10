@@ -281,7 +281,13 @@ impl Page for Notifications {
     }
 
     fn stop(&mut self, _: &mut Cx) {
-        self.app.borrow_mut().depth -= 1;
+        let cut_off = self.fetches.any();
+        let mut a = self.app.borrow_mut();
+        a.depth -= 1;
+        // A change's answer is dropped, so the list counts again.
+        if cut_off {
+            a.unread = None;
+        }
     }
 
     fn uncovered(&mut self, cx: &mut Cx) {

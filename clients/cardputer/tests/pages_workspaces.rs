@@ -318,3 +318,43 @@ fn a_stored_chat_that_cannot_be_moved_says_why_and_keeps_the_choice() {
     );
     assert_eq!(d.depth(), 1, "the page stays");
 }
+
+#[test]
+fn a_change_out_takes_no_other_and_esc_waits_for_its_answer() {
+    let fake = Fake::start(|method, path| {
+        if (method, path) == ("GET", "/api/workspaces") {
+            let list = [
+                workspace("default", "Default", 2),
+                workspace("acme", "Acme", 1),
+            ];
+            return Reply::Http(200, json!({ "workspaces": list }).to_string());
+        }
+        std::thread::sleep(Duration::from_millis(1500));
+        Reply::Http(200, "{}".to_owned())
+    });
+    let app = signed_to(&fake, "default");
+    let saving = app.borrow().tr("workspaces.saving");
+    let mut d = Driver::sized(Workspaces::manage(app.clone()), 320, 170);
+    served(&fake, &mut d, 1);
+    d.keys("n\ntype Lab\nenter");
+    crate::pages_notifications::heard(&fake, &mut d, "POST /api/workspaces");
+    d.wait(400);
+    assert_eq!(d.busy(), Some(saving.as_str()));
+    // Esc hides the card, and keys reach the page again.
+    d.keys("esc");
+    assert_eq!(d.busy(), None);
+    for key in ["n", "r", "m", "d", "o"] {
+        d.keys(key);
+        assert!(d.dialog().is_none(), "{key} waits for the change");
+        assert_eq!(d.depth(), 1, "{key} opens nothing");
+    }
+    d.keys("down\nenter");
+    assert_eq!(app.borrow().workspace, "default", "nor does Enter choose");
+    d.keys("esc");
+    assert_eq!(d.depth(), 1, "Esc waits too");
+    d.wait(400);
+    assert_eq!(d.busy(), Some(saving.as_str()), "and says why");
+    crate::pages_notifications::answered(&fake, &mut d, "POST /api/workspaces");
+    d.pump(100);
+    assert_eq!(d.busy(), None);
+}

@@ -89,6 +89,22 @@ fn scripted(calls: u16, commands: u16) -> Fake {
             json!({"commands": [{"id": "hello", "extensionId": "hello", "description": "Says hello", "argsHint": "<name>"}]})
                 .to_string(),
         ),
+        ("POST", "/api/sessions/s1/branch") => {
+            std::thread::sleep(Duration::from_millis(400));
+            Reply::Http(
+                200,
+                json!({"key": "s2", "title": "First", "messageCount": 4, "createdAtMs": 1, "updatedAtMs": 2})
+                    .to_string(),
+            )
+        }
+        ("PATCH", "/api/sessions/s1") => {
+            std::thread::sleep(Duration::from_millis(400));
+            Reply::Http(
+                200,
+                json!({"key": "s1", "title": "Plans", "messageCount": 2, "createdAtMs": 1, "updatedAtMs": 3})
+                    .to_string(),
+            )
+        }
         ("POST", "/api/commands/hello") => Reply::Http(
             200,
             json!({"message": "Hello, world.", "ok": true}).to_string(),
@@ -1052,4 +1068,39 @@ fn a_chat_closed_while_typing_holds_no_approval_back() {
     wait(&mut d, &app, "the close", |a| a.status == Status::SignedOut);
     at_login(&mut d, &app);
     assert!(!app.borrow().typing);
+}
+
+#[test]
+fn branch_chosen_again_while_the_first_is_out_makes_one_fork() {
+    const BRANCH: &str = "POST /api/sessions/s1/branch";
+    let fake = server();
+    let (mut d, app) = signed_in(&fake);
+    opened(&mut d, &app);
+    // Copy, Regenerate, Branch, Info.
+    d.keys("up\nenter\ndown\ndown\nenter");
+    crate::pages_notifications::heard(&fake, &mut d, BRANCH);
+    d.keys("enter\ndown\ndown\nenter");
+    crate::pages_notifications::answered(&fake, &mut d, BRANCH);
+    d.pump(600);
+    assert_eq!(crate::pages_files::count(&fake, BRANCH), 1);
+}
+
+#[test]
+fn esc_while_a_command_changes_the_chat_waits_for_its_answer() {
+    const RENAME: &str = "PATCH /api/sessions/s1";
+    let fake = server();
+    let (mut d, app) = signed_in(&fake);
+    opened(&mut d, &app);
+    d.keys("enter\ntype /rename Plans\nenter");
+    crate::pages_notifications::heard(&fake, &mut d, RENAME);
+    d.keys("esc");
+    crate::pages_notifications::answered(&fake, &mut d, RENAME);
+    d.pump(100);
+    assert_eq!(app.borrow().sessions[0].title, "Plans");
+    let renamed = app.borrow().tr_with(
+        "commands.notes.renamed",
+        darkwire_i18n::args!["title" => "Plans"],
+    );
+    assert_eq!(d.toast(), Some(renamed.as_str()));
+    assert_eq!(d.depth(), 2, "back on the chat");
 }

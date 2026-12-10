@@ -291,6 +291,11 @@ impl<K: PartialEq> Fetches<K> {
         !self.out.is_empty()
     }
 
+    /// Whether a request is out whose key `which` picks.
+    pub fn any_where(&self, which: impl Fn(&K) -> bool) -> bool {
+        self.out.iter().any(|(k, _)| which(k))
+    }
+
     /// Drops the request for `key`.
     pub fn cancel(&mut self, cx: &mut Cx, key: &K) {
         if let Some(i) = self.out.iter().position(|(k, _)| k == key) {

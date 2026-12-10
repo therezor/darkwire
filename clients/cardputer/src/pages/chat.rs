@@ -580,6 +580,8 @@ impl Chat {
                 self.app.borrow_mut().send(cx, frame.to_string());
                 self.up.set(0);
             }
+            // A second would make a second fork, its answer never read.
+            Act::Branch if self.fetches.pending(&Req::Branch) => {}
             Act::Branch => {
                 let Some(seq) = self
                     .app

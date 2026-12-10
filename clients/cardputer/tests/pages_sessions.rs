@@ -46,6 +46,10 @@ fn server() -> Fake {
             .to_string(),
         ),
         ("GET", p) if p.starts_with("/api/sessions/") => Reply::Http(200, "{}".to_owned()),
+        ("DELETE", "/api/sessions/s1") => {
+            std::thread::sleep(Duration::from_millis(400));
+            Reply::Http(200, "{}".to_owned())
+        }
         _ => Reply::Http(404, "{}".to_owned()),
     })
 }
@@ -298,4 +302,74 @@ fn a_list_read_cut_off_by_a_sign_out_is_made_again_after_signing_in() {
         assert!(Instant::now() < until, "{:?}", fake.requests());
         d.pump(10);
     }
+}
+
+#[test]
+fn a_chat_being_deleted_is_not_deleted_again_renamed_or_opened() {
+    let fake = server();
+    let (mut d, _app) = signed_in(&fake);
+    d.keys("d");
+    crate::pages_files::hold_yes(&mut d);
+    heard(&fake, &mut d, "DELETE /api/sessions/s1");
+    d.keys("d");
+    assert!(d.dialog().is_none(), "no second delete");
+    d.keys("r");
+    assert!(d.dialog().is_none(), "no rename either");
+    d.keys("enter");
+    assert_eq!(d.depth(), 1, "not opened");
+    replied(&fake, &mut d, "DELETE /api/sessions/s1");
+}
+
+/// A server whose list answers `first` once, then late with `then`.
+fn server_listing(first: Reply, then: fn() -> Reply) -> Fake {
+    let once = Arc::new(std::sync::Mutex::new(Some(first)));
+    Fake::start(move |method, path| match (method, path) {
+        ("GET", p) if p.starts_with("/ws") => Reply::Socket,
+        ("GET", p) if p.starts_with("/api/sessions?") => {
+            if let Some(reply) = once.lock().unwrap().take() {
+                return reply;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+            then()
+        }
+        _ => Reply::Http(404, "{}".to_owned()),
+    })
+}
+
+#[test]
+fn a_late_answer_from_the_server_left_behind_changes_nothing_on_the_new_one() {
+    let old = server_listing(Reply::Http(200, chats(&["s1"], Some("c2"))), || {
+        Reply::Http(401, UNAUTHORIZED.to_owned())
+    });
+    let new = server_listing(Reply::Http(200, chats(&["new"], None)), || {
+        Reply::Http(200, chats(&["new"], None))
+    });
+    let (mut d, app) = signed_in(&old);
+    let there = format!("http://127.0.0.1:{}", new.port);
+    app.borrow_mut().vault.store(&there, "theirs");
+    new.send(
+        &json!({
+            "type": "connected", "protocolVersion": 2, "sessionKey": "main",
+            "serverTimeMs": 1, "lastSeq": 0, "epoch": "e",
+        })
+        .to_string(),
+    );
+    // The next page, still out when the server changes.
+    d.keys("down");
+    heard(&old, &mut d, "cursor=c2");
+    let more = old.requests().pop().unwrap();
+    d.keys("s\ndown\nenter");
+    for _ in 0..40 {
+        d.keys("backspace");
+    }
+    d.keys(&format!("type {there}\nenter"));
+    wait(&mut d, &app, "the new list", |a| {
+        a.status == Status::Online && a.sessions.iter().any(|s| s.key == "new")
+    });
+    replied(&old, &mut d, &more);
+    d.pump(200);
+    let a = app.borrow();
+    assert_eq!(a.status, Status::Online, "not signed out by the old server");
+    assert_eq!(a.token.as_deref(), Some("theirs"));
+    assert!(a.sessions.iter().all(|s| s.key == "new"));
 }

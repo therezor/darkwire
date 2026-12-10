@@ -97,6 +97,8 @@ pub struct Sessions {
     search: Option<Search>,
     /// The unread count, as the top bar says it.
     bell: String,
+    /// The server what is out was asked of.
+    asked_of: Option<String>,
 }
 
 /// A search of the chat titles.
@@ -126,6 +128,7 @@ impl Sessions {
             list: List::stopping(),
             fetches: Fetches::default(),
             lookup: None,
+            asked_of: None,
             clock: None,
             found: None,
             rewound: None,
@@ -846,6 +849,16 @@ impl Sessions {
         self.shown(&a).get(self.list.selected()).cloned()
     }
 
+    /// The selected chat, unless a rename or delete of it is out: another
+    /// would race it, and only one answer is read.
+    fn changeable(&self) -> Option<SessionSummary> {
+        self.selected().filter(|s| {
+            !self
+                .fetches
+                .any_where(|r| matches!(r, Req::Delete(k) | Req::Rename(k, _) if *k == s.key))
+        })
+    }
+
     fn open(&mut self, cx: &mut Cx, key: &str, title: &str) {
         self.rewound = None;
         // A chat found by search joins the list, so its title reads elsewhere.
@@ -1039,7 +1052,7 @@ impl Page for Sessions {
         match id {
             NEW => self.new_chat(cx),
             RENAME => {
-                self.target = self.selected();
+                self.target = self.changeable();
                 if let Some(s) = &self.target {
                     let a = self.app.borrow();
                     let dialog = Dialog::text(&a.tr(k::sessions::RENAME_TITLE), "")
@@ -1050,7 +1063,7 @@ impl Page for Sessions {
                 }
             }
             DELETE => {
-                self.target = self.selected();
+                self.target = self.changeable();
                 if self.target.is_some() {
                     let a = self.app.borrow();
                     let dialog = Dialog::confirm(
@@ -1147,10 +1160,20 @@ impl Page for Sessions {
         {
             workspace.clone_into(&mut self.app.borrow_mut().workspace);
         }
+        self.asked_of = self.app.borrow().server.as_ref().map(ToString::to_string);
         self.settle(cx, true);
     }
 
     fn uncovered(&mut self, cx: &mut Cx) {
+        // Another server was chosen: no late answer from the old one may
+        // fill the list or sign the new one out.
+        let server = self.app.borrow().server.as_ref().map(ToString::to_string);
+        if server != self.asked_of {
+            self.asked_of = server;
+            self.drop_requests(cx);
+            self.lookup = None;
+            self.found = None;
+        }
         if std::mem::take(&mut self.app.borrow_mut().reauth) {
             self.ring();
             self.ask_again(cx);
@@ -1305,7 +1328,9 @@ impl Page for Sessions {
         }
         if let Some(Action::Open(i)) = self.list.key(key) {
             let session = self.shown(&self.app.borrow()).get(i).cloned();
-            if let Some(s) = session {
+            // A chat being deleted is not opened: a message would make it again.
+            if let Some(s) = session.filter(|s| !self.fetches.pending(&Req::Delete(s.key.clone())))
+            {
                 let title = if s.title.is_empty() {
                     self.app.borrow().tr(k::sessions::UNTITLED)
                 } else {
