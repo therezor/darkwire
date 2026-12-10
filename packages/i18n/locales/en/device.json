@@ -60,7 +60,11 @@
     "group": "Chats",
     "account": "Account",
     "save": "save",
-    "deleteYes": "delete"
+    "deleteYes": "delete",
+    "findTitle": "Find chats",
+    "findYes": "find",
+    "searching": "Chats with “{{query}}”",
+    "noMatch": "No chat title holds “{{query}}”."
   },
   "time": {
     "now": "now",
@@ -103,7 +107,8 @@
     "jobs": "Background jobs",
     "context": "Context",
     "plan": "Tasks {{progress}}",
-    "work": "{{plan}} · {{jobs}}"
+    "work": "{{plan}} · {{jobs}}",
+    "workspace": "Workspace"
   },
   "call": {
     "args": "Arguments",
@@ -269,5 +274,33 @@
       "runtimeBlock": "Live state",
       "other": "Unattributed"
     }
+  },
+  "workspaces": {
+    "title": "Workspaces",
+    "choose": "Workspace for this chat",
+    "failed": "Couldn't load workspaces: {{reason}}",
+    "count_one": "{{count}} chat",
+    "count_other": "{{count}} chats",
+    "use": "Use for new chats",
+    "pick": "Use for this chat",
+    "new": "New workspace",
+    "newTitle": "New workspace",
+    "name": "Name",
+    "create": "create",
+    "created": "Made {{name}}",
+    "rename": "Rename",
+    "renameTitle": "Rename workspace",
+    "renamed": "Saved {{name}}",
+    "folder": "Folder",
+    "folderTitle": "Move its folder",
+    "folderLine": "Lowercase letters, digits and hyphens. Its chats move with it.",
+    "moveChats": "Move its chats",
+    "moveTitle": "Move {{name}}'s chats to",
+    "moved": "Moved to {{name}}",
+    "deleteTitle": "Delete this workspace?",
+    "deleteLine": "Its folder and files stay on disk.",
+    "deleteMoving_one": "Its {{count}} chat moves to Default first. Its files stay on disk.",
+    "deleteMoving_other": "Its {{count}} chats move to Default first. Its files stay on disk.",
+    "deleted": "Workspace deleted"
   }
 }

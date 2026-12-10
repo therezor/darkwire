@@ -7,8 +7,10 @@
 use std::net::SocketAddr;
 
 use darkwire_i18n::device_keys as k;
+use darkwire_protocol::DEFAULT_WORKSPACE_ID;
 use darkwire_protocol::rest::{
     ContextResponse, SessionListResponse, SessionMessagesResponse, SessionSummary, TasksResponse,
+    WorkspaceListResponse,
 };
 use darkwire_protocol::ws::ServerMessage;
 use gh0st_app::prelude::*;
@@ -24,6 +26,7 @@ use crate::pages::chat::Chat;
 use crate::pages::connect::Connect;
 use crate::pages::login::Login;
 use crate::pages::status_word;
+use crate::pages::workspaces::Workspaces;
 use crate::store::Effect;
 
 const NEW: u32 = 1;
@@ -34,6 +37,8 @@ const SERVER: u32 = 5;
 const SIGN_OUT: u32 = 6;
 const MORE: u32 = 7;
 const SIGNED_OUT: u32 = 8;
+const FIND: u32 = 9;
+const WORKSPACES: u32 = 10;
 
 /// A read this page started.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +53,10 @@ enum Req {
     Tasks(String),
     /// How full the open conversation's window is: the totals only.
     Context(String),
+    /// A page of the chats whose title holds this, after this cursor.
+    Find(String, Option<String>),
+    /// Whether the workspace new chats start in is still there.
+    Workspaces,
 }
 
 /// The first page.
@@ -66,6 +75,26 @@ pub struct Sessions {
     rewound: Option<String>,
     /// The chat a dialog was opened for.
     target: Option<SessionSummary>,
+    /// A search, while one is up. The app's own list stays whole: other
+    /// pages read titles from it.
+    search: Option<Search>,
+}
+
+/// A search of the chat titles.
+struct Search {
+    query: String,
+    /// None until the first page is read.
+    rows: Option<Result<Vec<SessionSummary>, String>>,
+    more: Option<String>,
+}
+
+impl Search {
+    fn rows(&self) -> &[SessionSummary] {
+        match &self.rows {
+            Some(Ok(rows)) => rows,
+            _ => &[],
+        }
+    }
 }
 
 impl Sessions {
@@ -82,6 +111,61 @@ impl Sessions {
             found: None,
             rewound: None,
             target: None,
+            search: None,
+        }
+    }
+
+    /// The chats on screen: the search's, while one is up.
+    fn shown<'a>(&'a self, a: &'a App) -> &'a [SessionSummary] {
+        self.search.as_ref().map_or(&a.sessions, Search::rows)
+    }
+
+    fn find(&mut self, cx: &mut Cx, query: String) {
+        self.title = self.app.borrow().tr_with(
+            k::sessions::SEARCHING,
+            darkwire_i18n::args!["query" => query.as_str()],
+        );
+        self.search = Some(Search {
+            query: query.clone(),
+            rows: None,
+            more: None,
+        });
+        self.list.select(0);
+        self.find_page(cx, query, None);
+        cx.redraw();
+    }
+
+    fn find_page(&mut self, cx: &mut Cx, query: String, cursor: Option<String>) {
+        let mut path = format!(
+            "/api/sessions?limit={PAGE_ROWS}&excludeOrigin=subagent&q={}",
+            encode(&query)
+        );
+        if let Some(cursor) = &cursor {
+            path.push_str("&cursor=");
+            path.push_str(&encode(cursor));
+        }
+        let req = Req::Find(query, cursor);
+        if self.fetches.pending(&req) {
+            return;
+        }
+        if !self.start_fetch(cx, req, "GET", &path, None) {
+            self.stop_finding(cx);
+        }
+    }
+
+    fn find_more(&mut self, cx: &mut Cx) {
+        if let Some(s) = &self.search
+            && let Some(cursor) = s.more.clone()
+        {
+            self.find_page(cx, s.query.clone(), Some(cursor));
+        }
+    }
+
+    fn stop_finding(&mut self, cx: &mut Cx) {
+        if self.search.take().is_some() {
+            self.title = self.app.borrow().tr(k::sessions::TITLE);
+            self.list.select(0);
+            cx.redraw();
         }
     }
 
@@ -223,6 +307,7 @@ impl Sessions {
 
     /// The server refused the token: forget it and ask again.
     fn signed_out(&mut self, cx: &mut Cx) {
+        self.stop_finding(cx);
         let above = {
             let mut a = self.app.borrow_mut();
             a.forget_sign_in(cx);
@@ -249,6 +334,7 @@ impl Sessions {
 
     /// Signed out, with nothing above the list.
     fn ask_again(&mut self, cx: &mut Cx) {
+        self.stop_finding(cx);
         self.fetches.cancel_where(cx, |req| *req != Req::Logout);
         self.rewound = None;
         self.target = None;
@@ -495,6 +581,13 @@ impl Sessions {
                         }
                         a.sessions_more = page.next_cursor;
                         a.sessions_load = Load::Idle;
+                        // A choice can go in another client; the server would
+                        // then make its folder again, unlisted.
+                        if req == Req::List && a.workspace != DEFAULT_WORKSPACE_ID {
+                            drop(a);
+                            self.start_fetch(cx, Req::Workspaces, "GET", "/api/workspaces", None);
+                            a = self.app.borrow_mut();
+                        }
                     }
                     Err(_) => a.sessions_load = Load::Failed(a.tr(k::error::UNREADABLE)),
                 }
@@ -527,15 +620,83 @@ impl Sessions {
                     a.store.context = Some((c.estimated_tokens, c.context_window_tokens));
                 }
             }
-            Req::Delete(key) => a.sessions.retain(|s| s.key != key),
-            Req::Rename(key, title) => {
-                if let Some(s) = a.sessions.iter_mut().find(|s| s.key == key) {
-                    s.title = title;
+            Req::Find(query, cursor) => {
+                drop(a);
+                self.found(cx, &query, cursor.is_some(), &response.body);
+                return;
+            }
+            Req::Workspaces => {
+                if let Ok(list) = serde_json::from_slice::<WorkspaceListResponse>(&response.body)
+                    && !list.workspaces.iter().any(|w| w.id == a.workspace)
+                {
+                    DEFAULT_WORKSPACE_ID.clone_into(&mut a.workspace);
+                    cx.settings().set_str(keys::WORKSPACE, DEFAULT_WORKSPACE_ID);
                 }
+            }
+            Req::Delete(_) | Req::Rename(..) => {
+                drop(a);
+                self.changed(req);
+                a = self.app.borrow_mut();
             }
             Req::Logout => {}
         }
         drop(a);
+        self.fit();
+        cx.redraw();
+    }
+
+    /// Keeps the selection on a row after the rows changed under it.
+    fn fit(&mut self) {
+        let len = self.shown(&self.app.borrow()).len();
+        self.list.set_len(len);
+    }
+
+    /// A delete or a rename, made in both lists.
+    fn changed(&mut self, req: Req) {
+        let mut a = self.app.borrow_mut();
+        match req {
+            Req::Delete(key) => {
+                a.sessions.retain(|s| s.key != key);
+                if let Some(Ok(rows)) = self.search.as_mut().and_then(|s| s.rows.as_mut()) {
+                    rows.retain(|s| s.key != key);
+                }
+            }
+            Req::Rename(key, title) => {
+                let found = self.search.as_mut().and_then(|s| s.rows.as_mut());
+                let lists = a
+                    .sessions
+                    .iter_mut()
+                    .chain(found.into_iter().flatten().flatten());
+                for s in lists.filter(|s| s.key == key) {
+                    s.title.clone_from(&title);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A search's page, if it is still the search on screen.
+    fn found(&mut self, cx: &mut Cx, query: &str, more: bool, body: &[u8]) {
+        let unreadable = self.app.borrow().tr(k::error::UNREADABLE);
+        let Some(search) = self.search.as_mut().filter(|s| s.query == query) else {
+            return;
+        };
+        match (
+            serde_json::from_slice::<SessionListResponse>(body),
+            &mut search.rows,
+        ) {
+            (Ok(page), Some(Ok(rows))) if more => {
+                rows.extend(page.sessions);
+                search.more = page.next_cursor;
+            }
+            (Ok(page), rows) => {
+                *rows = Some(Ok(page.sessions));
+                search.more = page.next_cursor;
+            }
+            (Err(_), Some(Ok(_))) if more => cx.toast_tone(Tone::Critical, &unreadable),
+            (Err(_), rows) => *rows = Some(Err(unreadable)),
+        }
+        self.fit();
         cx.redraw();
     }
 
@@ -545,7 +706,16 @@ impl Sessions {
             Req::List | Req::More => a.sessions_load = Load::Failed(why),
             Req::Tail(_) => a.tail_load = Load::Failed(why),
             // Neither is worth a word: the strip and the chip stay as they were.
-            Req::Tasks(_) | Req::Context(_) => {}
+            Req::Tasks(_) | Req::Context(_) | Req::Workspaces => {}
+            Req::Find(query, cursor) => {
+                drop(a);
+                match self.search.as_mut().filter(|s| s.query == *query) {
+                    // A later page: the rows read so far stay.
+                    Some(_) if cursor.is_some() => cx.toast_tone(Tone::Critical, &why),
+                    Some(search) => search.rows = Some(Err(why)),
+                    None => {}
+                }
+            }
             Req::Delete(_) | Req::Rename(..) | Req::Logout => {
                 drop(a);
                 cx.toast_tone(Tone::Critical, &why);
@@ -555,15 +725,23 @@ impl Sessions {
     }
 
     fn selected(&self) -> Option<SessionSummary> {
-        self.app
-            .borrow()
-            .sessions
-            .get(self.list.selected())
-            .cloned()
+        let a = self.app.borrow();
+        self.shown(&a).get(self.list.selected()).cloned()
     }
 
     fn open(&mut self, cx: &mut Cx, key: &str, title: &str) {
         self.rewound = None;
+        // A chat found by search joins the list, so its title reads elsewhere.
+        if let Some(found) = self
+            .search
+            .as_ref()
+            .and_then(|s| s.rows().iter().find(|s| s.key == key))
+        {
+            let mut a = self.app.borrow_mut();
+            if !a.sessions.iter().any(|s| s.key == key) {
+                a.sessions.insert(0, found.clone());
+            }
+        }
         self.app.borrow_mut().attach(cx, key);
         self.fetch_tail(cx);
         cx.push(Chat::new(self.app.clone(), title));
@@ -642,6 +820,18 @@ impl Page for Sessions {
         "sparkles"
     }
 
+    fn can_back(&self) -> bool {
+        self.search.is_some()
+    }
+
+    fn back(&mut self, cx: &mut Cx) -> bool {
+        if self.search.is_some() {
+            self.stop_finding(cx);
+            return false;
+        }
+        true
+    }
+
     fn status(&self) -> Option<(&str, Tone)> {
         status_word(&self.app.borrow())
     }
@@ -649,7 +839,7 @@ impl Page for Sessions {
     fn commands(&self, c: &mut Commands) {
         let a = self.app.borrow();
         let signed_in = a.token.is_some();
-        let picked = !a.sessions.is_empty();
+        let picked = !self.shown(&a).is_empty();
         c.add(
             Command::action(NEW, a.tr(k::sessions::NEW))
                 .keys("n")
@@ -669,6 +859,12 @@ impl Page for Sessions {
                 .enabled(picked),
         );
         c.add(
+            Command::action(FIND, a.tr(k::sessions::FIND))
+                .keys("/")
+                .opens()
+                .enabled(signed_in),
+        );
+        c.add(
             Command::action(REFRESH, a.tr(k::sessions::REFRESH))
                 .keys("g")
                 .enabled(signed_in),
@@ -676,7 +872,16 @@ impl Page for Sessions {
         c.add(
             Command::action(MORE, a.tr(k::sessions::MORE))
                 .keys("m")
-                .enabled(a.sessions_more.is_some()),
+                .enabled(match &self.search {
+                    Some(s) => s.more.is_some(),
+                    None => a.sessions_more.is_some(),
+                }),
+        );
+        c.add(
+            Command::action(WORKSPACES, a.tr(k::workspaces::TITLE))
+                .keys("w")
+                .opens()
+                .enabled(signed_in),
         );
         c.add(
             Command::action(SERVER, a.tr(k::sessions::SERVER))
@@ -714,9 +919,26 @@ impl Page for Sessions {
                     cx.ask(DELETE, dialog);
                 }
             }
-            REFRESH => self.load_list(cx),
+            FIND => {
+                let a = self.app.borrow();
+                let dialog = Dialog::text(&a.tr(k::sessions::FIND_TITLE), "")
+                    .value(self.search.as_ref().map_or("", |s| s.query.as_str()))
+                    .yes(&a.tr(k::sessions::FIND_YES));
+                drop(a);
+                cx.ask(FIND, dialog);
+            }
+            REFRESH => match self.search.as_ref().map(|s| s.query.clone()) {
+                Some(query) => self.find(cx, query),
+                None => self.load_list(cx),
+            },
+            MORE if self.search.is_some() => self.find_more(cx),
             MORE => self.load_more(cx),
-            SERVER => cx.push(Connect::new(self.app.clone())),
+            SERVER => {
+                // Its chats are the old server's.
+                self.stop_finding(cx);
+                cx.push(Connect::new(self.app.clone()));
+            }
+            WORKSPACES => cx.push(Workspaces::manage(self.app.clone())),
             SIGN_OUT => {
                 self.start_fetch(cx, Req::Logout, "POST", "/api/auth/logout", None);
                 self.signed_out(cx);
@@ -728,6 +950,15 @@ impl Page for Sessions {
     fn answer(&mut self, id: u32, answer: Answer, cx: &mut Cx) {
         if id == SIGNED_OUT {
             self.ask_again(cx);
+            return;
+        }
+        if id == FIND {
+            if let Answer::Yes(query) = answer {
+                match query.trim() {
+                    "" => self.stop_finding(cx),
+                    query => self.find(cx, query.to_owned()),
+                }
+            }
             return;
         }
         // The list may have been read again while the dialog was up.
@@ -758,6 +989,13 @@ impl Page for Sessions {
             self.app.borrow_mut().server = Some(server);
         }
         self.app.borrow_mut().reasoning = cx.settings().get_bool(keys::REASONING).unwrap_or(false);
+        if let Some(workspace) = cx
+            .settings()
+            .get_str(keys::WORKSPACE)
+            .filter(|w| !w.is_empty())
+        {
+            workspace.clone_into(&mut self.app.borrow_mut().workspace);
+        }
         self.settle(cx, true);
     }
 
@@ -769,6 +1007,12 @@ impl Page for Sessions {
         self.settle(cx, false);
         if self.app.borrow().token.is_some() && self.app.borrow().sessions_load != Load::Loading {
             self.load_list(cx);
+        }
+        // A chat opened from the results may have been renamed or deleted.
+        if let Some(query) = self.search.as_ref().map(|s| s.query.clone())
+            && self.app.borrow().token.is_some()
+        {
+            self.find_page(cx, query, None);
         }
     }
 
@@ -864,8 +1108,11 @@ impl Page for Sessions {
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
-        let len = self.app.borrow().sessions.len();
+        let len = self.shown(&self.app.borrow()).len();
         self.list.set_len(len);
+        if len == 0 && self.search.is_some() {
+            return;
+        }
         if len == 0 {
             if key == Key::Enter {
                 let (server, addr, token) = {
@@ -883,7 +1130,7 @@ impl Page for Sessions {
             return;
         }
         if let Some(Action::Open(i)) = self.list.key(key) {
-            let session = self.app.borrow().sessions.get(i).cloned();
+            let session = self.shown(&self.app.borrow()).get(i).cloned();
             if let Some(s) = session {
                 let title = if s.title.is_empty() {
                     self.app.borrow().tr(k::sessions::UNTITLED)
@@ -893,14 +1140,41 @@ impl Page for Sessions {
                 self.open(cx, &s.key, &title);
             }
         }
-        if self.list.selected() + 1 == len && self.app.borrow().sessions_more.is_some() {
-            self.load_more(cx);
+        if self.list.selected() + 1 == len {
+            match &self.search {
+                Some(_) => self.find_more(cx),
+                None if self.app.borrow().sessions_more.is_some() => self.load_more(cx),
+                None => {}
+            }
         }
     }
 
     fn draw(&self, ui: &mut Ui) {
         let a = self.app.borrow();
-        if a.sessions.is_empty() {
+        if let Some(search) = &self.search {
+            let (icon, text) = match &search.rows {
+                None => ("search", a.tr(k::sessions::LOADING)),
+                Some(Err(why)) => (
+                    "triangle-alert",
+                    a.tr_with(
+                        k::sessions::FAILED,
+                        darkwire_i18n::args!["reason" => why.as_str()],
+                    ),
+                ),
+                Some(Ok(rows)) if rows.is_empty() => (
+                    "search",
+                    a.tr_with(
+                        k::sessions::NO_MATCH,
+                        darkwire_i18n::args!["query" => search.query.as_str()],
+                    ),
+                ),
+                Some(Ok(_)) => ("", String::new()),
+            };
+            if !text.is_empty() {
+                ui.notice(icon, None, &text, "", &[]);
+                return;
+            }
+        } else if a.sessions.is_empty() {
             let (icon, text, note) = match (&a.status, &a.sessions_load) {
                 (Status::NoServer, _) => (
                     "server",
@@ -944,13 +1218,12 @@ impl Page for Sessions {
         let now = App::wall_ms();
         let untitled = a.tr(k::sessions::UNTITLED);
         let waiting = a.tr(k::sessions::WAITING);
-        let ages: Vec<String> = a
-            .sessions
+        let shown = self.shown(&a);
+        let ages: Vec<String> = shown
             .iter()
             .map(|s| age(&a, now, s.updated_at_ms))
             .collect();
-        let rows: Vec<Row> = a
-            .sessions
+        let rows: Vec<Row> = shown
             .iter()
             .zip(&ages)
             .map(|(s, when)| {

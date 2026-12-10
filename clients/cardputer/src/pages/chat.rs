@@ -23,6 +23,7 @@ use crate::pages::jobs::Jobs;
 use crate::pages::pick::{Choice, Pick, Picked};
 use crate::pages::reader::Reader;
 use crate::pages::tasks::Tasks;
+use crate::pages::workspaces::Workspaces;
 use crate::pages::{failed, status_word, unwinding};
 use crate::render::markdown::{Style, paragraphs};
 use crate::render::wrap::wrap;
@@ -41,6 +42,7 @@ const REASONING: u32 = 9;
 const TASKS: u32 = 10;
 const JOBS: u32 = 11;
 const CONTEXT: u32 = 12;
+const WORKSPACE: u32 = 13;
 
 /// The composer's most lines on screen.
 const COMPOSER_LINES: i32 = 3;
@@ -1271,6 +1273,12 @@ impl Page for Chat {
                 .enabled(!self.typing && a.store.transcript.is_some()),
         );
         c.add(
+            Command::action(WORKSPACE, a.tr(k::chat::WORKSPACE))
+                .keys("w")
+                .opens()
+                .enabled(!self.typing && a.store.transcript.is_some()),
+        );
+        c.add(
             Command::action(REVIEW, a.tr(k::chat::REVIEW))
                 .keys("a")
                 .enabled(a.store.prompt.is_some()),
@@ -1322,6 +1330,7 @@ impl Page for Chat {
             OPEN => self.open(cx),
             REASONING => self.reasoning(cx),
             TASKS => cx.push(Tasks::new(self.app.clone())),
+            WORKSPACE => cx.push(Workspaces::choose(self.app.clone())),
             JOBS => cx.push(Jobs::new(self.app.clone())),
             CONTEXT => {
                 let key = self

@@ -15,6 +15,7 @@ pub mod reader;
 pub mod run;
 pub mod sessions;
 pub mod tasks;
+pub mod workspaces;
 
 use gh0st_app::{Cx, Tone};
 

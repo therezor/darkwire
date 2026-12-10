@@ -14,7 +14,7 @@ use serde_json::json;
 
 use crate::fake::{Fake, Reply};
 
-const UNAUTHORIZED: &str =
+pub(crate) const UNAUTHORIZED: &str =
     r#"{"error":{"kind":"unauthorized","message":"Signed out","retryable":false}}"#;
 
 /// `s1`'s stored turn, newest first: a question, a step that reads a
@@ -98,7 +98,12 @@ fn scripted(calls: u16, commands: u16) -> Fake {
 }
 
 /// The app signed in to `fake` from an earlier run, on the list.
-fn signed_in(fake: &Fake) -> (Driver, Shared) {
+pub(crate) fn signed_in(fake: &Fake) -> (Driver, Shared) {
+    signed_in_at(fake, 170)
+}
+
+/// As [`signed_in`], on a screen `h` tall.
+pub(crate) fn signed_in_at(fake: &Fake, h: i32) -> (Driver, Shared) {
     let address = format!("http://127.0.0.1:{}", fake.port);
     let mut vault = Memory::default();
     vault.store(&address, "token");
@@ -111,7 +116,7 @@ fn signed_in(fake: &Fake) -> (Driver, Shared) {
         })
         .to_string(),
     );
-    let mut d = Driver::sized(Sessions::new(app.clone()), 320, 170);
+    let mut d = Driver::sized(Sessions::new(app.clone()), 320, h);
     wait(&mut d, &app, "the list", |a| {
         a.status == Status::Online && a.sessions.len() == 1
     });
@@ -119,7 +124,7 @@ fn signed_in(fake: &Fake) -> (Driver, Shared) {
     (d, app)
 }
 
-fn wait(d: &mut Driver, app: &Shared, what: &str, done: impl Fn(&App) -> bool) {
+pub(crate) fn wait(d: &mut Driver, app: &Shared, what: &str, done: impl Fn(&App) -> bool) {
     let until = Instant::now() + Duration::from_secs(10);
     while !done(&app.borrow()) {
         if Instant::now() > until {
@@ -156,7 +161,7 @@ fn waiting_on_approval(fake: &Fake, d: &mut Driver, app: &Shared) {
 }
 
 /// The list with Login over it, and nothing between.
-fn at_login(d: &mut Driver, app: &Shared) {
+pub(crate) fn at_login(d: &mut Driver, app: &Shared) {
     d.pump(50);
     assert_eq!(d.depth(), 2, "the list and Login");
     assert_eq!(app.borrow().depth, 1, "every page counted itself out");
@@ -846,6 +851,96 @@ fn a_plan_that_cannot_be_cleared_says_why() {
     served(&fake, &mut d, 1);
     assert!(d.toast().is_some(), "a failed clear is said");
     assert_eq!(app.borrow().store.tasks.len(), 1, "and the plan stays");
+}
+
+/// One chat, `s1`, and two workspaces, listed with `status`.
+fn workspaces(status: u16) -> Fake {
+    Fake::start(move |method, path| {
+        match (method, path) {
+        ("GET", p) if p.starts_with("/ws") => Reply::Socket,
+        ("GET", p) if p.starts_with("/api/sessions?") => Reply::Http(
+            200,
+            json!({"sessions": [{
+                "key": "s1", "title": "First", "messageCount": 2,
+                "createdAtMs": 1, "updatedAtMs": 2,
+            }], "total": 1})
+            .to_string(),
+        ),
+        ("GET", "/api/workspaces") if status == 401 => {
+            Reply::Http(401, UNAUTHORIZED.to_owned())
+        }
+        ("GET", "/api/workspaces") => Reply::Http(
+            200,
+            json!({"workspaces": [
+                {"id": "default", "name": "Default", "isDefault": true, "createdAtMs": 1, "updatedAtMs": 2, "sessionCount": 1},
+                {"id": "acme", "name": "Acme", "isDefault": false, "createdAtMs": 1, "updatedAtMs": 2, "sessionCount": 1},
+            ]})
+            .to_string(),
+        ),
+        _ => Reply::Http(404, "{}".to_owned()),
+    }
+    })
+}
+
+/// The list, with Workspaces over it and its list read.
+fn managing(fake: &Fake, d: &mut Driver) {
+    d.keys("w");
+    assert_eq!(d.depth(), 2);
+    let until = Instant::now() + Duration::from_secs(10);
+    while !fake.requests().iter().any(|r| r == "GET /api/workspaces") {
+        assert!(Instant::now() < until);
+        d.pump(10);
+    }
+    d.pump(100);
+}
+
+#[test]
+fn a_refusal_on_workspaces_closes_it_and_opens_login() {
+    let fake = workspaces(401);
+    let (mut d, app) = signed_in(&fake);
+    d.keys("w");
+    wait(&mut d, &app, "the refusal", |a| {
+        a.status == Status::SignedOut
+    });
+    at_login(&mut d, &app);
+}
+
+#[test]
+fn a_sign_out_close_with_the_move_pick_over_workspaces_lands_on_login() {
+    let fake = workspaces(200);
+    let (mut d, app) = signed_in(&fake);
+    managing(&fake, &mut d);
+    d.keys("down\no");
+    assert_eq!(d.depth(), 3, "the pick over Workspaces");
+    fake.close(4401);
+    wait(&mut d, &app, "the close", |a| a.status == Status::SignedOut);
+    at_login(&mut d, &app);
+}
+
+#[test]
+fn a_sign_out_close_with_a_workspace_dialog_up_lands_on_login() {
+    let fake = workspaces(200);
+    let (mut d, app) = signed_in(&fake);
+    managing(&fake, &mut d);
+    d.keys("n");
+    assert!(d.dialog().is_some());
+    fake.close(4401);
+    wait(&mut d, &app, "the close", |a| a.status == Status::SignedOut);
+    at_login(&mut d, &app);
+    assert!(d.dialog().is_none());
+}
+
+#[test]
+fn the_chat_chooses_its_workspace_and_a_refusal_there_lands_on_login() {
+    let fake = workspaces(200);
+    let (mut d, app) = signed_in(&fake);
+    d.keys("enter");
+    assert_eq!(d.depth(), 2, "the chat");
+    d.keys("w");
+    assert_eq!(d.depth(), 3, "Workspaces over the chat");
+    fake.close(4401);
+    wait(&mut d, &app, "the close", |a| a.status == Status::SignedOut);
+    at_login(&mut d, &app);
 }
 
 #[test]

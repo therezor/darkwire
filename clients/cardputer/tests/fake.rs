@@ -27,6 +27,8 @@ struct Shared {
     heard: Vec<String>,
     /// Request lines, as `GET /path`.
     requests: Vec<String>,
+    /// Their bodies, in the same order.
+    bodies: Vec<String>,
     /// Request lines that were not this fake's: another socket's bytes.
     foreign: Vec<String>,
 }
@@ -82,6 +84,13 @@ impl Fake {
     pub fn requests(&self) -> Vec<String> {
         self.shared.lock().unwrap().requests.clone()
     }
+
+    /// The body sent with the first request whose line starts `line`.
+    pub fn body(&self, line: &str) -> Option<serde_json::Value> {
+        let shared = self.shared.lock().unwrap();
+        let i = shared.requests.iter().position(|r| r.starts_with(line))?;
+        serde_json::from_str(&shared.bodies[i]).ok()
+    }
 }
 
 impl Drop for Fake {
@@ -136,11 +145,13 @@ fn serve(mut stream: TcpStream, port: u16, route: &Route, shared: &Mutex<Shared>
     let length: usize = header(&head, "content-length").map_or(0, |v| v.parse().unwrap_or(0));
     let mut body = vec![0u8; length];
     let _ = stream.read_exact(&mut body);
-    shared
-        .lock()
-        .unwrap()
-        .requests
-        .push(format!("{method} {path}"));
+    {
+        let mut shared = shared.lock().unwrap();
+        shared.requests.push(format!("{method} {path}"));
+        shared
+            .bodies
+            .push(String::from_utf8_lossy(&body).into_owned());
+    }
     match route(method, path) {
         Reply::Http(status, body) => {
             let reply = format!(

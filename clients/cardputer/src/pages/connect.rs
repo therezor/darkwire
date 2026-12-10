@@ -1,6 +1,7 @@
 //! Which server: this device's, or another computer's by address.
 
 use darkwire_i18n::device_keys as k;
+use darkwire_protocol::DEFAULT_WORKSPACE_ID;
 use gh0st_app::prelude::*;
 
 use crate::app::{Load, Shared, Status, keys};
@@ -69,6 +70,7 @@ impl Page for Connect {
             return;
         };
         cx.settings().set_str(keys::SERVER, &target.to_string());
+        cx.settings().set_str(keys::WORKSPACE, DEFAULT_WORKSPACE_ID);
         let link = {
             let mut a = self.app.borrow_mut();
             // Nothing of the old server's carries over: not its session,
@@ -82,6 +84,7 @@ impl Page for Connect {
             a.status = Status::Connecting;
             a.sessions.clear();
             a.sessions_more = None;
+            DEFAULT_WORKSPACE_ID.clone_into(&mut a.workspace);
             a.store = crate::store::Store::default();
             a.link.take()
         };

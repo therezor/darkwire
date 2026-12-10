@@ -21,6 +21,7 @@ use gh0st_app::secret::{Keyring, Lookup};
 use gh0st_app::{Cx, Tone};
 
 use darkwire_i18n::device_keys as k;
+use darkwire_protocol::DEFAULT_WORKSPACE_ID;
 use darkwire_protocol::rest::SessionSummary;
 
 use crate::net::conn::{Action, Conn};
@@ -41,6 +42,8 @@ pub mod keys {
     pub const USER: &str = "darkwire.user";
     /// Whether the model's reasoning is shown.
     pub const REASONING: &str = "darkwire.reasoning";
+    /// The workspace new chats start in.
+    pub const WORKSPACE: &str = "darkwire.workspace";
 }
 
 /// The longest message the app sends, in bytes of JSON. The SDK queues at
@@ -327,6 +330,8 @@ pub struct App {
     pub reauth: bool,
     /// The model's reasoning is shown: streamed, and read with the rows.
     pub reasoning: bool,
+    /// The workspace a new chat starts in.
+    pub workspace: String,
     /// The words chips and bars hold.
     pub words: &'static Words,
     started: Instant,
@@ -358,6 +363,7 @@ impl App {
             depth: 0,
             reauth: false,
             reasoning: false,
+            workspace: DEFAULT_WORKSPACE_ID.to_owned(),
             words,
             started: Instant::now(),
             random: [0; 32],
@@ -460,13 +466,17 @@ impl App {
         } else {
             "user.message"
         };
-        let frame = serde_json::json!({
+        let mut frame = serde_json::json!({
             "type": kind,
             "sessionKey": key,
             "content": text,
             "clientMessageId": id,
-        })
-        .to_string();
+        });
+        // Read only for a chat not stored yet: one that is keeps its own.
+        if kind == "user.message" {
+            frame["workspaceId"] = self.workspace.clone().into();
+        }
+        let frame = frame.to_string();
         if frame.len() > MAX_FRAME_OUT {
             return false;
         }

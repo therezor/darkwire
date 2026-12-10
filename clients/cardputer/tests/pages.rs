@@ -142,3 +142,12 @@ fn the_approval_fits_the_taller_screen() {
     let mut d = Driver::sized(Approval::new(app.clone()), 320, 240);
     assert_eq!(d.lint(), Vec::<String>::new());
 }
+
+#[test]
+fn another_server_starts_new_chats_in_its_default_workspace() {
+    let (mut d, app) = first_run(320, 170);
+    app.borrow_mut().workspace = "acme".to_owned();
+    let port = closed_port();
+    d.keys(&format!("down\nenter\ntype http://127.0.0.1:{port}\nenter"));
+    assert_eq!(app.borrow().workspace, "default");
+}

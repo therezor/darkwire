@@ -734,3 +734,83 @@ fn the_plan_shows_once_written_and_clear_empties_it_and_the_window_measures() {
     d.frame();
     assert_eq!(d.lint(), Vec::<String>::new());
 }
+
+/// The workspace `key`'s stored row is in.
+fn workspace_of(server: &Server, app: &Shared, key: &str) -> String {
+    let token = app.borrow().token.clone().unwrap();
+    let (status, body) = get(server.port, &token, &format!("/api/sessions/{key}"));
+    assert_eq!(status, 200, "{body}");
+    serde_json::from_str::<Value>(&body).unwrap()["workspaceId"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn a_new_chat_starts_in_the_chosen_workspace_and_a_stored_one_moves_only_when_asked() {
+    let Some(bin) = bin() else {
+        eprintln!("skipped: no darkwire binary; set DARKWIRE_BIN or build the release");
+        return;
+    };
+    let server = Server::start(&bin);
+    let (mut d, app) = signed_in(&server, 320, 170);
+
+    // Made on the device, and chosen for new chats with Enter once the list
+    // shows it.
+    press(&mut d, "w");
+    press(&mut d, "n");
+    d.keys("type Acme\nenter");
+    let token = app.borrow().token.clone().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while app.borrow().workspace != "acme" {
+        assert!(Instant::now() < deadline, "Acme was never chosen");
+        d.pump(50);
+        if get(server.port, &token, "/api/workspaces")
+            .1
+            .contains("\"acme\"")
+        {
+            d.keys("down\nenter");
+        }
+    }
+    press(&mut d, "esc");
+
+    d.keys("n\nenter\ntype hello\nenter");
+    until(&mut d, &app, "the answer", |a| {
+        !a.store.busy && answers(a).iter().any(|t| t.trim() == ANSWER)
+    });
+    let key = open_chat(&app.borrow()).0;
+    assert_eq!(workspace_of(&server, &app, &key), "acme");
+
+    // New chats go back to Default; this one keeps Acme.
+    app.borrow_mut().workspace = "default".to_owned();
+    d.keys("enter\ntype again\nenter");
+    until(&mut d, &app, "the second answer", |a| {
+        !a.store.busy && answers(a).len() == 2
+    });
+    assert_eq!(workspace_of(&server, &app, &key), "acme");
+
+    // Chosen from the chat, it moves. Back through the list first, so its
+    // row marks Acme before the page reads the chat's own.
+    d.keys("esc\nesc");
+    until(&mut d, &app, "the listed chat", |a| {
+        a.sessions
+            .iter()
+            .any(|s| s.key == key && s.workspace_id == "acme")
+    });
+    d.keys("enter");
+    press(&mut d, "w");
+    let reading = d.frame().pixels().to_vec();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while d.frame().pixels() == reading.as_slice() {
+        assert!(Instant::now() < deadline, "the workspaces never came");
+        d.pump(10);
+    }
+    assert_eq!(d.lint(), Vec::<String>::new());
+    d.keys("up\nenter");
+    until(&mut d, &app, "the move", |a| {
+        a.sessions
+            .iter()
+            .any(|s| s.key == key && s.workspace_id == "default")
+    });
+    assert_eq!(workspace_of(&server, &app, &key), "default");
+}
