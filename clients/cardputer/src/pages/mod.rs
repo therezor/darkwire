@@ -34,6 +34,58 @@ use crate::app::{App, Failure, Shared, Status, encode};
 use crate::net::fetch::{Fetches, NetError};
 use crate::net::http::Response;
 
+/// The dialog that tells of an edit moved where it is kept. Every page that
+/// moves one hears its answer.
+pub const KEPT_NOTICE: u32 = 1000;
+
+/// Says that an edit went to `to`, under the title `key` names: in a
+/// dialog that waits, since a toast would cut the path off. The folder
+/// comes before the name, so a long name is what gets cut.
+pub fn keep_notice(app: &Shared, cx: &mut Cx, key: &str, to: &std::path::Path) {
+    {
+        let mut a = app.borrow_mut();
+        let kept = to
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let folder = to.parent().map(crate::copies::shown).unwrap_or_default();
+        let line = a.tr_with(
+            k::files::KEPT_LINE,
+            darkwire_i18n::args!["folder" => folder.as_str(), "kept" => kept.as_str()],
+        );
+        let title = a.tr(key);
+        a.kept.push((title, line));
+    }
+    tell_kept(app, cx);
+}
+
+/// Shows the next kept edit's notice, unless a dialog is up. It stays
+/// waiting until answered, so another dialog that replaces it loses nothing.
+pub fn tell_kept(app: &Shared, cx: &mut Cx) {
+    if cx.asking() {
+        return;
+    }
+    let a = app.borrow();
+    if let Some((title, line)) = a.kept.first() {
+        cx.ask(
+            KEPT_NOTICE,
+            gh0st_app::Dialog::confirm(title, line)
+                .yes(&a.tr(k::files::OK))
+                .no(&a.tr(k::files::CLOSE)),
+        );
+    }
+}
+
+/// The notice was answered: on to the next.
+pub fn kept_told(app: &Shared, cx: &mut Cx) {
+    let mut a = app.borrow_mut();
+    if !a.kept.is_empty() {
+        a.kept.remove(0);
+    }
+    drop(a);
+    tell_kept(app, cx);
+}
+
 /// A page above the list was refused: it closes, and each page below
 /// closes in turn as it comes back to the front, down to the list.
 pub fn refused(app: &Shared, cx: &mut Cx) {

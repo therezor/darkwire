@@ -258,7 +258,9 @@ fn a_rename_keeps_the_entry_in_its_folder() {
         Some(json!({"from": "notes.md", "to": "todo.md", "workspaceId": "default"}))
     );
 
-    // Inside a folder the new name stays beside the old.
+    // Inside a folder the new name stays beside the old. Keys wait for the
+    // folder read again after the rename.
+    answered_times(&fake, &mut d, ROOT, 2);
     d.keys("up\nup\nenter");
     answered(&fake, &mut d, DOCS);
     d.keys("down\nr");

@@ -293,6 +293,17 @@ pub enum Status {
     Resting,
 }
 
+/// Where copies of server files are kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CopyDir {
+    /// Nowhere: a test that does not open files in other apps.
+    Off,
+    /// The app's data folder.
+    Data,
+    /// This folder.
+    At(std::path::PathBuf),
+}
+
 /// The app's state.
 #[allow(
     clippy::struct_excessive_bools,
@@ -347,9 +358,12 @@ pub struct App {
     /// Account asked to sign out: the list does it, since a request a page
     /// makes closes with the page.
     pub signing_out: bool,
-    /// Where copies of server files go to open in other apps; the app's
-    /// data folder when unset.
-    pub open_dir: Option<std::path::PathBuf>,
+    /// Where copies of server files go to open in other apps.
+    pub copies: CopyDir,
+    /// The writable copies this run kept: the only ones it sends back.
+    pub tracked: Vec<crate::copies::Tracked>,
+    /// Edits moved where they are kept, to tell of: a title and a line.
+    pub kept: Vec<(String, String)>,
     /// Whether this run has asked the server if it is configured.
     pub setup_read: bool,
     /// The words chips and bars hold.
@@ -387,7 +401,9 @@ impl App {
             unread: None,
             opening: None,
             signing_out: false,
-            open_dir: None,
+            copies: CopyDir::Off,
+            tracked: Vec::new(),
+            kept: Vec::new(),
             setup_read: false,
             words,
             started: Instant::now(),
@@ -660,6 +676,31 @@ impl App {
             }
         }
         rest
+    }
+
+    /// Where copies are kept, if they are.
+    pub fn copies_dir(&self, cx: &Cx) -> Option<std::path::PathBuf> {
+        match &self.copies {
+            CopyDir::Off => None,
+            CopyDir::Data => Some(cx.data_dir().join("open")),
+            CopyDir::At(dir) => Some(dir.clone()),
+        }
+    }
+
+    /// The save that sends `text` as `t`'s new content, if the server it came
+    /// from is this one.
+    pub fn save_request(&self, t: &crate::copies::Tracked, text: &str) -> Option<(Addr, Vec<u8>)> {
+        let here = self.server.as_ref().map(ToString::to_string);
+        if here.as_deref() != Some(t.server.as_str()) {
+            return None;
+        }
+        let body = serde_json::json!({
+            "path": t.path,
+            "content": text,
+            "workspaceId": t.workspace,
+            "expectedModifiedAtMs": t.base_ms,
+        });
+        self.request("PUT", "/api/files/text", Some(body.to_string().as_bytes()))
     }
 
     /// The text for a failed request.

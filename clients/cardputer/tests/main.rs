@@ -28,6 +28,7 @@ mod pages_commands;
 mod pages_context;
 mod pages_document;
 mod pages_files;
+mod pages_files_save;
 mod pages_files_transfer;
 mod pages_jobs;
 mod pages_notifications;

@@ -346,7 +346,8 @@ fn a_file_listed_past_the_limit_opens_in_its_app_not_here() {
     let fake = server(Plan::default());
     let (mut d, app) = files_at(&fake, 170);
     // Nothing is kept: this server has no links to give.
-    app.borrow_mut().open_dir = Some(std::env::temp_dir().join("dw-cardputer-unused"));
+    app.borrow_mut().copies =
+        darkwire_cardputer::app::CopyDir::At(std::env::temp_dir().join("dw-cardputer-unused"));
     d.keys("down\ndown\nenter");
     answered(&fake, &mut d, "POST /api/files/signed-url");
     d.wait(400);

@@ -23,7 +23,7 @@ pub enum Reply {
     Short(Vec<u8>, usize),
 }
 
-type Route = dyn Fn(&str, &str) -> Reply + Send + Sync;
+type Route = dyn Fn(&str, &str, &[u8]) -> Reply + Send + Sync;
 
 #[derive(Default)]
 struct Shared {
@@ -55,6 +55,13 @@ pub struct Fake {
 impl Fake {
     /// Answers each request with `route(method, path)`.
     pub fn start(route: impl Fn(&str, &str) -> Reply + Send + Sync + 'static) -> Self {
+        Self::start_with_body(move |method, path, _| route(method, path))
+    }
+
+    /// Answers each request with `route(method, path, body)`.
+    pub fn start_with_body(
+        route: impl Fn(&str, &str, &[u8]) -> Reply + Send + Sync + 'static,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let shared = Arc::new(Mutex::new(Shared::default()));
@@ -214,7 +221,7 @@ fn serve(mut stream: TcpStream, port: u16, route: &Route, shared: &Mutex<Shared>
         shared.raw.push(body.clone());
         shared.heads.push(head.clone());
     }
-    match route(method, path) {
+    match route(method, path, &body) {
         Reply::Http(status, body) => {
             let reply = format!(
                 "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",

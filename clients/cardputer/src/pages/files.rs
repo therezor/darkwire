@@ -21,13 +21,13 @@ use gh0st_app::{Pick as Choosing, PickSpec};
 use serde_json::{Value, json};
 
 use crate::app::{Failure, Shared, encode};
-use crate::copies;
+use crate::copies::{self, Edit, Tracked};
 use crate::net::fetch::{Fetches, MAX_BODY, NetError, SEND_MAX};
 use crate::net::http::Response;
 use crate::net::sock::Addr;
 use crate::pages::document::{self, Document};
 use crate::pages::pick::{Choice, Pick, Picked};
-use crate::pages::{failed, status_word, unwinding};
+use crate::pages::{KEPT_NOTICE, failed, keep_notice, kept_told, status_word, unwinding};
 
 const OPEN: u32 = 1;
 const NEW_FOLDER: u32 = 2;
@@ -280,19 +280,87 @@ impl Files {
         }
     }
 
-    /// Where the copy of `entry` is kept on the device.
-    fn copy_of(&self, cx: &Cx, entry: &FileEntry) -> PathBuf {
+    /// Where the copy of `entry` is kept on the device, if copies are.
+    fn copy_of(&self, cx: &Cx, entry: &FileEntry) -> Option<PathBuf> {
         let a = self.app.borrow();
-        let root = a
-            .open_dir
-            .clone()
-            .unwrap_or_else(|| cx.data_dir().join("open"));
-        let server = a
-            .server
-            .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_default();
-        copies::place(&root, &server, &self.workspace, &entry.path, &entry.name)
+        let root = a.copies_dir(cx)?;
+        let server = a.server.as_ref()?.to_string();
+        Some(copies::place(
+            &root,
+            &server,
+            &self.workspace,
+            &entry.path,
+            &entry.name,
+        ))
+    }
+
+    /// The tracking for a copy that can be sent back: plain text whose save
+    /// fits one request as it stands.
+    fn trackable(&self, entry: &FileEntry, copy: &Path, bytes: &[u8]) -> Option<Tracked> {
+        // Its request could not be smaller: not worth building to see.
+        if bytes.len() > SEND_MAX {
+            return None;
+        }
+        let text = std::str::from_utf8(bytes).ok()?;
+        let a = self.app.borrow();
+        let t = Tracked {
+            copy: copy.to_path_buf(),
+            server: a.server.as_ref()?.to_string(),
+            workspace: self.workspace.clone(),
+            path: entry.path.clone(),
+            base_ms: entry.modified_at_ms,
+            digest: copies::digest(bytes),
+            seen: None,
+            sending: None,
+        };
+        let (_, request) = a.save_request(&t, text)?;
+        (request.len() <= SEND_MAX).then_some(t)
+    }
+
+    /// Whether the copy can be opened as it is, without a download. An edit
+    /// not yet on the server is never downloaded over.
+    fn reusable(&self, cx: &mut Cx, entry: &FileEntry, copy: &Path) -> bool {
+        let tracked = {
+            let a = self.app.borrow();
+            a.tracked.iter().find(|t| t.copy == copy).cloned()
+        };
+        if let Some(t) = tracked {
+            let sent =
+                t.sending.is_none() && matches!(copies::edit_of(&t), Edit::Same(_) | Edit::Gone);
+            if !sent {
+                let why = self.note(k::files::UNSENT, &entry.name);
+                cx.toast_tone(Tone::Warning, &why);
+                return true;
+            }
+            // A time no later than the last save's is a listing read before
+            // it: only a later one means the server moved on.
+            return entry.modified_at_ms <= t.base_ms && copy.exists();
+        }
+        let Some(folder) = copy.parent() else {
+            return false;
+        };
+        // Edited in an earlier run, which could not send it.
+        if !copies::clean(folder) {
+            let moved = copies::aside_of(copy)
+                .ok_or(std::io::ErrorKind::InvalidInput.into())
+                .and_then(|aside| copies::set_aside(copy, &aside));
+            return match moved {
+                Ok(to) => {
+                    keep_notice(&self.app, cx, k::files::EARLIER, &to);
+                    false
+                }
+                Err(e) => {
+                    let why = self.app.borrow().tr_with(
+                        k::files::ASIDE_FAILED,
+                        darkwire_i18n::args!["name" => entry.name.as_str(), "reason" => e.to_string()],
+                    );
+                    cx.toast_tone(Tone::Critical, &why);
+                    true
+                }
+            };
+        }
+        // Not this run's to vouch for: a writable copy is fetched again.
+        !copies::writable(folder) && copies::fresh(copy, entry.size_bytes, entry.modified_at_ms)
     }
 
     /// A file in the app its type opens with, from a copy on the device.
@@ -306,12 +374,15 @@ impl Files {
             return cx.toast(&why);
         }
         // The server names the file, and the name becomes a path here.
-        if !fits(&entry.name) {
+        if !fits(&entry.name) || entry.name == copies::BASE {
             let why = self.note(k::files::UNSAVABLE, &entry.name);
             return cx.toast_tone(Tone::Warning, &why);
         }
-        let copy = self.copy_of(cx, &entry);
-        if copies::fresh(&copy, entry.size_bytes, entry.modified_at_ms) {
+        let Some(copy) = self.copy_of(cx, &entry) else {
+            let why = self.note(k::files::UNSAVABLE, &entry.name);
+            return cx.toast_tone(Tone::Warning, &why);
+        };
+        if self.reusable(cx, &entry, &copy) {
             return cx.open_file(&copy);
         }
         let body = json!({"path": entry.path, "workspaceId": self.workspace});
@@ -357,12 +428,21 @@ impl Files {
                 return cx.toast_tone(Tone::Critical, &why);
             }
         };
-        let copy = self.copy_of(cx, entry);
+        let Some(copy) = self.copy_of(cx, entry) else {
+            return;
+        };
         if let Some(root) = copy.parent().and_then(Path::parent) {
             copies::prune(root, copies::KEPT - 1);
         }
-        match copies::keep(&copy, &bytes, entry.modified_at_ms) {
-            Ok(()) => cx.open_file(&copy),
+        let tracked = self.trackable(entry, &copy, &bytes);
+        match copies::keep(&copy, &bytes, entry.modified_at_ms, tracked.is_some()) {
+            Ok(()) => {
+                let mut a = self.app.borrow_mut();
+                a.tracked.retain(|t| t.copy != copy);
+                a.tracked.extend(tracked);
+                drop(a);
+                cx.open_file(&copy);
+            }
             Err(e) => {
                 let why = self.app.borrow().tr_with(
                     k::files::KEEP_FAILED,
@@ -751,6 +831,9 @@ impl Page for Files {
     }
 
     fn answer(&mut self, id: u32, answer: Answer, cx: &mut Cx) {
+        if id == KEPT_NOTICE {
+            return kept_told(&self.app, cx);
+        }
         if id == REPLACE {
             if let (Answer::Yes(_), Some((file, folder))) = (&answer, self.sending.take()) {
                 self.send_file(cx, &file, &folder);

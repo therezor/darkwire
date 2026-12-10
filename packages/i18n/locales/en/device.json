@@ -372,7 +372,18 @@
     "fetching": "Fetching {{name}}…",
     "unsavable": "{{name}} can't be kept on this device",
     "keepFailed": "Couldn't keep {{name}} here: {{reason}}",
-    "readLocalFailed": "Couldn't read {{name}}: {{reason}}"
+    "readLocalFailed": "Couldn't read {{name}}: {{reason}}",
+    "savedBack": "Saved {{name}} to the server",
+    "changedThere": "Changed on the server",
+    "notText": "No longer plain text",
+    "tooBigToSave": "Too big to send",
+    "saveFailed": "Couldn't save {{name}}: {{reason}}",
+    "unsent": "Changes to {{name}} aren't on the server yet",
+    "earlier": "Unsent earlier changes",
+    "asideFailed": "Couldn't move {{name}} aside: {{reason}}",
+    "keptLine": "Yours is kept in {{folder}} as {{kept}}",
+    "ok": "ok",
+    "close": "close"
   },
   "notifications": {
     "title": "Notifications",

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use darkwire_cardputer::app::Shared;
+use darkwire_cardputer::app::{CopyDir, Shared};
 use darkwire_cardputer::net::fetch::SEND_MAX;
 use darkwire_i18n::format_bytes;
 use gh0st_app::testing::Driver;
@@ -160,10 +160,10 @@ fn server(plan: Plan) -> Fake {
 
 /// A folder of its own under the system's temp folder, removed when done,
 /// read only parts and all.
-struct Scratch(PathBuf);
+pub(crate) struct Scratch(pub(crate) PathBuf);
 
 impl Scratch {
-    fn new(name: &str) -> Self {
+    pub(crate) fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("dw-cardputer-{}-{name}", std::process::id()));
         writable(&dir);
         let _ = fs::remove_dir_all(&dir);
@@ -196,9 +196,9 @@ fn writable(dir: &Path) {
 }
 
 /// Files over the list, its copies kept under `scratch`.
-fn files(fake: &Fake, scratch: &Scratch) -> (Driver, Shared) {
+pub(crate) fn files(fake: &Fake, scratch: &Scratch) -> (Driver, Shared) {
     let (d, app) = files_at(fake, 170);
-    app.borrow_mut().open_dir = Some(scratch.0.join("open"));
+    app.borrow_mut().copies = CopyDir::At(scratch.0.join("open"));
     (d, app)
 }
 
@@ -213,7 +213,7 @@ fn choose(d: &mut Driver, file: &Path) {
     d.answer_pick(Some(vec![file.to_path_buf()]));
 }
 
-fn note(app: &Shared, key: &str, name: &str) -> String {
+pub(crate) fn note(app: &Shared, key: &str, name: &str) -> String {
     app.borrow()
         .tr_with(key, darkwire_i18n::args!["name" => name])
 }
@@ -241,7 +241,7 @@ fn toasted_starting(d: &mut Driver, head: &str) {
     }
 }
 
-fn opened(d: &Driver) -> Vec<PathBuf> {
+pub(crate) fn opened(d: &Driver) -> Vec<PathBuf> {
     d.opened_requests()
         .iter()
         .map(|(app, path)| {
@@ -251,11 +251,11 @@ fn opened(d: &Driver) -> Vec<PathBuf> {
         .collect()
 }
 
-fn mode(path: &Path) -> u32 {
+pub(crate) fn mode(path: &Path) -> u32 {
     fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
-fn at(ms: u64) -> SystemTime {
+pub(crate) fn at(ms: u64) -> SystemTime {
     UNIX_EPOCH + Duration::from_millis(ms)
 }
 
@@ -561,7 +561,7 @@ fn a_copy_that_cannot_be_kept_says_why() {
     let fake = server(Plan::new());
     let scratch = Scratch::new("unkept");
     let (mut d, app) = files(&fake, &scratch);
-    app.borrow_mut().open_dir = Some(scratch.file("open", b"a file, not a folder"));
+    app.borrow_mut().copies = CopyDir::At(scratch.file("open", b"a file, not a folder"));
     d.keys("down\ne");
     toasted_starting(&mut d, &before_reason(&app, "files.keepFailed", "big.bin"));
     assert!(opened(&d).is_empty());

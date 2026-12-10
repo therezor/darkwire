@@ -4,6 +4,8 @@
 //! that a frame starts is made here. Pages above send through the link and
 //! read their own REST.
 
+mod save;
+
 use std::net::SocketAddr;
 
 use darkwire_i18n::device_keys as k;
@@ -30,8 +32,8 @@ use crate::pages::files::Files;
 use crate::pages::login::Login;
 use crate::pages::notifications::{self, Notifications};
 use crate::pages::setup::Setup;
-use crate::pages::status_word;
 use crate::pages::workspaces::Workspaces;
+use crate::pages::{KEPT_NOTICE, kept_told, status_word, tell_kept};
 use crate::store::Effect;
 
 const NEW: u32 = 1;
@@ -70,6 +72,8 @@ enum Req {
     Unread,
     /// Whether the server has a provider and a model.
     Status,
+    /// A copy edited in another app, sent back.
+    Save(std::path::PathBuf),
 }
 
 /// The first page.
@@ -595,6 +599,10 @@ impl Sessions {
     }
 
     fn done(&mut self, cx: &mut Cx, req: Req, result: Result<Response, NetError>) {
+        let req = match req {
+            Req::Save(copy) => return self.saved(cx, &copy, result),
+            other => other,
+        };
         // Signed out here already; whatever the server said changes nothing.
         if req == Req::Logout {
             return;
@@ -679,7 +687,8 @@ impl Sessions {
                 self.changed(req);
                 a = self.app.borrow_mut();
             }
-            Req::Logout => {}
+            // Each answered before the match.
+            Req::Logout | Req::Save(_) => {}
         }
         drop(a);
         self.fit();
@@ -707,6 +716,10 @@ impl Sessions {
                 }
                 drop(a);
                 self.count_unread(cx, false);
+                // Copies edited in other apps go back once the list is
+                // read: on coming to the front, and after a sign-in.
+                self.save_copies(cx);
+                tell_kept(&self.app, cx);
                 if !self.app.borrow().setup_read {
                     self.start_fetch(cx, Req::Status, "GET", "/api/status", None);
                 }
@@ -804,7 +817,12 @@ impl Sessions {
             Req::List | Req::More => a.sessions_load = Load::Failed(why),
             Req::Tail(_) => a.tail_load = Load::Failed(why),
             // Neither is worth a word: the strip and the chip stay as they were.
-            Req::Tasks(_) | Req::Context(_) | Req::Workspaces | Req::Unread | Req::Status => {}
+            Req::Tasks(_)
+            | Req::Context(_)
+            | Req::Workspaces
+            | Req::Unread
+            | Req::Status
+            | Req::Save(_) => {}
             Req::Find(query, cursor) => {
                 drop(a);
                 match self.search.as_mut().filter(|s| s.query == *query) {
@@ -1077,6 +1095,9 @@ impl Page for Sessions {
     }
 
     fn answer(&mut self, id: u32, answer: Answer, cx: &mut Cx) {
+        if id == KEPT_NOTICE {
+            return kept_told(&self.app, cx);
+        }
         if id == SIGNED_OUT {
             self.ask_again(cx);
             return;
@@ -1394,5 +1415,7 @@ impl Page for Sessions {
 
 /// The app with its first page, as `main` runs it.
 pub fn root(vault: Box<dyn app::Vault>) -> Sessions {
-    Sessions::new(App::new(vault).shared())
+    let mut app = App::new(vault);
+    app.copies = app::CopyDir::Data;
+    Sessions::new(app.shared())
 }

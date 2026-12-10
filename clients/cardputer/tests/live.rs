@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
-use darkwire_cardputer::app::{App, Load, Memory, Shared, Status, encode};
+use darkwire_cardputer::app::{App, CopyDir, Load, Memory, Shared, Status, encode};
 use darkwire_cardputer::net::fetch::SEND_MAX;
 use darkwire_cardputer::pages::sessions::Sessions;
 use darkwire_cardputer::store::Item;
@@ -1372,7 +1372,7 @@ fn a_file_goes_up_whole_and_comes_back_to_open_in_its_app() {
     let local = kept.0.clone();
     remove_kept(&local);
     fs::create_dir_all(&local).unwrap();
-    app.borrow_mut().open_dir = Some(local.join("open"));
+    app.borrow_mut().copies = CopyDir::At(local.join("open"));
 
     // As large as one request carries.
     let route = "/api/files/upload?path=up.bin&workspace=default";
@@ -1433,4 +1433,80 @@ fn a_file_goes_up_whole_and_comes_back_to_open_in_its_app() {
         fs::read(copy).unwrap() == bytes,
         "the copy is the file sent"
     );
+}
+
+#[test]
+fn a_copy_edited_elsewhere_saves_back_and_a_change_on_the_server_is_kept_apart() {
+    let Some(bin) = bin() else {
+        eprintln!("skipped: no darkwire binary; set DARKWIRE_BIN or build the release");
+        return;
+    };
+    let server = Server::start(&bin);
+    let (mut d, app) = signed_in(&server, 320, 170);
+    let token = app.borrow().token.clone().unwrap();
+    let put = |content: &str| {
+        let (status, body) = send(
+            server.port,
+            &token,
+            "PUT",
+            "/api/files/text",
+            &json!({"path": "doc.txt", "content": content}),
+        );
+        assert_eq!(status, 200, "{body}");
+    };
+    put("first\n");
+    let kept = Kept(env::temp_dir().join(format!("dw-cardputer-save-{}", std::process::id())));
+    remove_kept(&kept.0);
+    app.borrow_mut().copies = CopyDir::At(kept.0.join("open"));
+    let row = names(&server, &token, "")
+        .iter()
+        .position(|n| n == "doc.txt")
+        .unwrap();
+
+    shown(&mut d, "o");
+    d.pump(300);
+    d.keys(&"down\n".repeat(row));
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while d.opened_requests().is_empty() {
+        assert!(Instant::now() < deadline, "{:?}", d.toast());
+        d.keys("e");
+        d.pump(200);
+    }
+    let copy = d.opened_requests()[0].1.clone();
+    assert_eq!(fs::read(&copy).unwrap(), b"first\n");
+
+    fs::write(&copy, "mine\n").unwrap();
+    d.pause();
+    d.resume();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while content_of(&server, &token, "doc.txt") != "mine\n" {
+        assert!(Instant::now() < deadline);
+        d.pump(50);
+    }
+
+    // The next save goes against the time the server's answer gave.
+    thread::sleep(Duration::from_millis(20));
+    fs::write(&copy, "mine again\n").unwrap();
+    d.pause();
+    d.resume();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while content_of(&server, &token, "doc.txt") != "mine again\n" {
+        assert!(Instant::now() < deadline, "{:?}", d.toast());
+        d.pump(50);
+    }
+
+    // Changed on the server: the next edit is kept apart, not sent over it.
+    thread::sleep(Duration::from_millis(20));
+    put("theirs\n");
+    fs::write(&copy, "again\n").unwrap();
+    d.pause();
+    d.resume();
+    let aside = kept.0.join("kept").join("doc.txt");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !aside.exists() {
+        assert!(Instant::now() < deadline, "{:?}", d.toast());
+        d.pump(50);
+    }
+    assert_eq!(fs::read(&aside).unwrap(), b"again\n");
+    assert_eq!(content_of(&server, &token, "doc.txt"), "theirs\n");
 }
