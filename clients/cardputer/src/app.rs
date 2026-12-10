@@ -347,6 +347,9 @@ pub struct App {
     /// Account asked to sign out: the list does it, since a request a page
     /// makes closes with the page.
     pub signing_out: bool,
+    /// Where copies of server files go to open in other apps; the app's
+    /// data folder when unset.
+    pub open_dir: Option<std::path::PathBuf>,
     /// Whether this run has asked the server if it is configured.
     pub setup_read: bool,
     /// The words chips and bars hold.
@@ -384,6 +387,7 @@ impl App {
             unread: None,
             opening: None,
             signing_out: false,
+            open_dir: None,
             setup_read: false,
             words,
             started: Instant::now(),
@@ -512,6 +516,44 @@ impl App {
         self.request_as(self.token.as_deref(), method, path, body)
     }
 
+    /// As [`request`](Self::request), with a body of the media type `kind`.
+    pub fn request_typed(
+        &self,
+        method: &str,
+        path: &str,
+        body: &[u8],
+        kind: &str,
+    ) -> Option<(Addr, Vec<u8>)> {
+        let addr = self.addr.clone()?;
+        let host = self.server.as_ref()?.host_header();
+        let mut out = http::head(
+            method,
+            &host,
+            path,
+            self.token.as_deref(),
+            Some((body.len(), kind)),
+        );
+        out.extend_from_slice(body);
+        Some((addr, out))
+    }
+
+    /// How long such a request's head is, for a body of `len` bytes.
+    pub fn head_len(&self, method: &str, path: &str, len: usize, kind: &str) -> usize {
+        let host = self
+            .server
+            .as_ref()
+            .map(crate::net::sock::Target::host_header)
+            .unwrap_or_default();
+        http::head(
+            method,
+            &host,
+            path,
+            self.token.as_deref(),
+            Some((len, kind)),
+        )
+        .len()
+    }
+
     /// As [`request`](Self::request), with `token` in place of the app's.
     pub fn request_as(
         &self,
@@ -626,6 +668,7 @@ impl App {
             NetError::Timeout => self.tr(k::error::TIMEOUT),
             NetError::Io(_) => self.tr(k::error::UNREACHABLE),
             NetError::Http(_) => self.tr(k::error::UNREADABLE),
+            NetError::TooLarge => self.tr(k::error::TOO_LARGE),
         }
     }
 

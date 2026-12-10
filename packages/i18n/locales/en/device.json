@@ -163,7 +163,8 @@
     "unreachable": "Can't reach the server",
     "timeout": "The server took too long",
     "status": "The server said {{status}}",
-    "unreadable": "The server's answer made no sense"
+    "unreadable": "The server's answer made no sense",
+    "tooLarge": "Too large to send from here"
   },
   "info": {
     "title": "Turn",
@@ -356,7 +357,22 @@
     "discardTitle": "Discard your edits?",
     "discardLine": "They are not saved anywhere.",
     "discard": "discard",
-    "full": "{{size}} is as long as a file gets here"
+    "full": "{{size}} is as long as a file gets here",
+    "upload": "Upload",
+    "sending": "Sending {{name}}…",
+    "sent": "Sent {{name}}",
+    "emptyFile": "{{name}} is empty",
+    "tooBigToSend": "{{size}} is too big to send from here",
+    "unsendable": "The server takes no file by that name",
+    "folderThere": "A folder named {{name}} is there",
+    "replaceTitle": "Replace {{name}}?",
+    "replaceLine": "The file there is overwritten. There is no undo.",
+    "replace": "replace",
+    "openApp": "Open in its app",
+    "fetching": "Fetching {{name}}…",
+    "unsavable": "{{name}} can't be kept on this device",
+    "keepFailed": "Couldn't keep {{name}} here: {{reason}}",
+    "readLocalFailed": "Couldn't read {{name}}: {{reason}}"
   },
   "notifications": {
     "title": "Notifications",

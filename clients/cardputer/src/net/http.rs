@@ -18,13 +18,33 @@ pub enum HttpError {
     Truncated,
 }
 
-/// A request for `path`, closing the connection after its answer.
+/// A request for `path` with a JSON body, closing the connection after its
+/// answer.
 pub fn request(
     method: &str,
     host: &str,
     path: &str,
     token: Option<&str>,
     body: Option<&[u8]>,
+) -> Vec<u8> {
+    let mut out = head(
+        method,
+        host,
+        path,
+        token,
+        body.map(|b| (b.len(), "application/json")),
+    );
+    out.extend_from_slice(body.unwrap_or_default());
+    out
+}
+
+/// A request's head, for a body of the given length and media type.
+pub fn head(
+    method: &str,
+    host: &str,
+    path: &str,
+    token: Option<&str>,
+    body: Option<(usize, &str)>,
 ) -> Vec<u8> {
     let mut head = String::with_capacity(256);
     let _ = write!(
@@ -34,17 +54,11 @@ pub fn request(
     if let Some(token) = token {
         let _ = write!(head, "Authorization: Bearer {token}\r\n");
     }
-    if let Some(body) = body {
-        let _ = write!(
-            head,
-            "Content-Type: application/json\r\nContent-Length: {}\r\n",
-            body.len()
-        );
+    if let Some((len, kind)) = body {
+        let _ = write!(head, "Content-Type: {kind}\r\nContent-Length: {len}\r\n");
     }
     head.push_str("\r\n");
-    let mut out = head.into_bytes();
-    out.extend_from_slice(body.unwrap_or_default());
-    out
+    head.into_bytes()
 }
 
 /// A response's status line and headers.

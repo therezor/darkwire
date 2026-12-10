@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub mod app;
+pub mod copies;
 pub mod net;
 pub mod pages;
 pub mod render;

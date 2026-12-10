@@ -17,6 +17,10 @@ pub enum Reply {
     Socket,
     /// A 200 that sets this session token, as a sign-in does.
     Session(&'static str),
+    /// A status and a body of bytes.
+    Bytes(u16, Vec<u8>),
+    /// A 200 whose head promises more bytes than follow before the close.
+    Short(Vec<u8>, usize),
 }
 
 type Route = dyn Fn(&str, &str) -> Reply + Send + Sync;
@@ -33,6 +37,10 @@ struct Shared {
     answered: Vec<String>,
     /// Their bodies, in the same order.
     bodies: Vec<String>,
+    /// The same bodies, as bytes.
+    raw: Vec<Vec<u8>>,
+    /// Each request's head.
+    heads: Vec<String>,
     /// Request lines that were not this fake's: another socket's bytes.
     foreign: Vec<String>,
 }
@@ -123,6 +131,20 @@ impl Fake {
             .collect()
     }
 
+    /// The bytes sent with the first request whose line starts `line`.
+    pub fn raw(&self, line: &str) -> Option<Vec<u8>> {
+        let shared = self.shared.lock().unwrap();
+        let i = shared.requests.iter().position(|r| r.starts_with(line))?;
+        Some(shared.raw[i].clone())
+    }
+
+    /// The head of the first request whose line starts `line`.
+    pub fn head(&self, line: &str) -> Option<String> {
+        let shared = self.shared.lock().unwrap();
+        let i = shared.requests.iter().position(|r| r.starts_with(line))?;
+        Some(shared.heads[i].clone())
+    }
+
     /// The body sent with the first request whose line starts `line`.
     pub fn body(&self, line: &str) -> Option<serde_json::Value> {
         let shared = self.shared.lock().unwrap();
@@ -189,6 +211,8 @@ fn serve(mut stream: TcpStream, port: u16, route: &Route, shared: &Mutex<Shared>
         shared
             .bodies
             .push(String::from_utf8_lossy(&body).into_owned());
+        shared.raw.push(body.clone());
+        shared.heads.push(head.clone());
     }
     match route(method, path) {
         Reply::Http(status, body) => {
@@ -208,6 +232,34 @@ fn serve(mut stream: TcpStream, port: u16, route: &Route, shared: &Mutex<Shared>
                 "HTTP/1.1 200 OK\r\nSet-Cookie: darkwire_session={token}; Path=/; HttpOnly\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
             );
             let _ = stream.write_all(reply.as_bytes());
+            shared
+                .lock()
+                .unwrap()
+                .answered
+                .push(format!("{method} {path}"));
+        }
+        Reply::Bytes(status, body) => {
+            let mut reply = format!(
+                "HTTP/1.1 {status} X\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .into_bytes();
+            reply.extend_from_slice(&body);
+            let _ = stream.write_all(&reply);
+            shared
+                .lock()
+                .unwrap()
+                .answered
+                .push(format!("{method} {path}"));
+        }
+        Reply::Short(body, promised) => {
+            let mut reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {promised}\r\nConnection: close\r\n\r\n"
+            )
+            .into_bytes();
+            reply.extend_from_slice(&body);
+            let _ = stream.write_all(&reply);
+            drop(stream);
             shared
                 .lock()
                 .unwrap()

@@ -342,14 +342,15 @@ fn crlf_tabs_and_accents_come_back_byte_for_byte() {
 }
 
 #[test]
-fn a_file_listed_past_the_limit_is_not_read() {
+fn a_file_listed_past_the_limit_opens_in_its_app_not_here() {
     let fake = server(Plan::default());
     let (mut d, app) = files_at(&fake, 170);
+    // Nothing is kept: this server has no links to give.
+    app.borrow_mut().open_dir = Some(std::env::temp_dir().join("dw-cardputer-unused"));
     d.keys("down\ndown\nenter");
-    let why = app
-        .borrow()
-        .tr_with("files.tooBig", darkwire_i18n::args!["size" => "70 kB"]);
-    toasted(&mut d, &why);
+    answered(&fake, &mut d, "POST /api/files/signed-url");
+    d.wait(400);
+    assert_eq!(d.busy(), None, "the refusal took the card down");
     assert_eq!(d.depth(), 2);
     assert_eq!(count(&fake, &read_of("big.log")), 0);
 }

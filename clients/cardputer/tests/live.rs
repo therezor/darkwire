@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
 use darkwire_cardputer::app::{App, Load, Memory, Shared, Status, encode};
+use darkwire_cardputer::net::fetch::SEND_MAX;
 use darkwire_cardputer::pages::sessions::Sessions;
 use darkwire_cardputer::store::Item;
 use gh0st_app::testing::Driver;
@@ -1334,4 +1335,102 @@ fn a_file_saves_byte_for_byte_and_a_change_on_disk_is_not_overwritten() {
     d.keys("esc\nesc");
     hold_yes(&mut d);
     assert_eq!(d.depth(), 2, "discarded, back on Files");
+}
+
+/// A folder of copies, removed when dropped, a failed test's included.
+struct Kept(PathBuf);
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        remove_kept(&self.0);
+    }
+}
+
+/// Makes `dir` and what is under it writable again, then removes it.
+fn remove_kept(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o755));
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.path().is_dir() {
+            remove_kept(&e.path());
+        }
+    }
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_file_goes_up_whole_and_comes_back_to_open_in_its_app() {
+    const KIND: &str = "application/octet-stream";
+    let Some(bin) = bin() else {
+        eprintln!("skipped: no darkwire binary; set DARKWIRE_BIN or build the release");
+        return;
+    };
+    let server = Server::start(&bin);
+    let (mut d, app) = signed_in(&server, 320, 170);
+    let token = app.borrow().token.clone().unwrap();
+    let kept = Kept(env::temp_dir().join(format!("dw-cardputer-live-{}", std::process::id())));
+    let local = kept.0.clone();
+    remove_kept(&local);
+    fs::create_dir_all(&local).unwrap();
+    app.borrow_mut().open_dir = Some(local.join("open"));
+
+    // As large as one request carries.
+    let route = "/api/files/upload?path=up.bin&workspace=default";
+    let mut size = SEND_MAX;
+    for _ in 0..3 {
+        size = SEND_MAX - app.borrow().head_len("POST", route, size, KIND);
+    }
+    let bytes: Vec<u8> = (0..size).map(|i| (i * 7 % 256) as u8).collect();
+    let file = local.join("up.bin");
+    fs::write(&file, &bytes).unwrap();
+
+    shown(&mut d, "o");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while d.picks().is_empty() {
+        assert!(Instant::now() < deadline, "no chooser");
+        d.keys("u");
+        d.pump(100);
+    }
+    d.answer_pick(Some(vec![file]));
+    listed(&mut d, &server, &token, "", |n| {
+        n.iter().any(|x| x == "up.bin")
+    });
+    let (status, body) = get(server.port, &token, "/api/files?path=.&workspace=default");
+    assert_eq!(status, 200, "{body}");
+    let listing: Value = serde_json::from_str(&body).unwrap();
+    let entry = listing["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["name"] == "up.bin")
+        .unwrap();
+    assert_eq!(entry["sizeBytes"], size as u64);
+
+    let sent = app
+        .borrow()
+        .tr_with("files.sent", darkwire_i18n::args!["name" => "up.bin"]);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while d.toast() != Some(sent.as_str()) {
+        assert!(Instant::now() < deadline, "{:?}", d.toast());
+        d.pump(50);
+    }
+    let row = names(&server, &token, "")
+        .iter()
+        .position(|n| n == "up.bin")
+        .unwrap();
+    d.pump(500);
+    d.keys(&"down\n".repeat(row));
+    // "e" waits while the folder is read again after the upload.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while d.opened_requests().is_empty() {
+        assert!(Instant::now() < deadline, "{:?}", d.toast());
+        d.keys("e");
+        d.pump(200);
+    }
+    let copy = &d.opened_requests()[0].1;
+    assert_eq!(copy.file_name().unwrap(), "up.bin");
+    assert!(
+        fs::read(copy).unwrap() == bytes,
+        "the copy is the file sent"
+    );
 }

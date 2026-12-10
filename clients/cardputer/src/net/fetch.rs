@@ -18,6 +18,10 @@ pub const ANSWER_MS: u64 = 30_000;
 /// The most a response body may be.
 pub const MAX_BODY: usize = 2 * 1024 * 1024;
 
+/// The most a request may be: what the SDK queues for one socket. It drops
+/// the rest without a word.
+pub const SEND_MAX: usize = 1024 * 1024;
+
 /// Why a request got no answer.
 #[derive(Debug)]
 pub enum NetError {
@@ -27,6 +31,8 @@ pub enum NetError {
     Timeout,
     /// An answer that is not HTTP, or too large.
     Http(HttpError),
+    /// A request past [`SEND_MAX`], not sent.
+    TooLarge,
 }
 
 /// The first wait before checking a connect again. It doubles to 250 ms.
@@ -129,6 +135,9 @@ impl Fetch {
     /// Sends `request` to `addr`. The answer comes through [`Fetch::ready`]
     /// and [`Fetch::timer`].
     pub fn start(cx: &mut Cx, addr: &Addr, request: Vec<u8>) -> Result<Self, NetError> {
+        if request.len() > SEND_MAX {
+            return Err(NetError::TooLarge);
+        }
         let connecting = Connecting::start(cx, addr)?;
         let mut fetch = Self {
             stage: Some(Stage::Connecting(connecting, request)),

@@ -1,21 +1,30 @@
 //! Files: the chosen workspace's tree, one folder at a time. Esc goes up a
-//! level, and the page closes from the top. Enter opens a text file.
+//! level, and the page closes from the top. Enter opens a file of 64 KiB or
+//! less here and a larger one in its app; "e" opens any file in its app,
+//! from a copy on the device.
 //!
 //! The listing is not paged, so a folder keeps its first rows only and says
 //! how many it left out.
 
-use darkwire_i18n::device_keys as k;
-use darkwire_i18n::format_bytes;
 use std::cell::Cell;
+use std::ffi::OsStr;
+use std::fs::{self, File};
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use darkwire_protocol::rest::{FileEntry, FileListResponse};
+use darkwire_i18n::device_keys as k;
+use darkwire_i18n::format_bytes;
+use darkwire_protocol::rest::{FileEntry, FileListResponse, SignedUrl};
 use gh0st_app::prelude::*;
+use gh0st_app::{Pick as Choosing, PickSpec};
 use serde_json::{Value, json};
 
 use crate::app::{Failure, Shared, encode};
-use crate::net::fetch::{Fetches, NetError};
+use crate::copies;
+use crate::net::fetch::{Fetches, MAX_BODY, NetError, SEND_MAX};
 use crate::net::http::Response;
+use crate::net::sock::Addr;
 use crate::pages::document::{self, Document};
 use crate::pages::pick::{Choice, Pick, Picked};
 use crate::pages::{failed, status_word, unwinding};
@@ -28,6 +37,13 @@ const DELETE: u32 = 5;
 const REFRESH: u32 = 6;
 /// The second ask, for a folder that is not empty.
 const DELETE_ALL: u32 = 7;
+const UPLOAD: u32 = 8;
+const OPEN_APP: u32 = 9;
+/// Asked before an upload overwrites a file of the same name.
+const REPLACE: u32 = 10;
+
+/// An upload's body: the file's own bytes.
+const BYTES: &str = "application/octet-stream";
 
 /// The most rows one folder keeps.
 const KEPT_ROWS: usize = 500;
@@ -40,6 +56,14 @@ enum Req {
     Change(String),
     /// A delete that leaves a folder's contents be: the entry.
     Delete(FileEntry),
+    /// The folder a file was chosen in, read again to see its name is free.
+    Free(PathBuf, String),
+    /// An upload, by the name it goes up as.
+    Upload(String),
+    /// A link to the entry's bytes.
+    Link(FileEntry),
+    /// The entry's bytes, to keep on the device and open.
+    Bytes(FileEntry),
 }
 
 /// The page.
@@ -64,6 +88,8 @@ pub struct Files {
     from: Option<String>,
     /// Set by a file opened from here once it is saved.
     saved: Rc<Cell<bool>>,
+    /// The file to send, and its folder, once Replace is answered.
+    sending: Option<(PathBuf, String)>,
 }
 
 impl Files {
@@ -87,6 +113,7 @@ impl Files {
             places: Vec::new(),
             from: None,
             saved: Rc::default(),
+            sending: None,
         }
     }
 
@@ -107,7 +134,13 @@ impl Files {
             .app
             .borrow()
             .request(method, path, body.as_deref().map(str::as_bytes));
+        self.start(cx, req, request);
+    }
+
+    fn start(&mut self, cx: &mut Cx, req: Req, request: Option<(Addr, Vec<u8>)>) {
         let Some((addr, request)) = request else {
+            // No server to ask: no card for work that never starts.
+            cx.idle();
             return;
         };
         if let Err(e) = self.fetches.start(cx, req.clone(), &addr, request) {
@@ -115,17 +148,17 @@ impl Files {
         }
     }
 
-    fn load(&mut self, cx: &mut Cx) {
-        let dir = if self.path.is_empty() {
-            "."
-        } else {
-            &self.path
-        };
-        let path = format!(
+    fn listing(&self, folder: &str) -> String {
+        let dir = if folder.is_empty() { "." } else { folder };
+        format!(
             "/api/files?path={}&workspace={}",
             encode(dir),
             encode(&self.workspace)
-        );
+        )
+    }
+
+    fn load(&mut self, cx: &mut Cx) {
+        let path = self.listing(&self.path);
         self.send(cx, Req::List, "GET", &path, None);
     }
 
@@ -144,6 +177,15 @@ impl Files {
     }
 
     fn done(&mut self, cx: &mut Cx, req: Req, result: Result<Response, NetError>) {
+        // A link read goes on to the download under the same card.
+        let linked =
+            matches!(&req, Req::Link(_)) && matches!(&result, Ok(r) if r.head.status == 200);
+        if matches!(req, Req::Upload(_) | Req::Link(_) | Req::Bytes(_)) && !linked {
+            cx.idle();
+        }
+        if let Req::Bytes(entry) = &req {
+            return self.fetched(cx, entry, result);
+        }
         if let (Req::Delete(entry), Ok(r)) = (&req, &result)
             && r.head.status == 409
             && let Some(count) = entry_count(&r.body)
@@ -176,6 +218,14 @@ impl Files {
                 cx.toast(&note);
                 self.load(cx);
             }
+            Req::Free(file, folder) => self.free(cx, file, folder, &response.body),
+            Req::Upload(name) => {
+                let note = self.note(k::files::SENT, &name);
+                cx.toast(&note);
+                self.load(cx);
+            }
+            Req::Link(entry) => self.linked(cx, entry, &response.body),
+            Req::Bytes(_) => {}
         }
         cx.redraw();
     }
@@ -185,6 +235,10 @@ impl Files {
             self.rows = Some(Err(self.app.borrow().tr(k::error::UNREADABLE)));
             return;
         };
+        self.show(listing);
+    }
+
+    fn show(&mut self, listing: FileListResponse) {
         self.path = normalise(&listing.path);
         let mut entries = listing.entries;
         self.hidden = entries.len().saturating_sub(KEPT_ROWS);
@@ -215,12 +269,7 @@ impl Files {
         if entry.is_directory {
             self.go(cx, normalise(&entry.path));
         } else if entry.size_bytes > document::OPEN_LIMIT {
-            let size = format_bytes(entry.size_bytes);
-            let why = self.app.borrow().tr_with(
-                k::files::TOO_BIG,
-                darkwire_i18n::args!["size" => size.as_str()],
-            );
-            cx.toast(&why);
+            self.open_app(cx, entry);
         } else {
             cx.push(Document::new(
                 self.app.clone(),
@@ -229,6 +278,220 @@ impl Files {
                 self.saved.clone(),
             ));
         }
+    }
+
+    /// Where the copy of `entry` is kept on the device.
+    fn copy_of(&self, cx: &Cx, entry: &FileEntry) -> PathBuf {
+        let a = self.app.borrow();
+        let root = a
+            .open_dir
+            .clone()
+            .unwrap_or_else(|| cx.data_dir().join("open"));
+        let server = a
+            .server
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        copies::place(&root, &server, &self.workspace, &entry.path, &entry.name)
+    }
+
+    /// A file in the app its type opens with, from a copy on the device.
+    fn open_app(&mut self, cx: &mut Cx, entry: FileEntry) {
+        if entry.size_bytes > MAX_BODY as u64 {
+            let size = format_bytes(entry.size_bytes);
+            let why = self.app.borrow().tr_with(
+                k::files::TOO_BIG,
+                darkwire_i18n::args!["size" => size.as_str()],
+            );
+            return cx.toast(&why);
+        }
+        // The server names the file, and the name becomes a path here.
+        if !fits(&entry.name) {
+            let why = self.note(k::files::UNSAVABLE, &entry.name);
+            return cx.toast_tone(Tone::Warning, &why);
+        }
+        let copy = self.copy_of(cx, &entry);
+        if copies::fresh(&copy, entry.size_bytes, entry.modified_at_ms) {
+            return cx.open_file(&copy);
+        }
+        let body = json!({"path": entry.path, "workspaceId": self.workspace});
+        cx.busy(&self.note(k::files::FETCHING, &entry.name));
+        self.send(
+            cx,
+            Req::Link(entry),
+            "POST",
+            "/api/files/signed-url",
+            Some(&body),
+        );
+    }
+
+    fn linked(&mut self, cx: &mut Cx, entry: FileEntry, body: &[u8]) {
+        // The link goes on the request line as it is, so it must be one.
+        let url = serde_json::from_slice::<SignedUrl>(body)
+            .ok()
+            .map(|link| link.url)
+            .filter(|url| {
+                url.starts_with("/api/media/") && url.bytes().all(|b| b.is_ascii_graphic())
+            });
+        let Some(url) = url else {
+            cx.idle();
+            let why = self.app.borrow().tr(k::error::UNREADABLE);
+            return cx.toast_tone(Tone::Critical, &why);
+        };
+        // The link is the credential: the session stays home.
+        let request = self.app.borrow().request_as(None, "GET", &url, None);
+        self.start(cx, Req::Bytes(entry), request);
+    }
+
+    fn fetched(&mut self, cx: &mut Cx, entry: &FileEntry, result: Result<Response, NetError>) {
+        // A link refused or gone is about the link, never the session, so a
+        // 401 here does not sign out.
+        let bytes = match result {
+            Ok(r) if r.head.status == 200 => r.body,
+            Ok(r) => {
+                let why = self.app.borrow().status_error(&r);
+                return cx.toast_tone(Tone::Critical, &why);
+            }
+            Err(e) => {
+                let why = self.app.borrow().net_error(&e);
+                return cx.toast_tone(Tone::Critical, &why);
+            }
+        };
+        let copy = self.copy_of(cx, entry);
+        if let Some(root) = copy.parent().and_then(Path::parent) {
+            copies::prune(root, copies::KEPT - 1);
+        }
+        match copies::keep(&copy, &bytes, entry.modified_at_ms) {
+            Ok(()) => cx.open_file(&copy),
+            Err(e) => {
+                let why = self.app.borrow().tr_with(
+                    k::files::KEEP_FAILED,
+                    darkwire_i18n::args!["name" => entry.name.as_str(), "reason" => e.to_string()],
+                );
+                cx.toast_tone(Tone::Critical, &why);
+            }
+        }
+    }
+
+    fn upload_path(&self, folder: &str, name: &str) -> String {
+        format!(
+            "/api/files/upload?path={}&workspace={}",
+            encode(&join(folder, name)),
+            encode(&self.workspace)
+        )
+    }
+
+    /// Whether `size` bytes sent as `name` fit in one request.
+    fn sendable(&self, name: &str, size: u64) -> bool {
+        let Ok(size) = usize::try_from(size) else {
+            return false;
+        };
+        let path = self.upload_path(&self.path, name);
+        let head = self.app.borrow().head_len("POST", &path, size, BYTES);
+        head.saturating_add(size) <= SEND_MAX
+    }
+
+    /// A file from the chooser: checked before a byte of it is read, then
+    /// the folder read again to see its name is free.
+    fn choose(&mut self, cx: &mut Cx, file: PathBuf) {
+        let Some(name) = local_name(&file) else {
+            let why = self.app.borrow().tr(k::files::UNSENDABLE);
+            return cx.toast_tone(Tone::Warning, &why);
+        };
+        let size = match fs::metadata(&file) {
+            Ok(m) => m.len(),
+            Err(e) => return self.unread(cx, &name, &e),
+        };
+        if size == 0 {
+            let why = self.note(k::files::EMPTY_FILE, &name);
+            return cx.toast_tone(Tone::Warning, &why);
+        }
+        if !self.sendable(&name, size) {
+            return self.too_big_to_send(cx, size);
+        }
+        let folder = self.path.clone();
+        let path = self.listing(&folder);
+        self.send(cx, Req::Free(file, folder), "GET", &path, None);
+    }
+
+    fn free(&mut self, cx: &mut Cx, file: PathBuf, folder: String, body: &[u8]) {
+        let Ok(listing) = serde_json::from_slice::<FileListResponse>(body) else {
+            let why = self.app.borrow().tr(k::error::UNREADABLE);
+            return cx.toast_tone(Tone::Critical, &why);
+        };
+        let name = local_name(&file).unwrap_or_default();
+        // Every entry, not only the rows kept.
+        let there = listing
+            .entries
+            .iter()
+            .find(|e| e.name == name)
+            .map(|e| e.is_directory);
+        // The user may have gone up a level meanwhile.
+        if folder == self.path {
+            self.show(listing);
+        }
+        match there {
+            Some(true) => {
+                let why = self.note(k::files::FOLDER_THERE, &name);
+                cx.toast_tone(Tone::Warning, &why);
+            }
+            Some(false) => {
+                let dialog = {
+                    let a = self.app.borrow();
+                    Dialog::confirm(
+                        &self.note(k::files::REPLACE_TITLE, &name),
+                        &a.tr(k::files::REPLACE_LINE),
+                    )
+                    .yes(&a.tr(k::files::REPLACE))
+                    .hold()
+                };
+                self.sending = Some((file, folder));
+                cx.ask(REPLACE, dialog);
+            }
+            None => self.send_file(cx, &file, &folder),
+        }
+    }
+
+    fn send_file(&mut self, cx: &mut Cx, file: &Path, folder: &str) {
+        let name = local_name(file).unwrap_or_default();
+        let mut bytes = Vec::new();
+        // A file that grew since it was checked is read one byte past what
+        // can go, and Fetch refuses it.
+        let read =
+            File::open(file).and_then(|f| f.take(SEND_MAX as u64 + 1).read_to_end(&mut bytes));
+        if let Err(e) = read {
+            return self.unread(cx, &name, &e);
+        }
+        if bytes.is_empty() {
+            let why = self.note(k::files::EMPTY_FILE, &name);
+            return cx.toast_tone(Tone::Warning, &why);
+        }
+        let request = self.app.borrow().request_typed(
+            "POST",
+            &self.upload_path(folder, &name),
+            &bytes,
+            BYTES,
+        );
+        drop(bytes);
+        cx.busy(&self.note(k::files::SENDING, &name));
+        self.start(cx, Req::Upload(name), request);
+    }
+
+    fn unread(&self, cx: &mut Cx, name: &str, e: &std::io::Error) {
+        let why = self.app.borrow().tr_with(
+            k::files::READ_LOCAL_FAILED,
+            darkwire_i18n::args!["name" => name, "reason" => e.to_string()],
+        );
+        cx.toast_tone(Tone::Critical, &why);
+    }
+
+    fn too_big_to_send(&self, cx: &mut Cx, size: u64) {
+        let size = format_bytes(size);
+        let why = self.app.borrow().tr_with(
+            k::files::TOO_BIG_TO_SEND,
+            darkwire_i18n::args!["size" => size.as_str()],
+        );
+        cx.toast_tone(Tone::Warning, &why);
     }
 
     fn ask(&mut self, cx: &mut Cx, id: u32) {
@@ -449,6 +712,16 @@ impl Page for Files {
                 .opens()
                 .enabled(picked.is_some()),
         );
+        c.add(
+            Command::action(OPEN_APP, a.tr(k::files::OPEN_APP))
+                .keys("e")
+                .enabled(picked.as_ref().is_some_and(|e| !e.is_directory)),
+        );
+        c.add(
+            Command::action(UPLOAD, a.tr(k::files::UPLOAD))
+                .keys("u")
+                .opens(),
+        );
         c.add(Command::action(REFRESH, a.tr(k::sessions::REFRESH)).keys("g"));
     }
 
@@ -458,11 +731,32 @@ impl Page for Files {
             REFRESH if !self.fetches.pending(&Req::List) => self.load(cx),
             MOVE => self.ask_where(cx),
             NEW_FOLDER | RENAME | DELETE => self.ask(cx, id),
+            // Keys work for 300 ms before the busy card shows.
+            UPLOAD if !self.fetches.any() => {
+                cx.pick(PickSpec::open());
+            }
+            OPEN_APP if !self.fetches.any() => {
+                if let Some(entry) = self.selected() {
+                    self.open_app(cx, entry);
+                }
+            }
             _ => {}
         }
     }
 
+    fn picked(&mut self, _: Choosing, paths: Option<Vec<PathBuf>>, cx: &mut Cx) {
+        if let Some(file) = paths.and_then(|p| p.into_iter().next()) {
+            self.choose(cx, file);
+        }
+    }
+
     fn answer(&mut self, id: u32, answer: Answer, cx: &mut Cx) {
+        if id == REPLACE {
+            if let (Answer::Yes(_), Some((file, folder))) = (&answer, self.sending.take()) {
+                self.send_file(cx, &file, &folder);
+            }
+            return;
+        }
         let target = self.target.take();
         let Answer::Yes(text) = answer else { return };
         let name = text.trim();
@@ -573,6 +867,11 @@ impl Page for Files {
 /// or in place.
 fn fits(name: &str) -> bool {
     !name.is_empty() && !name.contains('/') && name != "." && name != ".."
+}
+
+/// A local file's name, when it is UTF-8 and so can go in a query.
+fn local_name(file: &Path) -> Option<String> {
+    file.file_name().and_then(OsStr::to_str).map(str::to_owned)
 }
 
 /// The listing's spelling of a folder: no `./` before, no `/` after, and the

@@ -10,6 +10,7 @@
 )]
 
 mod app;
+mod copies;
 mod fake;
 mod flows;
 mod icons;
@@ -27,6 +28,7 @@ mod pages_commands;
 mod pages_context;
 mod pages_document;
 mod pages_files;
+mod pages_files_transfer;
 mod pages_jobs;
 mod pages_notifications;
 mod pages_reader;

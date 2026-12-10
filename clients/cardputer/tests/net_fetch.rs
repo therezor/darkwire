@@ -18,6 +18,8 @@ type Answer = Rc<RefCell<Option<Outcome>>>;
 
 struct Probe {
     addr: Addr,
+    /// A body to send, when the request has one.
+    body: Option<Vec<u8>>,
     fetches: Fetches<u8>,
     answer: Answer,
     wakes: Rc<RefCell<u32>>,
@@ -47,7 +49,8 @@ impl Page for Probe {
     fn draw(&self, _: &mut Ui) {}
 
     fn start(&mut self, cx: &mut Cx) {
-        let req = request("GET", "probe", "/api/x", Some("tok"), None);
+        let method = if self.body.is_some() { "POST" } else { "GET" };
+        let req = request(method, "probe", "/api/x", Some("tok"), self.body.as_deref());
         if let Err(e) = self.fetches.start(cx, 0, &self.addr, req) {
             *self.answer.borrow_mut() = Some(Err(format!("{e:?}")));
         }
@@ -69,10 +72,15 @@ impl Page for Probe {
 
 /// Runs a probe against `addr` until it has an answer.
 fn probe(addr: Addr) -> (Outcome, Driver, Rc<RefCell<u32>>) {
+    probe_with(addr, None)
+}
+
+fn probe_with(addr: Addr, body: Option<Vec<u8>>) -> (Outcome, Driver, Rc<RefCell<u32>>) {
     let answer: Answer = Rc::default();
     let wakes = Rc::new(RefCell::new(0));
     let mut d = Driver::new(Probe {
         addr,
+        body,
         fetches: Fetches::default(),
         answer: answer.clone(),
         wakes: wakes.clone(),
@@ -136,10 +144,9 @@ fn a_request_over_a_unix_socket_is_answered_through_the_loop() {
 
 #[test]
 fn a_refused_connect_fails_at_once_and_leaves_nothing_watched() {
-    let addr: SocketAddr = {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap()
-    };
+    // A port freed for the purpose can be taken by a fake starting in
+    // parallel; port 1 needs root to listen on.
+    let addr: SocketAddr = "127.0.0.1:1".parse().unwrap();
     let (result, mut d, wakes) = probe(Addr::Tcp(addr));
     let error = result.unwrap_err();
     assert!(error.contains("ConnectionRefused"), "{error}");
@@ -162,4 +169,15 @@ fn a_server_that_hangs_up_is_a_truncated_answer_and_the_fd_goes_quiet() {
     let before = *wakes.borrow();
     d.pump(200);
     assert_eq!(*wakes.borrow(), before, "a closed fd kept waking the page");
+}
+
+#[test]
+fn a_request_past_what_the_sdk_queues_is_refused_before_it_connects() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let body = vec![b'x'; darkwire_cardputer::net::fetch::SEND_MAX];
+    let (result, _d, _) = probe_with(Addr::Tcp(addr), Some(body));
+    assert_eq!(result.unwrap_err(), "TooLarge");
+    assert!(listener.accept().is_err(), "nothing connected");
 }
