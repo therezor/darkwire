@@ -340,6 +340,9 @@ pub struct App {
     pub background: bool,
     /// The approval page is open.
     pub approval_open: bool,
+    /// Chat or Document takes text now (never both: neither opens over the
+    /// other). An approval waits rather than take the letters as answers.
+    pub typing: bool,
     /// Pages open over the list. Each counts itself in and out.
     pub depth: usize,
     /// A page above the list was refused: each page closes as it comes
@@ -394,6 +397,7 @@ impl App {
             tail_load: Load::Idle,
             background: false,
             approval_open: false,
+            typing: false,
             depth: 0,
             reauth: false,
             reasoning: false,

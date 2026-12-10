@@ -160,6 +160,15 @@ pub struct Chat {
 }
 
 impl Chat {
+    /// Typing on or off, counted in the app, so an approval waits rather
+    /// than take the letters.
+    fn set_typing(&mut self, cx: &mut Cx, on: bool) {
+        if self.typing != on {
+            self.typing = on;
+            crate::pages::typing(&self.app, cx, on);
+        }
+    }
+
     /// The page for the conversation `app` has open.
     pub fn new(app: Shared, title: &str) -> Self {
         Self {
@@ -210,7 +219,7 @@ impl Chat {
             a.send(cx, frame.to_string());
             drop(a);
             self.editor.clear();
-            self.typing = false;
+            self.set_typing(cx, false);
             self.up.set(0);
             return;
         }
@@ -562,7 +571,7 @@ impl Chat {
                     return;
                 }
                 self.editing = Some(entry.seq);
-                self.typing = true;
+                self.set_typing(cx, true);
             }
             Act::Regenerate => {
                 let frame = serde_json::json!({
@@ -1173,7 +1182,11 @@ impl Page for Chat {
     }
 
     fn stop(&mut self, _: &mut Cx) {
-        self.app.borrow_mut().depth -= 1;
+        let mut a = self.app.borrow_mut();
+        a.depth -= 1;
+        if self.typing {
+            a.typing = false;
+        }
     }
 
     fn uncovered(&mut self, cx: &mut Cx) {
@@ -1181,10 +1194,11 @@ impl Page for Chat {
             return;
         }
         self.follow(cx);
-        if let Some(text) = self.fill.borrow_mut().take() {
+        let fill = self.fill.borrow_mut().take();
+        if let Some(text) = fill {
             self.editor.clear();
             self.editor.insert(&text);
-            self.typing = true;
+            self.set_typing(cx, true);
         }
         let acting = self.acting.take();
         if let (Some(i), Some((acts, entry))) = (self.picked.take(), acting)
@@ -1319,7 +1333,7 @@ impl Page for Chat {
     fn command(&mut self, id: u32, _: Step, cx: &mut Cx) {
         match id {
             STOP => self.stop_turn(cx),
-            WRITE => self.typing = true,
+            WRITE => self.set_typing(cx, true),
             REVIEW => {
                 if !self.app.borrow().approval_open {
                     cx.push(Approval::new(self.app.clone()));
@@ -1355,14 +1369,14 @@ impl Page for Chat {
         }
     }
 
-    fn back(&mut self, _: &mut Cx) -> bool {
+    fn back(&mut self, cx: &mut Cx) -> bool {
         if self.editing.take().is_some() {
             self.editor.clear();
-            self.typing = false;
+            self.set_typing(cx, false);
             return false;
         }
         if self.typing {
-            self.typing = false;
+            self.set_typing(cx, false);
             return false;
         }
         true
@@ -1372,7 +1386,7 @@ impl Page for Chat {
         if self.typing {
             let was_empty = self.editor.text().is_empty();
             if self.editor.key(key) == Edited::Ignored && key == Key::Tab {
-                self.typing = false;
+                self.set_typing(cx, false);
             }
             // A slash in an empty composer lists the commands; the slash
             // stays, so Esc leaves it to type one by hand.
@@ -1393,7 +1407,7 @@ impl Page for Chat {
                 self.sel.set(None);
                 self.scroll(cx, -page);
             }
-            Key::Enter | Key::Tab => self.typing = true,
+            Key::Enter | Key::Tab => self.set_typing(cx, true),
             _ => {}
         }
     }

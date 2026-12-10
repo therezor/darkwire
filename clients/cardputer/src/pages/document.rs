@@ -77,6 +77,15 @@ pub struct Document {
 }
 
 impl Document {
+    /// Typing on or off, counted in the app, so an approval waits rather
+    /// than take the letters.
+    fn set_typing(&mut self, cx: &mut Cx, on: bool) {
+        if self.typing != on {
+            self.typing = on;
+            crate::pages::typing(&self.app, cx, on);
+        }
+    }
+
     /// The file `entry` in `workspace`; `saved` is set once it is saved.
     pub fn new(app: Shared, workspace: &str, entry: FileEntry, saved: Rc<Cell<bool>>) -> Self {
         Self {
@@ -123,7 +132,7 @@ impl Document {
     /// Reads the file, dropping any edits: Reload asks first.
     fn load(&mut self, cx: &mut Cx) {
         self.state = None;
-        self.typing = false;
+        self.set_typing(cx, false);
         self.editor.clear();
         self.base = digest("");
         self.refresh();
@@ -319,7 +328,11 @@ impl Page for Document {
     }
 
     fn stop(&mut self, _: &mut Cx) {
-        self.app.borrow_mut().depth -= 1;
+        let mut a = self.app.borrow_mut();
+        a.depth -= 1;
+        if self.typing {
+            a.typing = false;
+        }
     }
 
     fn uncovered(&mut self, cx: &mut Cx) {
@@ -332,7 +345,7 @@ impl Page for Document {
 
     fn back(&mut self, cx: &mut Cx) -> bool {
         if self.typing {
-            self.typing = false;
+            self.set_typing(cx, false);
             cx.redraw();
             return false;
         }
@@ -402,7 +415,7 @@ impl Page for Document {
             return;
         }
         match id {
-            WRITE => self.typing = true,
+            WRITE => self.set_typing(cx, true),
             SAVE => self.save(cx),
             RELOAD => self.reload(cx),
             COPY => self.copy(cx),
@@ -434,7 +447,7 @@ impl Page for Document {
         }
         if !self.typing {
             match key {
-                Key::Enter if self.editable() => self.typing = true,
+                Key::Enter if self.editable() => self.set_typing(cx, true),
                 Key::Up
                 | Key::Down
                 | Key::Left

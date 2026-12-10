@@ -473,3 +473,22 @@ fn a_save_refused_for_the_session_lands_on_login() {
     });
     at_login(&mut d, &app);
 }
+
+#[test]
+fn typing_here_is_counted_for_an_approval_to_wait_behind() {
+    let fake = server(Plan::default());
+    let (mut d, app) = files_at(&fake, 170);
+    d.keys("enter");
+    answered(&fake, &mut d, &read_of("notes.md"));
+    d.keys("enter");
+    assert!(app.borrow().typing);
+    d.keys("esc");
+    assert!(!app.borrow().typing);
+    d.keys("enter");
+    assert!(app.borrow().typing);
+    // Closed while typing: counted out.
+    fake.close(4401);
+    wait(&mut d, &app, "the close", |a| a.status == Status::SignedOut);
+    at_login(&mut d, &app);
+    assert!(!app.borrow().typing);
+}

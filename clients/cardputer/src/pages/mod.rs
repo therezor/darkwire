@@ -86,6 +86,19 @@ pub fn kept_told(app: &Shared, cx: &mut Cx) {
     tell_kept(app, cx);
 }
 
+/// A page starts or stops taking text. An approval that came meanwhile
+/// opens when it stops.
+pub fn typing(app: &Shared, cx: &mut Cx, on: bool) {
+    let waiting = {
+        let mut a = app.borrow_mut();
+        a.typing = on;
+        !on && a.store.prompt.is_some()
+    };
+    if waiting && cx.in_front() {
+        cx.push(approval::Approval::new(app.clone()));
+    }
+}
+
 /// A page above the list was refused: it closes, and each page below
 /// closes in turn as it comes back to the front, down to the list.
 pub fn refused(app: &Shared, cx: &mut Cx) {

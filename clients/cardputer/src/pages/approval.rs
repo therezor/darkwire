@@ -17,6 +17,10 @@ const DENY: u32 = 3;
 const READ: u32 = 4;
 const ALWAYS: u32 = 5;
 
+/// How long a new page takes no answer, so a key meant for what was there
+/// before, or pressed twice, cannot approve a call nobody has read.
+pub const ARM_MS: u64 = 500;
+
 /// What a pick on top of the page was for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Picking {
@@ -35,6 +39,8 @@ pub struct Approval {
     picked: Picked,
     picking: Option<Picking>,
     tick: Option<Timer>,
+    /// Running until the page takes an answer.
+    arming: Option<Timer>,
     view: TextView,
 }
 
@@ -49,6 +55,7 @@ impl Approval {
             picked: Picked::default(),
             picking: None,
             tick: None,
+            arming: None,
             view: TextView::new(),
         }
     }
@@ -188,6 +195,7 @@ impl Page for Approval {
         drop(a);
         self.view.set(text);
         self.tick = Some(cx.after(1000));
+        self.arming = Some(cx.after(ARM_MS));
     }
 
     fn uncovered(&mut self, cx: &mut Cx) {
@@ -271,6 +279,7 @@ impl Page for Approval {
 
     fn command(&mut self, id: u32, _: Step, cx: &mut Cx) {
         match id {
+            ONCE | SESSION | ALWAYS | DENY if self.arming.is_some() => {}
             ONCE => self.reply(cx, true, "once", None),
             SESSION => self.reply(cx, true, "session", None),
             ALWAYS => self.always(cx),
@@ -288,6 +297,9 @@ impl Page for Approval {
         if self.tick == Some(timer) {
             let live = self.live(&self.app.borrow());
             self.tick = live.then(|| cx.after(1000));
+        }
+        if self.arming == Some(timer) {
+            self.arming = None;
         }
     }
 

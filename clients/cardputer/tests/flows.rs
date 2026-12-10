@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use darkwire_cardputer::app::{App, Memory, Shared, Status, Vault};
 use darkwire_cardputer::net::sock::{Addr, Target};
+use darkwire_cardputer::pages::approval::ARM_MS;
 use darkwire_cardputer::pages::context::Context;
 use darkwire_cardputer::pages::run::Run;
 use darkwire_cardputer::pages::sessions::Sessions;
@@ -954,4 +955,101 @@ fn going_behind_with_nothing_running_closes_the_socket_with_a_goodbye() {
         assert!(Instant::now() < until, "{:?}", fake.heard());
         d.pump(10);
     }
+}
+
+/// The approvals the app has sent, once there are `n`.
+fn approvals(fake: &Fake, d: &mut Driver, n: usize) -> Vec<String> {
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let sent: Vec<_> = fake
+            .heard()
+            .into_iter()
+            .filter(|f| f.contains("\"tool.approve\""))
+            .collect();
+        if sent.len() >= n {
+            return sent;
+        }
+        assert!(Instant::now() < until, "{sent:?}");
+        d.pump(10);
+    }
+}
+
+fn approval_request(seq: u64, call: &str) -> String {
+    json!({
+        "type": "tool.approvalRequest", "seq": seq, "turnId": "t", "callId": call,
+        "name": "exec", "args": {"argv": ["ls"]}, "risk": "exec",
+        "expiresAtMs": u64::MAX / 2,
+    })
+    .to_string()
+}
+
+#[test]
+fn a_second_tap_never_answers_the_approval_that_opens_next() {
+    let fake = server();
+    let (mut d, app) = signed_in(&fake);
+    waiting_on_approval(&fake, &mut d, &app);
+    d.keys("o");
+    d.pump(50);
+    assert!(
+        app.borrow().store.prompt.is_some(),
+        "a new page takes no answer"
+    );
+    d.wait(ARM_MS);
+    d.keys("o");
+    approvals(&fake, &mut d, 1);
+    fake.send(&approval_request(3, "c2"));
+    wait(&mut d, &app, "the next approval", |a| a.approval_open);
+    d.keys("o");
+    d.pump(50);
+    assert_eq!(
+        approvals(&fake, &mut d, 1).len(),
+        1,
+        "the tap meant for the first"
+    );
+    d.wait(ARM_MS);
+    d.keys("o");
+    let sent = approvals(&fake, &mut d, 2);
+    assert!(sent[1].contains("\"c2\""), "{sent:?}");
+}
+
+#[test]
+fn an_approval_waits_behind_the_composer_and_opens_when_typing_stops() {
+    let fake = server();
+    let (mut d, app) = signed_in(&fake);
+    d.keys("enter");
+    assert_eq!(d.depth(), 2);
+    d.keys("tab\ntype so");
+    fake.send(&json!({"type": "turn.start", "seq": 1, "sessionKey": "s1", "turnId": "t", "agentId": "a", "model": "m", "provider": "p"}).to_string());
+    fake.send(&approval_request(2, "c"));
+    wait(&mut d, &app, "the request", |a| a.store.prompt.is_some());
+    d.wait(ARM_MS);
+    d.keys("type s");
+    d.pump(50);
+    assert!(
+        !app.borrow().approval_open,
+        "the letters stay the composer's"
+    );
+    assert_eq!(d.depth(), 2);
+    d.keys("esc");
+    wait(&mut d, &app, "the approval", |a| a.approval_open);
+    assert_eq!(d.depth(), 3);
+    assert!(fake.heard().iter().all(|f| !f.contains("\"tool.approve\"")));
+    // Left unanswered, it does not come back as typing starts.
+    d.keys("esc\ntab");
+    d.pump(50);
+    assert_eq!(d.depth(), 2);
+    assert!(app.borrow().typing);
+}
+
+#[test]
+fn a_chat_closed_while_typing_holds_no_approval_back() {
+    let fake = server();
+    let (mut d, app) = signed_in(&fake);
+    d.keys("enter");
+    d.keys("tab\ntype so");
+    assert!(app.borrow().typing);
+    fake.close(4401);
+    wait(&mut d, &app, "the close", |a| a.status == Status::SignedOut);
+    at_login(&mut d, &app);
+    assert!(!app.borrow().typing);
 }

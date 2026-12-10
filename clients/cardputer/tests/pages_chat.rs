@@ -2,7 +2,7 @@
 //! helpers behind its actions.
 
 use darkwire_cardputer::app::{App, Memory, Shared};
-use darkwire_cardputer::pages::approval::{Approval, format_pattern, patterns};
+use darkwire_cardputer::pages::approval::{ARM_MS, Approval, format_pattern, patterns};
 use darkwire_cardputer::pages::call::Call;
 use darkwire_cardputer::pages::chat::{Act, Chat, Move, acts, branch_point, bring};
 use darkwire_cardputer::pages::run;
@@ -167,6 +167,7 @@ fn always_offers_the_narrowest_wildcard_first_and_never_for_a_shell() {
         assert!(!a.store.prompt.as_ref().unwrap().shell);
     }
     let mut d = Driver::sized(Approval::new(app.clone()), 320, 170);
+    d.wait(ARM_MS);
     d.keys("a");
     assert_eq!(d.title(), app.borrow().tr("approval.always"));
     assert_eq!(d.lint(), Vec::<String>::new());

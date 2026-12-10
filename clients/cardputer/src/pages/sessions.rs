@@ -461,7 +461,8 @@ impl Sessions {
                 let (open, name) = {
                     let a = self.app.borrow();
                     (
-                        a.approval_open,
+                        // Behind a page taking text, it waits: Chat says so.
+                        a.approval_open || a.typing,
                         a.store.prompt.as_ref().map(|p| p.name.clone()),
                     )
                 };

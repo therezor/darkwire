@@ -12,6 +12,7 @@ use std::{env, fs, thread};
 
 use darkwire_cardputer::app::{App, CopyDir, Load, Memory, Shared, Status, encode};
 use darkwire_cardputer::net::fetch::SEND_MAX;
+use darkwire_cardputer::pages::approval::ARM_MS;
 use darkwire_cardputer::pages::sessions::Sessions;
 use darkwire_cardputer::store::Item;
 use gh0st_app::testing::Driver;
@@ -425,10 +426,12 @@ fn an_approval_is_answered_on_its_page() {
     let server = Server::start(&bin);
     let (mut d, app) = signed_in(&server, 320, 240);
 
-    d.keys("enter\nenter\ntype run it\nenter");
+    // The approval waits while the composer takes text.
+    d.keys("enter\nenter\ntype run it\nenter\nesc");
     until(&mut d, &app, "the approval", |a| a.approval_open);
     assert_eq!(d.depth(), 3, "the approval opens over the chat");
     assert_eq!(d.lint(), Vec::<String>::new());
+    d.wait(ARM_MS);
     d.keys("5");
     assert_eq!(d.depth(), 2);
     until(&mut d, &app, "the answer after the tool", |a| {
@@ -507,8 +510,9 @@ fn always_saves_the_rule_and_the_call_reads_back_whole() {
     let server = Server::start(&bin);
     let (mut d, app) = signed_in(&server, 320, 170);
 
-    d.keys("enter\nenter\ntype run it\nenter");
+    d.keys("enter\nenter\ntype run it\nenter\nesc");
     until(&mut d, &app, "the approval", |a| a.approval_open);
+    d.wait(ARM_MS);
     // The narrowest wildcard comes first.
     press(&mut d, "a");
     assert_eq!(d.title(), app.borrow().tr("approval.always"));
@@ -528,7 +532,6 @@ fn always_saves_the_rule_and_the_call_reads_back_whole() {
     until(&mut d, &app, "the stored turn", |a| {
         open_chat(a).1 > 0 && !a.store.busy
     });
-    press(&mut d, "esc");
     press(&mut d, "up");
     press(&mut d, "up");
     press(&mut d, "enter");

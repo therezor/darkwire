@@ -3,7 +3,7 @@
 use std::net::TcpListener;
 
 use darkwire_cardputer::app::{App, Memory, Shared, Status};
-use darkwire_cardputer::pages::approval::Approval;
+use darkwire_cardputer::pages::approval::{ARM_MS, Approval};
 use darkwire_cardputer::pages::chat::Chat;
 use darkwire_cardputer::pages::sessions::Sessions;
 use gh0st_app::testing::Driver;
@@ -130,8 +130,12 @@ fn x_scrolls_the_approval_and_never_denies() {
     let app = waiting();
     let mut d = Driver::sized(Approval::new(app.clone()), 320, 170);
     assert_eq!(d.lint(), Vec::<String>::new());
-    d.keys("x\nx\nf");
-    assert!(app.borrow().store.prompt.is_some());
+    d.keys("x\nx\nf\no");
+    assert!(
+        app.borrow().store.prompt.is_some(),
+        "not yet: the page is new"
+    );
+    d.wait(ARM_MS);
     d.keys("o");
     assert!(app.borrow().store.prompt.is_none(), "o approves once");
 }
