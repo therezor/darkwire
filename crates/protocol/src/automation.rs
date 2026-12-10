@@ -46,11 +46,14 @@ literal! {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Validate)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[garde(allow_unvalidated)]
+#[schemars(extend("x-darkwire-label" = "automation.kindAt"))]
 pub struct AtSchedule {
     /// Always `at`.
+    #[schemars(extend("x-darkwire-label" = "automation.scheduleKind"))]
     pub kind: AtKind,
     /// When.
     #[garde(range(max = MAX_SAFE_INTEGER))]
+    #[schemars(extend("x-darkwire-label" = "automation.atLabel", "x-darkwire-help" = "automation.atHint", "x-darkwire-instant" = true))]
     pub at_ms: u64,
 }
 
@@ -58,12 +61,15 @@ pub struct AtSchedule {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Validate)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[garde(allow_unvalidated)]
+#[schemars(extend("x-darkwire-label" = "automation.kindEvery"))]
 pub struct EverySchedule {
     /// Always `every`.
+    #[schemars(extend("x-darkwire-label" = "automation.scheduleKind"))]
     pub kind: EveryKind,
     /// The interval. Zero would spin the timer, so it is refused.
     #[garde(range(min = 1, max = MAX_SAFE_INTEGER))]
     #[schemars(transform = positive)]
+    #[schemars(extend("x-darkwire-label" = "automation.everyLabel", "x-darkwire-help" = "automation.everyHint", "x-darkwire-scale" = 60000))]
     pub every_ms: u64,
 }
 
@@ -77,11 +83,14 @@ pub struct EverySchedule {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Validate)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[garde(allow_unvalidated)]
+#[schemars(extend("x-darkwire-label" = "automation.kindCron"))]
 pub struct CronSchedule {
     /// Always `cron`.
+    #[schemars(extend("x-darkwire-label" = "automation.scheduleKind"))]
     pub kind: CronKind,
     /// The cron expression.
     #[garde(length(utf16, min = 1))]
+    #[schemars(extend("x-darkwire-label" = "automation.cronLabel", "x-darkwire-help" = "automation.cronHint"))]
     pub expr: String,
 }
 
@@ -153,33 +162,42 @@ literal! {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Validate)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[garde(allow_unvalidated)]
+#[schemars(extend("x-darkwire-label" = "automation.kindScheduled"))]
 pub struct ScheduledPayload {
     /// Whether to send the result anywhere.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "automation.deliverLabel", "x-darkwire-help" = "automation.deliverHint"))]
     pub deliver: bool,
     /// Channel id, e.g. `telegram`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-darkwire-label" = "automation.channelLabel", "x-darkwire-help" = "automation.channelHint"))]
     pub channel: Option<String>,
     /// Channel-specific destination.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-darkwire-label" = "automation.toLabel", "x-darkwire-help" = "automation.toHint"))]
     pub to: Option<String>,
     /// Overrides the isolated per-run session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-darkwire-label" = "automation.sessionKeyLabel", "x-darkwire-help" = "automation.sessionKeyHint"))]
     pub session_key: Option<String>,
     /// The workspace a run's session is created in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[garde(length(utf16, min = 1))]
+    #[schemars(extend("x-darkwire-label" = "automation.workspaceLabel", "x-darkwire-help" = "automation.workspaceHint", "x-darkwire-options" = "workspaces"))]
     pub workspace_id: Option<String>,
     /// The agent to run as.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-darkwire-label" = "automation.agentLabel", "x-darkwire-help" = "automation.agentHint", "x-darkwire-options" = "agents"))]
     pub agent_id: Option<String>,
     /// Additional channel id → address fan-out.
     #[serde(default)]
     pub targets: IndexMap<String, String>,
     /// Always `scheduled`.
+    #[schemars(extend("x-darkwire-label" = "automation.payloadKind"))]
     pub kind: ScheduledKind,
     /// What to send the agent.
     #[garde(length(utf16, min = 1))]
+    #[schemars(extend("x-darkwire-label" = "automation.messageLabel", "x-darkwire-help" = "automation.messageHint", "x-darkwire-multiline" = true))]
     pub message: String,
 }
 
@@ -191,37 +209,47 @@ pub struct ScheduledPayload {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Validate)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[garde(allow_unvalidated)]
+#[schemars(extend("x-darkwire-label" = "automation.kindHeartbeat"))]
 pub struct HeartbeatPayload {
     /// Whether to send the result anywhere.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "automation.deliverLabel", "x-darkwire-help" = "automation.deliverHint"))]
     pub deliver: bool,
     /// Channel id, e.g. `telegram`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-darkwire-label" = "automation.channelLabel", "x-darkwire-help" = "automation.channelHint"))]
     pub channel: Option<String>,
     /// Channel-specific destination.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-darkwire-label" = "automation.toLabel", "x-darkwire-help" = "automation.toHint"))]
     pub to: Option<String>,
     /// Overrides the isolated per-run session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-darkwire-label" = "automation.sessionKeyLabel", "x-darkwire-help" = "automation.sessionKeyHint"))]
     pub session_key: Option<String>,
     /// The workspace a run's session is created in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[garde(length(utf16, min = 1))]
+    #[schemars(extend("x-darkwire-label" = "automation.workspaceLabel", "x-darkwire-help" = "automation.workspaceHint", "x-darkwire-options" = "workspaces"))]
     pub workspace_id: Option<String>,
     /// The agent to run as.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-darkwire-label" = "automation.agentLabel", "x-darkwire-help" = "automation.agentHint", "x-darkwire-options" = "agents"))]
     pub agent_id: Option<String>,
     /// Additional channel id → address fan-out.
     #[serde(default)]
     pub targets: IndexMap<String, String>,
     /// Always `heartbeat`.
+    #[schemars(extend("x-darkwire-label" = "automation.payloadKind"))]
     pub kind: HeartbeatKind,
     /// Path relative to the workspace.
     #[serde(default = "default_heartbeat_file")]
     #[garde(length(utf16, min = 1))]
+    #[schemars(extend("x-darkwire-label" = "automation.fileLabel", "x-darkwire-help" = "automation.fileHint"))]
     pub file: String,
     /// The model that decides. Absent means the agent's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-darkwire-label" = "automation.modelLabel", "x-darkwire-help" = "automation.modelHint", "x-darkwire-options" = "models"))]
     pub model: Option<String>,
 }
 
@@ -392,18 +420,23 @@ pub struct AutomationRun {
 pub struct CreateAutomationJob {
     /// What to call it.
     #[garde(length(utf16, min = 1))]
+    #[schemars(extend("x-darkwire-label" = "automation.nameLabel"))]
     pub name: String,
     /// When it fires.
     #[garde(dive)]
+    #[schemars(extend("x-darkwire-label" = "automation.scheduleTitle"))]
     pub schedule: AutomationSchedule,
     /// What it does.
     #[garde(dive)]
+    #[schemars(extend("x-darkwire-label" = "automation.payloadTitle"))]
     pub payload: AutomationPayload,
     /// Whether it is scheduled at all.
     #[serde(default = "crate::json::yes")]
+    #[schemars(extend("x-darkwire-label" = "automation.enabledLabel", "x-darkwire-help" = "automation.enabledHint"))]
     pub enabled: bool,
     /// Self-destruct after firing.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "automation.deleteAfterRun", "x-darkwire-help" = "automation.deleteAfterRunHint"))]
     pub delete_after_run: bool,
 }
 

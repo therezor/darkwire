@@ -767,7 +767,40 @@ async fn the_schema_reads_a_job_and_an_environment_too() {
     let uri = "/api/settings/schema?of=automationJob";
     let (status, job) = send(&test, Method::GET, uri, None).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(job["schema"]["properties"]["schedule"].is_object());
+    let fields = &job["schema"]["properties"];
+    // A union's members carry their tag's word, and the fields a form needs.
+    let schedules = fields["schedule"]["anyOf"].as_array().unwrap();
+    let words: Vec<&Value> = schedules.iter().map(|m| &m["x-darkwire-label"]).collect();
+    assert_eq!(
+        words,
+        [
+            "automation.kindAt",
+            "automation.kindEvery",
+            "automation.kindCron"
+        ]
+    );
+    assert_eq!(
+        schedules[0]["properties"]["atMs"]["x-darkwire-instant"],
+        true
+    );
+    assert_eq!(
+        schedules[1]["properties"]["everyMs"]["x-darkwire-scale"],
+        60000
+    );
+    let payloads = fields["payload"]["anyOf"].as_array().unwrap();
+    for member in payloads {
+        let own = &member["properties"];
+        assert_eq!(own["workspaceId"]["x-darkwire-options"], "workspaces");
+        assert_eq!(own["agentId"]["x-darkwire-options"], "agents");
+    }
+    assert_eq!(
+        payloads[0]["properties"]["message"]["x-darkwire-multiline"],
+        true
+    );
+    assert_eq!(
+        payloads[1]["properties"]["model"]["x-darkwire-options"],
+        "models"
+    );
     let uri = "/api/settings/schema?of=environment";
     let (status, environment) = send(&test, Method::GET, uri, None).await;
     assert_eq!(status, StatusCode::OK);
