@@ -10,6 +10,7 @@ pub mod commands;
 pub mod connect;
 pub mod context;
 pub mod detail;
+pub mod document;
 pub mod files;
 pub mod info;
 pub mod jobs;

@@ -25,6 +25,7 @@ mod pages_automation;
 mod pages_chat;
 mod pages_commands;
 mod pages_context;
+mod pages_document;
 mod pages_files;
 mod pages_jobs;
 mod pages_notifications;

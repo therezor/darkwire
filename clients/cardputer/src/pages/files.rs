@@ -1,11 +1,14 @@
 //! Files: the chosen workspace's tree, one folder at a time. Esc goes up a
-//! level, and the page closes from the top.
+//! level, and the page closes from the top. Enter opens a text file.
 //!
 //! The listing is not paged, so a folder keeps its first rows only and says
 //! how many it left out.
 
 use darkwire_i18n::device_keys as k;
 use darkwire_i18n::format_bytes;
+use std::cell::Cell;
+use std::rc::Rc;
+
 use darkwire_protocol::rest::{FileEntry, FileListResponse};
 use gh0st_app::prelude::*;
 use serde_json::{Value, json};
@@ -13,6 +16,7 @@ use serde_json::{Value, json};
 use crate::app::{Failure, Shared, encode};
 use crate::net::fetch::{Fetches, NetError};
 use crate::net::http::Response;
+use crate::pages::document::{self, Document};
 use crate::pages::pick::{Choice, Pick, Picked};
 use crate::pages::{failed, status_word, unwinding};
 
@@ -58,6 +62,8 @@ pub struct Files {
     places: Vec<String>,
     /// The folder Esc came up from, selected once its parent is read.
     from: Option<String>,
+    /// Set by a file opened from here once it is saved.
+    saved: Rc<Cell<bool>>,
 }
 
 impl Files {
@@ -80,6 +86,7 @@ impl Files {
             picked: Picked::default(),
             places: Vec::new(),
             from: None,
+            saved: Rc::default(),
         }
     }
 
@@ -199,13 +206,28 @@ impl Files {
             .tr_with(key, darkwire_i18n::args!["name" => name])
     }
 
-    /// Enter: into a folder.
+    /// Enter: into a folder, or a text file open.
     fn open(&mut self, cx: &mut Cx) {
         if self.fetches.any() {
             return;
         }
-        if let Some(entry) = self.selected().filter(|e| e.is_directory) {
+        let Some(entry) = self.selected() else { return };
+        if entry.is_directory {
             self.go(cx, normalise(&entry.path));
+        } else if entry.size_bytes > document::OPEN_LIMIT {
+            let size = format_bytes(entry.size_bytes);
+            let why = self.app.borrow().tr_with(
+                k::files::TOO_BIG,
+                darkwire_i18n::args!["size" => size.as_str()],
+            );
+            cx.toast(&why);
+        } else {
+            cx.push(Document::new(
+                self.app.clone(),
+                &self.workspace,
+                entry,
+                self.saved.clone(),
+            ));
         }
     }
 
@@ -375,6 +397,9 @@ impl Page for Files {
         if let Some(i) = self.picked.take() {
             self.move_to(cx, i);
         }
+        if self.saved.take() {
+            self.load(cx);
+        }
     }
 
     fn back(&mut self, cx: &mut Cx) -> bool {
@@ -397,7 +422,7 @@ impl Page for Files {
         c.add(
             Command::action(OPEN, a.tr(k::chat::OPEN))
                 .keys("enter")
-                .enabled(picked.as_ref().is_some_and(|e| e.is_directory)),
+                .enabled(picked.is_some()),
         );
         c.add(
             Command::action(NEW_FOLDER, a.tr(k::files::NEW_FOLDER))
@@ -505,11 +530,7 @@ impl Page for Files {
         let entries = match &self.rows {
             None => return ui.notice("folder", None, &a.tr(k::files::LOADING), "", &[]),
             Some(Err(why)) => {
-                let text = a.tr_with(
-                    k::files::FAILED,
-                    darkwire_i18n::args!["reason" => why.as_str()],
-                );
-                return ui.notice("triangle-alert", None, &text, "", &[]);
+                return ui.notice("triangle-alert", None, &a.tr(k::files::FAILED), why, &[]);
             }
             Some(Ok(entries)) if entries.is_empty() => {
                 return ui.notice("folder", None, &a.tr(k::files::EMPTY), "", &[]);

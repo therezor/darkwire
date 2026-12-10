@@ -6,7 +6,7 @@ use std::ops::Range;
 use gh0st_app::gfx::{Font, Rect};
 use gh0st_app::{Key, Ui};
 
-use crate::render::wrap::wrap;
+use crate::render::wrap::{self, wrap};
 
 /// The view.
 #[derive(Debug, Default)]
@@ -77,7 +77,8 @@ impl TextView {
         let canvas = ui.canvas();
         for (i, range) in wrapped.1.iter().skip(first).take(visible).enumerate() {
             let y = area.y + i32::try_from(i).unwrap_or(0) * line_h + baseline;
-            font.draw(
+            wrap::draw(
+                font,
                 canvas,
                 area.x + theme.m.margin,
                 y,

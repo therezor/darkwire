@@ -1251,3 +1251,87 @@ fn files_go_into_an_odd_folder_change_it_and_delete_it_whole() {
     d.keys("esc");
     assert_eq!(d.depth(), 1, "Esc at the root closes Files");
 }
+
+/// The server's copy of a file in the default workspace.
+fn content_of(server: &Server, token: &str, path: &str) -> String {
+    let (status, body) = get(
+        server.port,
+        token,
+        &format!("/api/files/text?path={}&workspace=default", encode(path)),
+    );
+    assert_eq!(status, 200, "{body}");
+    let file: Value = serde_json::from_str(&body).unwrap();
+    file["content"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn a_file_saves_byte_for_byte_and_a_change_on_disk_is_not_overwritten() {
+    const CRLF: &str = "a\tb\r\nc \u{fc}\r\nd";
+    let Some(bin) = bin() else {
+        eprintln!("skipped: no darkwire binary; set DARKWIRE_BIN or build the release");
+        return;
+    };
+    let server = Server::start(&bin);
+    let (mut d, app) = signed_in(&server, 320, 170);
+    let token = app.borrow().token.clone().unwrap();
+    let put = |content: &str| {
+        let (status, body) = send(
+            server.port,
+            &token,
+            "PUT",
+            "/api/files/text",
+            &json!({"path": "doc.txt", "content": content}),
+        );
+        assert_eq!(status, 200, "{body}");
+    };
+    put(CRLF);
+    let row = names(&server, &token, "")
+        .iter()
+        .position(|n| n == "doc.txt")
+        .unwrap();
+
+    shown(&mut d, "o");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while d.title() != "doc.txt" {
+        assert!(Instant::now() < deadline, "{}", d.title());
+        if d.depth() == 2 && d.title() == app.borrow().tr("files.title") {
+            d.keys(&format!("{}enter", "down\n".repeat(row)));
+        }
+        d.pump(100);
+    }
+    // Read once Copy all gives the file.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        d.clear_clipboard();
+        d.keys("y");
+        if d.clipboard() == Some(CRLF.as_bytes()) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{:?}", d.clipboard());
+        d.pump(100);
+    }
+
+    d.keys("enter\ntype x\nctrl+s");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while content_of(&server, &token, "doc.txt") != format!("x{CRLF}") {
+        assert!(Instant::now() < deadline);
+        d.pump(50);
+    }
+
+    // Changed on disk: the next save is refused and the change stays.
+    thread::sleep(Duration::from_millis(20));
+    put("theirs");
+    d.pump(300);
+    d.keys("type y\nctrl+s");
+    let conflict = app.borrow().tr("files.conflict");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while d.toast() != Some(conflict.as_str()) {
+        assert!(Instant::now() < deadline, "{:?}", d.toast());
+        d.pump(50);
+    }
+    assert_eq!(content_of(&server, &token, "doc.txt"), "theirs");
+
+    d.keys("esc\nesc");
+    hold_yes(&mut d);
+    assert_eq!(d.depth(), 2, "discarded, back on Files");
+}

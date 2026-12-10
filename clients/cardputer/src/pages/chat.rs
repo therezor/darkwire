@@ -26,7 +26,7 @@ use crate::pages::tasks::Tasks;
 use crate::pages::workspaces::Workspaces;
 use crate::pages::{failed, status_word, unwinding};
 use crate::render::markdown::{Style, paragraphs};
-use crate::render::wrap::wrap;
+use crate::render::wrap::{self, wrap};
 use crate::store::{self, Entry, Item, Pending, Transcript};
 use crate::widgets::editor::{Edited, Editor};
 
@@ -1146,7 +1146,14 @@ fn pending_lines(a: &App, theme: &Theme, p: &Pending, width: i32) -> Vec<Line> {
 fn draw_line(canvas: &mut Canvas, theme: &Theme, x: i32, y: i32, line: &Line) {
     let f = font(theme, line.face);
     let baseline = i32::midpoint(theme.m.line_h, f.cap());
-    f.draw(canvas, x, y + baseline, &line.text, color(theme, line.ink));
+    wrap::draw(
+        f,
+        canvas,
+        x,
+        y + baseline,
+        &line.text,
+        color(theme, line.ink),
+    );
 }
 
 impl Page for Chat {
@@ -1406,6 +1413,7 @@ impl Page for Chat {
     fn low_memory(&mut self, _: u8, _: &mut Cx) {
         let mut cache = self.cache.borrow_mut();
         cache.lines = HashMap::new();
+        self.editor.forget();
     }
 
     fn draw(&self, ui: &mut Ui) {

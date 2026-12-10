@@ -128,19 +128,19 @@ fn files(fake: &Fake) -> (Driver, Shared) {
     files_at(fake, 170)
 }
 
-fn files_at(fake: &Fake, h: i32) -> (Driver, Shared) {
+pub(crate) fn files_at(fake: &Fake, h: i32) -> (Driver, Shared) {
     let (mut d, app) = signed_in_at(fake, h);
     shown(&mut d, "o");
     answered(fake, &mut d, ROOT);
     (d, app)
 }
 
-fn count(fake: &Fake, line: &str) -> usize {
+pub(crate) fn count(fake: &Fake, line: &str) -> usize {
     fake.requests().iter().filter(|r| *r == line).count()
 }
 
 /// Pumps until `line` has been answered `n` times.
-fn answered_times(fake: &Fake, d: &mut Driver, line: &str, n: usize) {
+pub(crate) fn answered_times(fake: &Fake, d: &mut Driver, line: &str, n: usize) {
     let until = Instant::now() + Duration::from_secs(10);
     while fake.answered(line) < n {
         assert!(Instant::now() < until, "{line}: {:?}", fake.requests());
@@ -150,13 +150,13 @@ fn answered_times(fake: &Fake, d: &mut Driver, line: &str, n: usize) {
 }
 
 /// Holds a dialog's red chip on 7 long enough to say yes.
-fn hold_yes(d: &mut Driver) {
+pub(crate) fn hold_yes(d: &mut Driver) {
     d.keys("down 7");
     d.wait(800);
     d.keys("up 7");
 }
 
-fn dialog_title(d: &Driver) -> Option<String> {
+pub(crate) fn dialog_title(d: &Driver) -> Option<String> {
     d.dialog().map(|(title, _)| title.to_owned())
 }
 

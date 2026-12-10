@@ -16,7 +16,7 @@ use crate::app::{Failure, Shared, encode};
 use crate::net::fetch::{Fetches, NetError};
 use crate::net::http::Response;
 use crate::pages::{failed, status_word, unwinding};
-use crate::render::wrap::wrap;
+use crate::render::wrap::{self, wrap};
 
 /// Characters read at a time, in UTF-16 units as the server counts them.
 pub const SLICE: u64 = 8 * 1024;
@@ -413,10 +413,8 @@ impl Page for Reader {
         for (i, (chunk, range)) in lines.1.iter().skip(first).take(visible).enumerate() {
             let y = area.y + i32::try_from(i).unwrap_or(0) * line_h + baseline;
             let text = self.window.text(*chunk)[range.clone()].trim_end_matches('\n');
-            theme
-                .f
-                .mono
-                .draw(canvas, area.x + theme.m.margin, y, text, theme.c.fg);
+            let x = area.x + theme.m.margin;
+            wrap::draw(theme.f.mono, canvas, x, y, text, theme.c.fg);
         }
         // Where the top line sits in the whole string, not in what is held.
         let at = lines.1.get(first).map_or(0, |(chunk, range)| {

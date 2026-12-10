@@ -166,6 +166,8 @@ pub struct Words {
     pub send: &'static str,
     /// Hint: stop writing.
     pub close: &'static str,
+    /// Chip: save a file.
+    pub save: &'static str,
     /// Top bar: how full the context is, by whole percent from 0 to 100.
     pub percent: Vec<&'static str>,
     /// Top bar: a window holding something, but under one percent of it.
@@ -193,6 +195,7 @@ impl Words {
             deny: word(k::approval::DENY),
             send: word(k::chat::SEND),
             close: word(k::chat::CLOSE),
+            save: word(k::files::SAVE),
             percent: (0..=100_i64)
                 .map(|n| -> &'static str {
                     Box::leak(

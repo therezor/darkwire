@@ -321,7 +321,7 @@
   "files": {
     "title": "Files",
     "loading": "Loading files…",
-    "failed": "Couldn't load files: {{reason}}",
+    "failed": "Couldn't load files",
     "empty": "This folder is empty.",
     "more_one": "{{count}} more not shown",
     "more_other": "{{count}} more not shown",
@@ -341,7 +341,22 @@
     "fullTitle": "{{name}} is not empty",
     "fullLine_one": "Its {{count}} item goes too, with anything inside it. There is no undo.",
     "fullLine_other": "Its {{count}} items go too, with anything inside them. There is no undo.",
-    "deleted": "Deleted {{name}}"
+    "deleted": "Deleted {{name}}",
+    "tooBig": "{{size}} is too big to open here",
+    "reading": "Reading {{name}}…",
+    "readFailed": "Couldn't open {{name}}",
+    "edit": "Edit",
+    "save": "Save",
+    "saved": "Saved {{name}}, {{size}}",
+    "conflict": "Changed on disk since it was read",
+    "notUtf8": "Read only: not plain UTF-8",
+    "reload": "Reload",
+    "copy": "Copy all",
+    "copied": "Copied {{name}}",
+    "discardTitle": "Discard your edits?",
+    "discardLine": "They are not saved anywhere.",
+    "discard": "discard",
+    "full": "{{size}} is as long as a file gets here"
   },
   "notifications": {
     "title": "Notifications",
