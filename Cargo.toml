@@ -111,10 +111,10 @@ htmd = "=0.7.0"
 encoding_rs = "=0.8.44"
 
 # time and text
-# Instants, zones and the host's IANA zone name. `tzdb-bundle-always` compiles
-# the zone database in as a fallback: jiff reads the system's copy first, and a
-# slim container image ships none.
-jiff = { version = "=1.1.1", features = ["tzdb-bundle-always"] }
+# Instants, zones and the host's IANA zone name. jiff reads the system's zone
+# database; `darkwire-i18n`'s default `bundled-zones` compiles a copy in as a
+# fallback, since a slim container image ships none.
+jiff = "=1.1.1"
 icu_plurals = "=2.4.0"
 icu_locale_core = "=2.4.0"
 regex = "=1.13.2"

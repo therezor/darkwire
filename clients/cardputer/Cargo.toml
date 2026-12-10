@@ -23,7 +23,8 @@ path = "tests/main.rs"
 [dependencies]
 gh0st-app = { git = "https://github.com/therezor/CardPuterZeroOS", branch = "sdk-v1" }
 darkwire-protocol = { path = "../../crates/protocol" }
-darkwire-i18n = { path = "../../crates/i18n" }
+# The zones come from the device's own database.
+darkwire-i18n = { path = "../../crates/i18n", default-features = false }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -14,6 +14,12 @@ autotests = false
 [lints]
 workspace = true
 
+# The zone database compiled in, for a host without one. The device reads its
+# system's copy and leaves this off: the copy is 450 KB of its binary.
+[features]
+default = ["bundled-zones"]
+bundled-zones = ["jiff/tzdb-bundle-always"]
+
 [dependencies]
 jiff = { workspace = true }
 icu_locale_core = { workspace = true }
