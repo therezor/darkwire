@@ -2,24 +2,32 @@
 //! the rest open over it.
 
 pub mod approval;
+pub mod automation;
 pub mod call;
 pub mod chat;
 pub mod commands;
 pub mod connect;
 pub mod context;
+pub mod detail;
 pub mod info;
 pub mod jobs;
 pub mod login;
+pub mod notifications;
 pub mod pick;
 pub mod reader;
 pub mod run;
+pub mod runs;
 pub mod sessions;
 pub mod tasks;
 pub mod workspaces;
 
+use darkwire_i18n::device_keys as k;
+use darkwire_protocol::rest::SessionSummary;
 use gh0st_app::{Cx, Tone};
 
-use crate::app::{App, Failure, Shared, Status};
+use crate::app::{App, Failure, Shared, Status, encode};
+use crate::net::fetch::{Fetches, NetError};
+use crate::net::http::Response;
 
 /// A page above the list was refused: it closes, and each page below
 /// closes in turn as it comes back to the front, down to the list.
@@ -31,10 +39,13 @@ pub fn refused(app: &Shared, cx: &mut Cx) {
     cx.back();
 }
 
-/// For `uncovered` on a page above the list: closes it while a refusal
-/// unwinds the pages. True when it closed.
+/// For `uncovered` on a page above the list: closes it while a refusal, or
+/// a chat to open, unwinds the pages. True when it closed.
 pub fn unwinding(app: &Shared, cx: &mut Cx) -> bool {
-    let closing = app.borrow().reauth;
+    let closing = {
+        let a = app.borrow();
+        a.reauth || a.opening.is_some()
+    };
     if closing {
         cx.back();
     }
@@ -59,5 +70,44 @@ pub fn status_word(app: &App) -> Option<(&'static str, Tone)> {
         Status::Offline(_) | Status::LookupFailed => Some((w.offline, Tone::Warning)),
         Status::NoServer => Some((w.no_server, Tone::Warning)),
         Status::SignedOut => Some((w.signed_out, Tone::Warning)),
+    }
+}
+
+/// Reads the row of the chat a notification or a run names, to open it.
+pub fn ask_open<K: PartialEq>(
+    app: &Shared,
+    fetches: &mut Fetches<K>,
+    cx: &mut Cx,
+    req: K,
+    key: &str,
+) {
+    let path = format!("/api/sessions/{}", encode(key));
+    let Some((addr, request)) = app.borrow().request("GET", &path, None) else {
+        return;
+    };
+    if let Err(e) = fetches.start(cx, req, &addr, request) {
+        opened(app, cx, Err(e));
+    }
+}
+
+/// The answer to [`ask_open`]. A chat that is gone says so, rather than
+/// opening empty under a key the next message would make again.
+pub fn opened(app: &Shared, cx: &mut Cx, result: Result<Response, NetError>) {
+    if matches!(&result, Ok(r) if r.head.status == 404) {
+        let gone = app.borrow().tr(k::notifications::GONE);
+        cx.toast_tone(Tone::Warning, &gone);
+        return;
+    }
+    let answer = app.borrow().answer(result);
+    match answer.map(|r| serde_json::from_slice::<SessionSummary>(&r.body)) {
+        Ok(Ok(summary)) => {
+            app.borrow_mut().opening = Some(summary);
+            cx.back();
+        }
+        Ok(Err(_)) => {
+            let why = app.borrow().tr(k::error::UNREADABLE);
+            cx.toast_tone(Tone::Critical, &why);
+        }
+        Err(failure) => failed(app, cx, failure),
     }
 }

@@ -9,8 +9,8 @@ use std::net::SocketAddr;
 use darkwire_i18n::device_keys as k;
 use darkwire_protocol::DEFAULT_WORKSPACE_ID;
 use darkwire_protocol::rest::{
-    ContextResponse, SessionListResponse, SessionMessagesResponse, SessionSummary, TasksResponse,
-    WorkspaceListResponse,
+    ContextResponse, NotificationListResponse, SessionListResponse, SessionMessagesResponse,
+    SessionSummary, TasksResponse, WorkspaceListResponse,
 };
 use darkwire_protocol::ws::ServerMessage;
 use gh0st_app::prelude::*;
@@ -22,9 +22,11 @@ use crate::net::http::Response;
 use crate::net::link::{Event, Link, Masks};
 use crate::net::sock::{Addr, Target};
 use crate::pages::approval::Approval;
+use crate::pages::automation::Automation;
 use crate::pages::chat::Chat;
 use crate::pages::connect::Connect;
 use crate::pages::login::Login;
+use crate::pages::notifications::{self, Notifications};
 use crate::pages::status_word;
 use crate::pages::workspaces::Workspaces;
 use crate::store::Effect;
@@ -39,6 +41,8 @@ const MORE: u32 = 7;
 const SIGNED_OUT: u32 = 8;
 const FIND: u32 = 9;
 const WORKSPACES: u32 = 10;
+const NOTIFICATIONS: u32 = 11;
+const AUTOMATION: u32 = 12;
 
 /// A read this page started.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +61,8 @@ enum Req {
     Find(String, Option<String>),
     /// Whether the workspace new chats start in is still there.
     Workspaces,
+    /// How many notifications are unread.
+    Unread,
 }
 
 /// The first page.
@@ -78,6 +84,8 @@ pub struct Sessions {
     /// A search, while one is up. The app's own list stays whole: other
     /// pages read titles from it.
     search: Option<Search>,
+    /// The unread count, as the top bar says it.
+    bell: String,
 }
 
 /// A search of the chat titles.
@@ -112,7 +120,24 @@ impl Sessions {
             rewound: None,
             target: None,
             search: None,
+            bell: String::new(),
         }
+    }
+
+    /// Reads the unread count when it is not known. `again` asks anew even
+    /// with a read out, as a frame may have come after the server counted.
+    fn count_unread(&mut self, cx: &mut Cx, again: bool) {
+        let wanted = {
+            let a = self.app.borrow();
+            a.token.is_some() && a.unread.is_none()
+        };
+        if wanted && (again || !self.fetches.pending(&Req::Unread)) {
+            self.start_fetch(cx, Req::Unread, "GET", "/api/notifications?limit=1", None);
+        }
+    }
+
+    fn ring(&mut self) {
+        self.bell = notifications::bell(&self.app.borrow());
     }
 
     /// The chats on screen: the search's, while one is up.
@@ -313,6 +338,7 @@ impl Sessions {
             a.forget_sign_in(cx);
             a.depth
         };
+        self.ring();
         // Login opens over the list, so closing it lands where the dial is.
         for _ in 0..above {
             cx.back();
@@ -455,7 +481,11 @@ impl Sessions {
                 self.fetch_tail(cx);
             }
             Effect::Toast(text) => cx.toast_tone(Tone::Critical, &text),
-            Effect::Notify(title, body) => cx.post("notification", &title, &body),
+            Effect::Notify(title, body) => {
+                cx.post("notification", &title, &body);
+                self.app.borrow_mut().unread = None;
+                self.count_unread(cx, true);
+            }
         }
     }
 
@@ -588,6 +618,9 @@ impl Sessions {
                             self.start_fetch(cx, Req::Workspaces, "GET", "/api/workspaces", None);
                             a = self.app.borrow_mut();
                         }
+                        drop(a);
+                        self.count_unread(cx, false);
+                        a = self.app.borrow_mut();
                     }
                     Err(_) => a.sessions_load = Load::Failed(a.tr(k::error::UNREADABLE)),
                 }
@@ -624,6 +657,12 @@ impl Sessions {
                 drop(a);
                 self.found(cx, &query, cursor.is_some(), &response.body);
                 return;
+            }
+            Req::Unread => {
+                a.unread = serde_json::from_slice::<NotificationListResponse>(&response.body)
+                    .ok()
+                    .map(|list| list.unread_count);
+                self.bell = notifications::bell(&a);
             }
             Req::Workspaces => {
                 if let Ok(list) = serde_json::from_slice::<WorkspaceListResponse>(&response.body)
@@ -706,7 +745,7 @@ impl Sessions {
             Req::List | Req::More => a.sessions_load = Load::Failed(why),
             Req::Tail(_) => a.tail_load = Load::Failed(why),
             // Neither is worth a word: the strip and the chip stay as they were.
-            Req::Tasks(_) | Req::Context(_) | Req::Workspaces => {}
+            Req::Tasks(_) | Req::Context(_) | Req::Workspaces | Req::Unread => {}
             Req::Find(query, cursor) => {
                 drop(a);
                 match self.search.as_mut().filter(|s| s.query == *query) {
@@ -789,6 +828,8 @@ impl Sessions {
     /// Back in front: whole frames again, and the turn from its start, since
     /// the cursor skipped what the lean socket left out.
     fn ahead(&mut self, cx: &mut Cx) {
+        // Behind, the socket may have been closed, and frames with it.
+        self.app.borrow_mut().unread = None;
         let was_background = std::mem::take(&mut self.app.borrow_mut().background);
         if was_background {
             let actions = {
@@ -834,6 +875,7 @@ impl Page for Sessions {
 
     fn status(&self) -> Option<(&str, Tone)> {
         status_word(&self.app.borrow())
+            .or_else(|| (!self.bell.is_empty()).then_some((self.bell.as_str(), Tone::Info)))
     }
 
     fn commands(&self, c: &mut Commands) {
@@ -880,6 +922,18 @@ impl Page for Sessions {
         c.add(
             Command::action(WORKSPACES, a.tr(k::workspaces::TITLE))
                 .keys("w")
+                .opens()
+                .enabled(signed_in),
+        );
+        c.add(
+            Command::action(NOTIFICATIONS, a.tr(k::sessions::NOTIFICATIONS))
+                .keys("b")
+                .opens()
+                .enabled(signed_in),
+        );
+        c.add(
+            Command::action(AUTOMATION, a.tr(k::sessions::AUTOMATION))
+                .keys("a")
                 .opens()
                 .enabled(signed_in),
         );
@@ -939,6 +993,8 @@ impl Page for Sessions {
                 cx.push(Connect::new(self.app.clone()));
             }
             WORKSPACES => cx.push(Workspaces::manage(self.app.clone())),
+            NOTIFICATIONS => cx.push(Notifications::new(self.app.clone())),
+            AUTOMATION => cx.push(Automation::new(self.app.clone())),
             SIGN_OUT => {
                 self.start_fetch(cx, Req::Logout, "POST", "/api/auth/logout", None);
                 self.signed_out(cx);
@@ -1001,7 +1057,27 @@ impl Page for Sessions {
 
     fn uncovered(&mut self, cx: &mut Cx) {
         if std::mem::take(&mut self.app.borrow_mut().reauth) {
+            self.ring();
             self.ask_again(cx);
+            return;
+        }
+        self.ring();
+        // A chat a notification or a run named, as its row was just read.
+        let opening = self.app.borrow_mut().opening.take();
+        if let Some(chat) = opening {
+            {
+                let mut a = self.app.borrow_mut();
+                match a.sessions.iter_mut().find(|s| s.key == chat.key) {
+                    Some(s) => *s = chat.clone(),
+                    None => a.sessions.insert(0, chat.clone()),
+                }
+            }
+            let title = if chat.title.is_empty() {
+                self.app.borrow().tr(k::sessions::UNTITLED)
+            } else {
+                chat.title
+            };
+            self.open(cx, &chat.key, &title);
             return;
         }
         self.settle(cx, false);
@@ -1215,14 +1291,11 @@ impl Page for Sessions {
             ui.notice(icon, None, &text, &note, &[]);
             return;
         }
-        let now = App::wall_ms();
+        let now = a.server_ms();
         let untitled = a.tr(k::sessions::UNTITLED);
         let waiting = a.tr(k::sessions::WAITING);
         let shown = self.shown(&a);
-        let ages: Vec<String> = shown
-            .iter()
-            .map(|s| age(&a, now, s.updated_at_ms))
-            .collect();
+        let ages: Vec<String> = shown.iter().map(|s| a.ago(now, s.updated_at_ms)).collect();
         let rows: Vec<Row> = shown
             .iter()
             .zip(&ages)
@@ -1241,21 +1314,6 @@ impl Page for Sessions {
             .collect();
         ui.list(&self.list, &rows);
     }
-}
-
-/// How long ago, in the largest unit that fits.
-fn age(a: &App, now: u64, then: u64) -> String {
-    let minutes = now.saturating_sub(then) / 60_000;
-    let (key, count) = match minutes {
-        0 => return a.tr(k::time::NOW),
-        m if m < 60 => (k::time::MINUTES, m),
-        m if m < 60 * 24 => (k::time::HOURS, m / 60),
-        m => (k::time::DAYS, m / (60 * 24)),
-    };
-    a.tr_with(
-        key,
-        darkwire_i18n::args!["count" => i64::try_from(count).unwrap_or(i64::MAX)],
-    )
 }
 
 /// The app with its first page, as `main` runs it.

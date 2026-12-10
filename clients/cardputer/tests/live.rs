@@ -422,6 +422,38 @@ fn get(port: u16, token: &str, path: &str) -> (u16, String) {
     (status, body)
 }
 
+/// A request with the app's token and a JSON body: the status and the body.
+fn send(port: u16, token: &str, method: &str, path: &str, body: &Value) -> (u16, String) {
+    let body = body.to_string();
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut answer = String::new();
+    let _ = stream.read_to_string(&mut answer);
+    let status = answer[9..12].parse().unwrap();
+    let body = answer
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b.to_owned())
+        .unwrap_or_default();
+    (status, body)
+}
+
+/// Presses `keys`, which open a page that reads its rows, and pumps until
+/// the answer is drawn. Keys alone never poll, so the first frame is the
+/// one before the answer.
+fn shown(d: &mut Driver, keys: &str) {
+    d.keys(keys);
+    let before = d.frame().pixels().to_vec();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while d.frame().pixels() == before.as_slice() {
+        assert!(Instant::now() < deadline, "{keys:?} was never answered");
+        d.pump(10);
+    }
+}
+
 /// Presses `key` and draws, as the loop does between keys a person types.
 fn press(d: &mut Driver, key: &str) {
     d.keys(key);
@@ -813,4 +845,92 @@ fn a_new_chat_starts_in_the_chosen_workspace_and_a_stored_one_moves_only_when_as
             .any(|s| s.key == key && s.workspace_id == "default")
     });
     assert_eq!(workspace_of(&server, &app, &key), "default");
+}
+
+#[test]
+fn a_notification_and_a_run_open_their_chats_and_run_now_runs_the_job() {
+    let Some(bin) = bin() else {
+        eprintln!("skipped: no darkwire binary; set DARKWIRE_BIN or build the release");
+        return;
+    };
+    let server = Server::start(&bin);
+    let (mut d, app) = signed_in(&server, 320, 170);
+    let token = app.borrow().token.clone().unwrap();
+    d.keys("n\nenter\ntype hello\nenter");
+    until(&mut d, &app, "the answer", |a| {
+        !a.store.busy && answers(a).iter().any(|t| t.trim() == ANSWER)
+    });
+    let key = open_chat(&app.borrow()).0;
+    // Out of the composer, then out of the chat.
+    d.keys("esc\nesc");
+    assert_eq!(d.depth(), 1);
+    app.borrow_mut().store.transcript = None;
+
+    // Raised on the server, and opened from its page.
+    let seed = json!({"title": "Look", "body": "At this.", "level": "success", "sessionKey": key});
+    let (status, _) = send(
+        server.port,
+        &token,
+        "POST",
+        "/api/_test/notifications",
+        &seed,
+    );
+    assert_eq!(status, 201);
+    // The seed raises no frame, so the page's own read counts it.
+    shown(&mut d, "b");
+    until(&mut d, &app, "the count", |a| a.unread == Some(1));
+    d.keys("o");
+    until(&mut d, &app, "the notification's chat", |a| {
+        a.opening.is_none() && a.store.transcript.as_ref().is_some_and(|t| t.key == key)
+    });
+    assert_eq!(d.depth(), 2, "the list and the chat");
+    d.keys("esc");
+    assert_eq!(d.depth(), 1);
+
+    // Made over REST, run from the device, and its run read back.
+    let job = json!({
+        "name": "Nightly", "enabled": true, "deleteAfterRun": false,
+        "schedule": {"kind": "every", "everyMs": 3_600_000},
+        "payload": {"kind": "scheduled", "message": "hello"},
+    });
+    let (status, body) = send(server.port, &token, "POST", "/api/automation/jobs", &job);
+    assert!(status == 200 || status == 201, "{status} {body}");
+    let id = serde_json::from_str::<Value>(&body).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    shown(&mut d, "a");
+    d.keys("r");
+    let runs = format!("/api/automation/jobs/{id}/runs");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let run = loop {
+        let (_, body) = get(server.port, &token, &runs);
+        let list = serde_json::from_str::<Value>(&body).unwrap_or_default();
+        if let Some(run) = list["runs"].as_array().and_then(|r| r.first())
+            && run["status"] != "pending"
+        {
+            break run.clone();
+        }
+        assert!(Instant::now() < deadline, "the run never ended: {body}");
+        d.pump(50);
+    };
+    assert_eq!(run["status"], "ok", "{run}");
+    let ran_in = run["sessionKey"].as_str().unwrap().to_owned();
+    shown(&mut d, "enter");
+    assert_eq!(d.title(), "Nightly");
+    d.keys("enter");
+    assert_eq!(d.title(), app.borrow().tr("runs.status.ok"));
+    assert_eq!(d.lint(), Vec::<String>::new());
+    d.keys("o");
+    until(&mut d, &app, "the run's chat", |a| {
+        a.opening.is_none() && a.store.transcript.as_ref().is_some_and(|t| t.key == ran_in)
+    });
+    assert_eq!(
+        d.depth(),
+        2,
+        "Detail, Runs and Automation closed on the way"
+    );
+    until(&mut d, &app, "the run's answer", |a| {
+        answers(a).iter().any(|t| t.trim() == ANSWER)
+    });
 }

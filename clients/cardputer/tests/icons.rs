@@ -24,6 +24,25 @@ fn named(source: &str) -> Vec<String> {
             take(marker, at);
         }
     }
+    // The arms of a function that picks an icon by a value: `fn x_icon(`.
+    for (at, _) in source.match_indices("fn ") {
+        let name: String = source[at + 3..]
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        if !name.ends_with("_icon") {
+            continue;
+        }
+        let Some(body) = source[at..].find('{').map(|b| at + b) else {
+            continue;
+        };
+        let end = source[body..]
+            .find("\n}")
+            .map_or(source.len(), |e| body + e);
+        for (arm, _) in source[body..end].match_indices("=> ") {
+            take("=> ", body + arm);
+        }
+    }
     for (at, _) in source.match_indices(".chip(") {
         if let Some(comma) = source[at..].find(',') {
             take(",", at + comma);
@@ -79,6 +98,23 @@ fn the_scan_finds_each_position() {
         ui.notice("triangle-alert", None, "", "", &[]);
         Row::link("x").icon("list");
         Command::action(1, "x").chip(5, "square", "Stop");
+        fn level_icon(level: Level) -> &'static str {
+            match level {
+                Level::Info => "info",
+                Level::Error => "circle-x",
+            }
+        }
+        row.icon(level_icon(l));
     "#;
-    assert_eq!(named(source), ["triangle-alert", "list", "cpu", "square"]);
+    assert_eq!(
+        named(source),
+        [
+            "triangle-alert",
+            "list",
+            "cpu",
+            "info",
+            "circle-x",
+            "square"
+        ]
+    );
 }

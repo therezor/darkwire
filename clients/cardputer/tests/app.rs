@@ -1,4 +1,4 @@
-use darkwire_cardputer::app::{App, Memory, duration};
+use darkwire_cardputer::app::{App, Memory, cut, duration};
 use gh0st_app::Tone;
 
 #[test]
@@ -50,4 +50,34 @@ fn a_duration_reads_as_the_web_reads_it() {
     ] {
         assert_eq!(duration(ms), shown, "{ms}");
     }
+}
+
+#[test]
+fn a_time_reads_back_and_forward_in_the_largest_unit() {
+    let app = App::new(Box::new(Memory::default()));
+    let minute = 60_000;
+    let now = 10 * 24 * 60 * minute;
+    assert_eq!(app.ago(now, now - 59_000), "now");
+    assert_eq!(app.ago(now, now - 5 * minute), "5 min");
+    assert_eq!(app.ago(now, now - 3 * 60 * minute), "3 h");
+    assert_eq!(app.ago(now, now - 2 * 24 * 60 * minute), "2 d");
+    assert_eq!(
+        app.ago(now, now + minute),
+        "now",
+        "a stamp ahead of this clock"
+    );
+    assert_eq!(app.until(now, now + 5 * minute), "in 5 min");
+    assert_eq!(app.until(now, now + 30_000), "due");
+    assert_eq!(app.until(now, now - minute), "due", "late is due");
+}
+
+#[test]
+fn a_cut_lands_on_a_character_and_says_so() {
+    let mut short = "kept".to_owned();
+    assert!(!cut(&mut short, 4));
+    assert_eq!(short, "kept");
+    // "é" is two bytes: a cut through it backs up to before it.
+    let mut long = "abé".to_owned();
+    assert!(cut(&mut long, 3));
+    assert_eq!(long, "ab");
 }

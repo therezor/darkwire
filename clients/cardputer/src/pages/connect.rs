@@ -85,6 +85,8 @@ impl Page for Connect {
             a.sessions.clear();
             a.sessions_more = None;
             DEFAULT_WORKSPACE_ID.clone_into(&mut a.workspace);
+            a.unread = None;
+            a.opening = None;
             a.store = crate::store::Store::default();
             a.link.take()
         };

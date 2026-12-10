@@ -144,10 +144,16 @@ fn the_approval_fits_the_taller_screen() {
 }
 
 #[test]
-fn another_server_starts_new_chats_in_its_default_workspace() {
+fn another_server_starts_new_chats_in_its_default_workspace_and_counts_its_own_bell() {
     let (mut d, app) = first_run(320, 170);
-    app.borrow_mut().workspace = "acme".to_owned();
+    {
+        let mut a = app.borrow_mut();
+        a.workspace = "acme".to_owned();
+        a.unread = Some(4);
+    }
     let port = closed_port();
     d.keys(&format!("down\nenter\ntype http://127.0.0.1:{port}\nenter"));
-    assert_eq!(app.borrow().workspace, "default");
+    let a = app.borrow();
+    assert_eq!(a.workspace, "default");
+    assert_eq!(a.unread, None, "the old server's count is not this one's");
 }

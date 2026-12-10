@@ -64,13 +64,17 @@
     "findTitle": "Find chats",
     "findYes": "find",
     "searching": "Chats with “{{query}}”",
-    "noMatch": "No chat title holds “{{query}}”."
+    "noMatch": "No chat title holds “{{query}}”.",
+    "notifications": "Notifications",
+    "automation": "Automation"
   },
   "time": {
     "now": "now",
     "minutes": "{{count}} min",
     "hours": "{{count}} h",
-    "days": "{{count}} d"
+    "days": "{{count}} d",
+    "in": "in {{span}}",
+    "due": "due"
   },
   "chat": {
     "title": "Chat",
@@ -302,5 +306,60 @@
     "deleteMoving_one": "Its {{count}} chat moves to Default first. Its files stay on disk.",
     "deleteMoving_other": "Its {{count}} chats move to Default first. Its files stay on disk.",
     "deleted": "Workspace deleted"
+  },
+  "notifications": {
+    "title": "Notifications",
+    "loading": "Loading notifications…",
+    "failed": "Could not load notifications: {{reason}}",
+    "empty": "Automation runs and expired approvals report themselves here.",
+    "unread_one": "{{count}} unread",
+    "unread_other": "{{count}} unread",
+    "read": "Read",
+    "readAll": "Mark all read",
+    "openChat": "Open chat",
+    "gone": "That chat is gone.",
+    "delete": "Delete",
+    "deleted": "Deleted.",
+    "clearAll": "Clear all",
+    "clearTitle": "Clear every notification?",
+    "clearLine_one": "{{count}} notification is deleted, read and unread alike. There is no undo.",
+    "clearLine_other": "{{count}} notifications are deleted, read and unread alike. There is no undo.",
+    "clear": "clear",
+    "cleared": "Cleared."
+  },
+  "automation": {
+    "title": "Automation",
+    "loading": "Loading jobs…",
+    "failed": "Could not load automation: {{reason}}",
+    "empty": "No scheduled jobs yet.",
+    "emptyNote": "Make one on the web, or ask an agent to schedule it.",
+    "runs": "Runs",
+    "runNow": "Run now",
+    "run": "run",
+    "started": "Started {{name}}.",
+    "enable": "Enable",
+    "disable": "Disable",
+    "on": "{{name}} is on.",
+    "off": "{{name}} is off.",
+    "disabled": "Off",
+    "notScheduled": "Not scheduled",
+    "deleteTitle": "Delete this job?",
+    "deleteLine": "Deletes “{{name}}” and its whole run history. This cannot be undone.",
+    "deleted": "Deleted {{name}}."
+  },
+  "runs": {
+    "loading": "Loading runs…",
+    "failed": "Could not load the runs: {{reason}}",
+    "empty": "This job has not run yet.",
+    "read": "Read",
+    "skipped": "Skipped: {{reason}}",
+    "warning": "Warning: {{text}}",
+    "cut": "The rest is in the chat.",
+    "status": {
+      "pending": "Pending",
+      "ok": "Succeeded",
+      "error": "Failed",
+      "skipped": "Skipped"
+    }
   }
 }

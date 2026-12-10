@@ -152,6 +152,8 @@ pub struct Words {
     pub new: &'static str,
     /// Chip: stop the turn.
     pub stop: &'static str,
+    /// Chip: run an automation job now.
+    pub run: &'static str,
     /// Chip: start writing.
     pub write: &'static str,
     /// Chip: approve once.
@@ -184,6 +186,7 @@ impl Words {
             signed_out: word(k::status::SIGNED_OUT),
             new: word(k::sessions::NEW),
             stop: word(k::chat::STOP),
+            run: word(k::automation::RUN),
             write: word(k::chat::WRITE),
             once: word(k::approval::ONCE),
             session: word(k::approval::SESSION),
@@ -332,6 +335,12 @@ pub struct App {
     pub reasoning: bool,
     /// The workspace a new chat starts in.
     pub workspace: String,
+    /// Unread notifications, as the server last counted them. `None` when a
+    /// frame may have been missed since.
+    pub unread: Option<u64>,
+    /// A chat a page above the list asked for: each page closes as it comes
+    /// back to the front, and the list opens it.
+    pub opening: Option<SessionSummary>,
     /// The words chips and bars hold.
     pub words: &'static Words,
     started: Instant,
@@ -364,6 +373,8 @@ impl App {
             reauth: false,
             reasoning: false,
             workspace: DEFAULT_WORKSPACE_ID.to_owned(),
+            unread: None,
+            opening: None,
             words,
             started: Instant::now(),
             random: [0; 32],
@@ -401,6 +412,40 @@ impl App {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    }
+
+    /// Now on the server's clock, which stamps every row.
+    pub fn server_ms(&self) -> u64 {
+        let now = i64::try_from(Self::wall_ms()).unwrap_or(i64::MAX);
+        u64::try_from(now.saturating_add(self.store.clock_skew)).unwrap_or(0)
+    }
+
+    /// How long ago `then` was, in the largest unit that fits.
+    pub fn ago(&self, now: u64, then: u64) -> String {
+        self.span(now.saturating_sub(then))
+            .unwrap_or_else(|| self.tr(k::time::NOW))
+    }
+
+    /// How long until `at`: "in 5 min", or "due" once it has come.
+    pub fn until(&self, now: u64, at: u64) -> String {
+        match self.span(at.saturating_sub(now)) {
+            Some(span) => self.tr_with(k::time::IN, darkwire_i18n::args!["span" => span]),
+            None => self.tr(k::time::DUE),
+        }
+    }
+
+    /// A span in the largest unit that fits, or `None` under a minute.
+    fn span(&self, ms: u64) -> Option<String> {
+        let (key, count) = match ms / 60_000 {
+            0 => return None,
+            m if m < 60 => (k::time::MINUTES, m),
+            m if m < 60 * 24 => (k::time::HOURS, m / 60),
+            m => (k::time::DAYS, m / (60 * 24)),
+        };
+        Some(self.tr_with(
+            key,
+            darkwire_i18n::args!["count" => i64::try_from(count).unwrap_or(i64::MAX)],
+        ))
     }
 
     /// Random bytes from the kernel, read a block at a time.
@@ -596,6 +641,8 @@ impl App {
         self.token = None;
         self.status = Status::SignedOut;
         self.background = false;
+        self.unread = None;
+        self.opening = None;
         if let Some(server) = self.server.as_ref().map(ToString::to_string) {
             self.vault.forget(&server);
         }
@@ -603,6 +650,24 @@ impl App {
             link.close(cx);
         }
     }
+}
+
+/// The longest text a list keeps of one row, in bytes. A page of whole
+/// rows is read and parsed once; only this much of each stays.
+pub const KEPT: usize = 4096;
+
+/// Cuts `text` to at most `max` bytes, on a character. True when it cut.
+pub fn cut(text: &mut String, max: usize) -> bool {
+    if text.len() <= max {
+        return false;
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    text.shrink_to_fit();
+    true
 }
 
 /// Percent-encodes a query or path piece.
