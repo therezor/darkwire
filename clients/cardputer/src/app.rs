@@ -36,6 +36,8 @@ pub mod keys {
     pub const SERVER: &str = "darkwire.server";
     /// The last username signed in with.
     pub const USER: &str = "darkwire.user";
+    /// Whether the model's reasoning is shown.
+    pub const REASONING: &str = "darkwire.reasoning";
 }
 
 /// The longest message the app sends, in bytes of JSON. The SDK queues at
@@ -119,8 +121,8 @@ impl Vault for Keys {
 }
 
 /// The view this client asks for on the socket: clipped strings, deltas
-/// merged, no reasoning, a subagent as one line.
-const VIEW: &str = "clipChars=2048&coalesceMs=150&reasoning=false&subagents=summary";
+/// merged, a subagent as one line. Reasoning is added as chosen.
+const VIEW: &str = "clipChars=2048&coalesceMs=150&subagents=summary";
 
 /// The clip on rows read over REST, in characters, as the socket's.
 pub const CLIP: u32 = 2048;
@@ -156,6 +158,10 @@ pub struct Words {
     pub send: &'static str,
     /// Hint: stop writing.
     pub close: &'static str,
+    /// Top bar: how full the context is, by whole percent from 0 to 100.
+    pub percent: Vec<&'static str>,
+    /// Detail: the context's label.
+    pub context: &'static str,
 }
 
 impl Words {
@@ -174,7 +180,42 @@ impl Words {
             deny: word(k::approval::DENY),
             send: word(k::chat::SEND),
             close: word(k::chat::CLOSE),
+            percent: (0..=100_i64)
+                .map(|n| -> &'static str {
+                    Box::leak(
+                        t.t(k::status::PERCENT, darkwire_i18n::args!["percent" => n])
+                            .into_boxed_str(),
+                    )
+                })
+                .collect(),
+            context: word(k::status::CONTEXT),
         }))
+    }
+}
+
+/// The newest page of a conversation's rows, newest first, clipped as the
+/// socket clips, with reasoning only when it is shown.
+pub fn tail_path(key: &str, reasoning: bool) -> String {
+    format!(
+        "/api/sessions/{}/messages?order=desc&limit={PAGE_ROWS}&clip={CLIP}&reasoning={reasoning}",
+        encode(key)
+    )
+}
+
+/// A token count as people read it: 812, 41.2k, 1.5M.
+pub fn tokens(n: u64) -> String {
+    let short = |n: u64, unit: u64, mark: &str| {
+        let tenths = (n * 10 + unit / 2) / unit;
+        if tenths.is_multiple_of(10) {
+            format!("{}{mark}", tenths / 10)
+        } else {
+            format!("{}.{}{mark}", tenths / 10, tenths % 10)
+        }
+    };
+    match n {
+        0..1000 => n.to_string(),
+        1000..999_950 => short(n, 1000, "k"),
+        _ => short(n, 1_000_000, "M"),
     }
 }
 
@@ -212,6 +253,10 @@ pub enum Status {
 }
 
 /// The app's state.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent facts the pages share, not one state in parts"
+)]
 pub struct App {
     /// The strings.
     pub t: Translator<'static>,
@@ -245,6 +290,11 @@ pub struct App {
     pub approval_open: bool,
     /// Pages open over the list. Each counts itself in and out.
     pub depth: usize,
+    /// A page above the list was refused: each page closes as it comes
+    /// back to the front, and the list opens Login.
+    pub reauth: bool,
+    /// The model's reasoning is shown: streamed, and read with the rows.
+    pub reasoning: bool,
     /// The words chips and bars hold.
     pub words: &'static Words,
     started: Instant,
@@ -274,6 +324,8 @@ impl App {
             background: false,
             approval_open: false,
             depth: 0,
+            reauth: false,
+            reasoning: false,
             words,
             started: Instant::now(),
             random: [0; 32],
@@ -389,7 +441,7 @@ impl App {
 
     /// The path the socket asks for.
     pub fn ws_path(&self) -> String {
-        let mut path = format!("/ws?{VIEW}");
+        let mut path = format!("/ws?{VIEW}&reasoning={}", self.reasoning);
         if let Some(key) = self.conn.session() {
             path.push_str("&session=");
             path.push_str(&encode(key));
@@ -458,6 +510,51 @@ impl App {
                     darkwire_i18n::args!["status" => i64::from(response.head.status)],
                 )
             })
+    }
+}
+
+/// Why a request gave nothing to use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// The server refused the token.
+    SignedOut,
+    /// Anything else, in words.
+    Why(String),
+}
+
+impl App {
+    /// A request's answer, when it is a success.
+    pub fn answer(&self, result: Result<Response, NetError>) -> Result<Response, Failure> {
+        match result {
+            Ok(r) if r.head.status == 401 => Err(Failure::SignedOut),
+            Ok(r) if (200..300).contains(&r.head.status) => Ok(r),
+            Ok(r) => Err(Failure::Why(self.status_error(&r))),
+            Err(e) => Err(Failure::Why(self.net_error(&e))),
+        }
+    }
+
+    /// A request's answer, read as `T`.
+    pub fn json<T: serde::de::DeserializeOwned>(
+        &self,
+        result: Result<Response, NetError>,
+    ) -> Result<T, Failure> {
+        let response = self.answer(result)?;
+        serde_json::from_slice(&response.body)
+            .map_err(|_| Failure::Why(self.tr(k::error::UNREADABLE)))
+    }
+
+    /// Forgets the token and closes the socket. The pages are the caller's.
+    pub fn forget_sign_in(&mut self, cx: &mut Cx) {
+        self.conn = Conn::new();
+        self.token = None;
+        self.status = Status::SignedOut;
+        self.background = false;
+        if let Some(server) = self.server.as_ref().map(ToString::to_string) {
+            self.vault.forget(&server);
+        }
+        if let Some(link) = self.link.take() {
+            link.close(cx);
+        }
     }
 }
 

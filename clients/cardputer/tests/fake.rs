@@ -1,0 +1,212 @@
+//! A server a test scripts: HTTP answers by route, and one socket the test
+//! writes frames into and reads the app's frames from.
+
+use std::io::{ErrorKind, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use darkwire_cardputer::net::ws::accept;
+
+/// What a route answers.
+pub enum Reply {
+    /// A status and a JSON body.
+    Http(u16, String),
+    /// The upgrade, and the socket stays open.
+    Socket,
+}
+
+type Route = dyn Fn(&str, &str) -> Reply + Send + Sync;
+
+#[derive(Default)]
+struct Shared {
+    /// Bytes waiting for the open socket.
+    out: Vec<Vec<u8>>,
+    /// Text frames the app sent.
+    heard: Vec<String>,
+    /// Request lines, as `GET /path`.
+    requests: Vec<String>,
+}
+
+/// The server.
+pub struct Fake {
+    /// Where it listens, on 127.0.0.1.
+    pub port: u16,
+    shared: Arc<Mutex<Shared>>,
+}
+
+impl Fake {
+    /// Answers each request with `route(method, path)`.
+    pub fn start(route: impl Fn(&str, &str) -> Reply + Send + Sync + 'static) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let route: Arc<Route> = Arc::new(route);
+        let inner = shared.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let (route, shared) = (route.clone(), inner.clone());
+                thread::spawn(move || serve(stream, &*route, &shared));
+            }
+        });
+        Self { port, shared }
+    }
+
+    /// Sends a text frame on the open socket.
+    pub fn send(&self, text: &str) {
+        self.shared
+            .lock()
+            .unwrap()
+            .out
+            .push(frame(0x1, text.as_bytes()));
+    }
+
+    /// Closes the open socket with `code`.
+    pub fn close(&self, code: u16) {
+        self.shared
+            .lock()
+            .unwrap()
+            .out
+            .push(frame(0x8, &code.to_be_bytes()));
+    }
+
+    /// The text frames the app sent, in order.
+    pub fn heard(&self) -> Vec<String> {
+        self.shared.lock().unwrap().heard.clone()
+    }
+
+    /// The requests made, as `GET /path`.
+    pub fn requests(&self) -> Vec<String> {
+        self.shared.lock().unwrap().requests.clone()
+    }
+}
+
+/// A frame as a server sends it: unmasked.
+pub fn frame(op: u8, payload: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x80 | op];
+    match payload.len() {
+        n if n < 126 => out.push(u8::try_from(n).unwrap()),
+        n if n <= 0xFFFF => {
+            out.push(126);
+            out.extend_from_slice(&u16::try_from(n).unwrap().to_be_bytes());
+        }
+        n => {
+            out.push(127);
+            out.extend_from_slice(&(n as u64).to_be_bytes());
+        }
+    }
+    out.extend_from_slice(payload);
+    out
+}
+
+fn serve(mut stream: TcpStream, route: &Route, shared: &Mutex<Shared>) {
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        if stream.read(&mut byte).unwrap_or(0) == 0 {
+            return;
+        }
+        head.push(byte[0]);
+    }
+    let head = String::from_utf8_lossy(&head).into_owned();
+    let mut words = head.split_whitespace();
+    let (method, path) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
+    let length: usize = header(&head, "content-length").map_or(0, |v| v.parse().unwrap_or(0));
+    let mut body = vec![0u8; length];
+    let _ = stream.read_exact(&mut body);
+    shared
+        .lock()
+        .unwrap()
+        .requests
+        .push(format!("{method} {path}"));
+    match route(method, path) {
+        Reply::Http(status, body) => {
+            let reply = format!(
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(reply.as_bytes());
+        }
+        Reply::Socket => {
+            let key = header(&head, "sec-websocket-key").unwrap_or_default();
+            let reply = format!(
+                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
+                accept(&key)
+            );
+            let _ = stream.write_all(reply.as_bytes());
+            socket(stream, shared);
+        }
+    }
+}
+
+fn header(head: &str, name: &str) -> Option<String> {
+    head.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.trim()
+            .eq_ignore_ascii_case(name)
+            .then(|| value.trim().to_owned())
+    })
+}
+
+/// Writes what the test queued and reads what the app sends, until either
+/// side closes.
+fn socket(mut stream: TcpStream, shared: &Mutex<Shared>) {
+    stream
+        .set_read_timeout(Some(Duration::from_millis(5)))
+        .unwrap();
+    let mut buf = Vec::new();
+    let mut chunk = vec![0u8; 16 * 1024];
+    loop {
+        let out = std::mem::take(&mut shared.lock().unwrap().out);
+        for bytes in out {
+            let closing = bytes[0] == 0x88;
+            if stream.write_all(&bytes).is_err() || closing {
+                return;
+            }
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) => return,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+            Err(_) => return,
+        }
+        while let Some((op, payload, used)) = client_frame(&buf) {
+            buf.drain(..used);
+            match op {
+                0x1 => shared
+                    .lock()
+                    .unwrap()
+                    .heard
+                    .push(String::from_utf8_lossy(&payload).into_owned()),
+                0x8 => return,
+                _ => {}
+            }
+        }
+    }
+}
+
+/// One masked frame from the start of `buf`: its opcode, payload and size.
+fn client_frame(buf: &[u8]) -> Option<(u8, Vec<u8>, usize)> {
+    let (&b0, &b1) = (buf.first()?, buf.get(1)?);
+    let (len, mut at) = match b1 & 0x7F {
+        126 => (
+            usize::from(u16::from_be_bytes([*buf.get(2)?, *buf.get(3)?])),
+            4,
+        ),
+        127 => {
+            let bytes: [u8; 8] = buf.get(2..10)?.try_into().ok()?;
+            (usize::try_from(u64::from_be_bytes(bytes)).ok()?, 10)
+        }
+        n => (usize::from(n), 2),
+    };
+    let mask: [u8; 4] = buf.get(at..at + 4)?.try_into().ok()?;
+    at += 4;
+    let payload = buf.get(at..at + len)?;
+    let payload = payload
+        .iter()
+        .enumerate()
+        .map(|(i, b)| b ^ mask[i % 4])
+        .collect();
+    Some((b0 & 0x0F, payload, at + len))
+}

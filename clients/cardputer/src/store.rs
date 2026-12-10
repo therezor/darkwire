@@ -7,7 +7,8 @@
 
 use std::collections::VecDeque;
 
-use darkwire_protocol::messages::{ChatMessage, ContentPart, StoredMessage};
+use darkwire_protocol::messages::{ChatMessage, Clip, ContentPart, StoredMessage};
+use darkwire_protocol::subagent::SubagentRunRef;
 use darkwire_protocol::tools::ToolRisk;
 use darkwire_protocol::ws::{
     NestedAgentEvent, PendingApproval, ServerMessage, ToolApprovalRequest,
@@ -34,6 +35,9 @@ pub enum Item {
     Tool(Tool),
     /// A line about the turn: a notice, an error, a stop.
     Note(Tone, String),
+    /// The model's reasoning: how long it took, once known, and its words
+    /// when they are shown.
+    Thought(Option<u64>, String),
 }
 
 /// How a note reads.
@@ -60,6 +64,10 @@ pub struct Tool {
     pub result: Option<(bool, String)>,
     /// A subagent's session, when the call is a subagent's.
     pub scope: Option<String>,
+    /// The subagent's turn, when the call is a subagent's: it ran there.
+    pub turn: Option<String>,
+    /// The conversation a call that delegated had its subagent run in.
+    pub child: Option<String>,
 }
 
 /// An entry: an item, and the row it came from.
@@ -71,12 +79,16 @@ pub struct Entry {
     pub turn: Option<String>,
     /// What it shows.
     pub item: Item,
+    /// Where in its row the text was clipped, when it was: a JSON Pointer.
+    pub clipped: Option<String>,
+    /// The row has an image or a file, which an edit from here would drop.
+    pub attached: bool,
 }
 
 impl Entry {
     fn bytes(&self) -> usize {
         match &self.item {
-            Item::User(t) | Item::Answer(t) | Item::Note(_, t) => t.len(),
+            Item::User(t) | Item::Answer(t) | Item::Note(_, t) | Item::Thought(_, t) => t.len(),
             Item::Tool(t) => t.summary.len() + t.result.as_ref().map_or(0, |(_, r)| r.len()),
         }
     }
@@ -114,6 +126,8 @@ pub struct Transcript {
     pub turn: Option<String>,
     /// Sent messages not stored yet.
     pub pending: Vec<Pending>,
+    /// The newest stored row read: where a branch after the last entry ends.
+    pub newest: u64,
 }
 
 impl Transcript {
@@ -135,6 +149,7 @@ impl Transcript {
         self.stored.clear();
         self.trimmed = false;
         self.loaded = true;
+        self.newest = rows.iter().map(|r| r.seq).max().unwrap_or(0);
         self.older = older;
         for row in rows.iter().rev() {
             self.push_row(row);
@@ -156,16 +171,37 @@ impl Transcript {
     }
 
     /// Puts an older page, newest first, before what is held.
-    pub fn add_older(&mut self, rows: &[StoredMessage], older: Option<String>) {
+    /// Names the conversation each call that delegated had its subagent run
+    /// in, as a page of rows lists them.
+    pub fn link_runs<'a>(
+        &mut self,
+        runs: impl IntoIterator<Item = (&'a String, &'a SubagentRunRef)>,
+    ) {
+        for (call, run) in runs {
+            for e in &mut self.stored {
+                if let Item::Tool(t) = &mut e.item
+                    && t.call == *call
+                {
+                    t.child = Some(run.session_key.clone());
+                }
+            }
+        }
+    }
+
+    /// Returns how many entries went in front, which moves every place
+    /// after them.
+    pub fn add_older(&mut self, rows: &[StoredMessage], older: Option<String>) -> usize {
         let mut page = VecDeque::new();
         std::mem::swap(&mut page, &mut self.stored);
         for row in rows.iter().rev() {
             self.push_row(row);
         }
+        let added = self.stored.len();
         self.stored.extend(page);
         self.older = older;
         self.drop_running();
         self.fit();
+        added
     }
 
     /// Keeps the window after reading older rows: the newest go, and the
@@ -189,21 +225,50 @@ impl Transcript {
 
     fn push_row(&mut self, row: &StoredMessage) {
         let turn = row.turn_id.clone();
+        // The first text the row clipped: what Read whole opens.
+        let clipped = row
+            .clipped
+            .iter()
+            .find(|c| c.path.starts_with("/message/content/") && c.path.ends_with("/text"))
+            .map(|c| c.path.clone());
         let entry = |item| Entry {
             seq: row.seq,
             turn: turn.clone(),
             item,
+            clipped: None,
+            attached: false,
         };
         match &row.message {
             ChatMessage::User(user) => {
                 let text = text_of(&user.content);
                 let text = text.strip_prefix(STEER_PREFIX).unwrap_or(&text).to_owned();
-                self.stored.push_back(entry(Item::User(text)));
+                self.stored.push_back(Entry {
+                    clipped,
+                    attached: user
+                        .content
+                        .iter()
+                        .any(|p| !matches!(p, ContentPart::Text(_))),
+                    ..entry(Item::User(text))
+                });
             }
             ChatMessage::Assistant(answer) => {
+                let words = answer.reasoning.clone().unwrap_or_default();
+                if !words.is_empty() || answer.reasoning_ms.is_some() {
+                    // Left out of the read, or clipped in it: either way the
+                    // row holds it whole.
+                    let path = "/message/reasoning";
+                    let whole = row.clipped.iter().any(|c| c.path == path);
+                    self.stored.push_back(Entry {
+                        clipped: whole.then(|| path.to_owned()),
+                        ..entry(Item::Thought(answer.reasoning_ms, words))
+                    });
+                }
                 let text = text_of(&answer.content);
                 if !text.trim().is_empty() {
-                    self.stored.push_back(entry(Item::Answer(text)));
+                    self.stored.push_back(Entry {
+                        clipped,
+                        ..entry(Item::Answer(text))
+                    });
                 }
                 for call in &answer.tool_calls {
                     let args = serde_json::from_str(&call.arguments_json)
@@ -214,6 +279,8 @@ impl Transcript {
                         summary: summary(&args),
                         result: None,
                         scope: None,
+                        turn: None,
+                        child: None,
                     })));
                 }
             }
@@ -235,6 +302,8 @@ impl Transcript {
                         summary: String::new(),
                         result: Some((!result.is_error, content)),
                         scope: None,
+                        turn: None,
+                        child: None,
                     }))),
                 }
             }
@@ -254,6 +323,8 @@ impl Transcript {
             seq: 0,
             turn: self.turn.clone(),
             item,
+            clipped: None,
+            attached: false,
         });
     }
 }
@@ -273,10 +344,14 @@ pub struct Prompt {
     pub risk: ToolRisk,
     /// The arguments as the frame carried them, maybe clipped.
     pub args: Value,
-    /// Whether any string in them was clipped.
-    pub clipped: bool,
+    /// The strings in them that were clipped, with paths into the
+    /// arguments.
+    pub clipped: Vec<Clip>,
     /// The command line, for a tool with command rules.
     pub argv: Option<Vec<String>>,
+    /// Whether `argv` runs through a shell: a rule for one would cover every
+    /// program.
+    pub shell: bool,
     /// When it times out, on the server's clock.
     pub expires_at_ms: u64,
 }
@@ -290,8 +365,18 @@ impl Prompt {
             name: request.name.clone(),
             risk: request.risk,
             args: request.args.clone(),
-            clipped: !request.clipped.is_empty(),
+            clipped: request
+                .clipped
+                .iter()
+                .filter_map(|c| {
+                    Some(Clip {
+                        path: c.path.strip_prefix("/args")?.to_owned(),
+                        chars: c.chars,
+                    })
+                })
+                .collect(),
             argv: request.command.as_ref().map(|c| c.argv.clone()),
+            shell: request.command.as_ref().is_some_and(|c| c.shell),
             expires_at_ms: request.expires_at_ms,
         }
     }
@@ -409,6 +494,17 @@ impl Store {
                     self.queued = self.queued.saturating_sub(1);
                 }
             }
+            ServerMessage::ReasoningDelta(d) => {
+                if let Some(t) = self.on_turn(&d.event.turn_id) {
+                    match t.live.last_mut() {
+                        Some(Entry {
+                            item: Item::Thought(_, text),
+                            ..
+                        }) => text.push_str(&d.event.text),
+                        _ => t.push_live(Item::Thought(None, d.event.text.clone())),
+                    }
+                }
+            }
             ServerMessage::AssistantDelta(d) => {
                 if let Some(t) = self.on_turn(&d.event.turn_id) {
                     match t.live.last_mut() {
@@ -428,6 +524,8 @@ impl Store {
                         summary: summary(&call.event.args),
                         result: None,
                         scope: None,
+                        turn: None,
+                        child: None,
                     }));
                 }
             }
@@ -574,6 +672,11 @@ impl Store {
             return;
         };
         let scope = Some(body.session_key.clone());
+        if body.parent_session_key == t.key
+            && let Some(tool) = t.live_tool(&body.parent_call_id)
+        {
+            tool.child.get_or_insert_with(|| body.session_key.clone());
+        }
         match &body.event {
             NestedAgentEvent::ToolCall(call) => t.push_live(Item::Tool(Tool {
                 call: call.call_id.clone(),
@@ -581,6 +684,8 @@ impl Store {
                 summary: summary(&call.args),
                 result: None,
                 scope,
+                turn: Some(call.turn_id.clone()),
+                child: None,
             })),
             NestedAgentEvent::ToolResult(r) => {
                 if let Some(tool) = t.live_tool(&r.call_id) {

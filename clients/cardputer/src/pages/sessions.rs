@@ -11,8 +11,8 @@ use darkwire_protocol::rest::{SessionListResponse, SessionMessagesResponse, Sess
 use darkwire_protocol::ws::ServerMessage;
 use gh0st_app::prelude::*;
 
-use crate::app::{self, App, CLIP, Load, PAGE_ROWS, Shared, Status, encode, keys};
-use crate::net::conn::{Action as ConnAction, Conn};
+use crate::app::{self, App, Failure, Load, PAGE_ROWS, Shared, Status, encode, keys, tail_path};
+use crate::net::conn::Action as ConnAction;
 use crate::net::fetch::{Fetches, NetError};
 use crate::net::http::Response;
 use crate::net::link::{Event, Link, Masks};
@@ -31,6 +31,7 @@ const REFRESH: u32 = 4;
 const SERVER: u32 = 5;
 const SIGN_OUT: u32 = 6;
 const MORE: u32 = 7;
+const SIGNED_OUT: u32 = 8;
 
 /// A read this page started.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,8 +55,11 @@ pub struct Sessions {
     clock: Option<Timer>,
     /// A name lookup's first address.
     found: Option<SocketAddr>,
-    /// This turn was asked for again after a frame too big to read.
-    rewound: bool,
+    /// The conversation whose turn was asked for again after a frame too
+    /// big to read. A conversation opened since, by any page, has not been.
+    rewound: Option<String>,
+    /// The chat a dialog was opened for.
+    target: Option<SessionSummary>,
 }
 
 impl Sessions {
@@ -70,7 +74,8 @@ impl Sessions {
             lookup: None,
             clock: None,
             found: None,
-            rewound: false,
+            rewound: None,
+            target: None,
         }
     }
 
@@ -212,26 +217,36 @@ impl Sessions {
 
     /// The server refused the token: forget it and ask again.
     fn signed_out(&mut self, cx: &mut Cx) {
-        let (link, above) = {
+        let above = {
             let mut a = self.app.borrow_mut();
-            a.conn = Conn::new();
-            a.token = None;
-            a.status = Status::SignedOut;
-            a.background = false;
-            if let Some(server) = a.server.as_ref().map(ToString::to_string) {
-                a.vault.forget(&server);
-            }
-            (a.link.take(), a.depth)
+            a.forget_sign_in(cx);
+            a.depth
         };
-        if let Some(link) = link {
-            link.close(cx);
-        }
-        self.fetches.cancel_where(cx, |req| *req != Req::Logout);
-        self.arm(cx);
         // Login opens over the list, so closing it lands where the dial is.
         for _ in 0..above {
             cx.back();
         }
+        if above == 0 && cx.asking() {
+            // The list's own question would stay up over Login; this one
+            // takes its place, and its answer opens Login.
+            self.fetches.cancel_where(cx, |req| *req != Req::Logout);
+            self.target = None;
+            let a = self.app.borrow();
+            let dialog = Dialog::confirm(&a.tr(k::status::SIGNED_OUT), &a.tr(k::login::AGAIN))
+                .yes(&a.tr(k::login::SIGN_IN));
+            drop(a);
+            cx.ask(SIGNED_OUT, dialog);
+            return;
+        }
+        self.ask_again(cx);
+    }
+
+    /// Signed out, with nothing above the list.
+    fn ask_again(&mut self, cx: &mut Cx) {
+        self.fetches.cancel_where(cx, |req| *req != Req::Logout);
+        self.rewound = None;
+        self.target = None;
+        self.arm(cx);
         cx.push(Login::new(self.app.clone()));
     }
 
@@ -258,7 +273,15 @@ impl Sessions {
                     // Too big to read: ask for the turn again, once, and read
                     // the rest over REST. A frame in the turn's own log comes
                     // back on every replay, so a second rewind would loop.
-                    if !std::mem::replace(&mut self.rewound, true) {
+                    let open = self
+                        .app
+                        .borrow()
+                        .store
+                        .transcript
+                        .as_ref()
+                        .map(|t| t.key.clone());
+                    if open.is_some() && self.rewound != open {
+                        self.rewound = open;
                         let actions = self.app.borrow_mut().conn.rewind();
                         self.act(cx, actions);
                     }
@@ -316,7 +339,7 @@ impl Sessions {
                 }
             }
             Effect::TurnEnded => {
-                self.rewound = false;
+                self.rewound = None;
                 if !cx.in_front() {
                     let a = self.app.borrow();
                     let title = a.tr(k::notice::ANSWERED);
@@ -334,6 +357,7 @@ impl Sessions {
                 }
             }
             Effect::Follow(key) => {
+                self.rewound = None;
                 self.app.borrow_mut().attach(cx, &key);
                 self.fetch_tail(cx);
             }
@@ -400,10 +424,7 @@ impl Sessions {
         else {
             return;
         };
-        let path = format!(
-            "/api/sessions/{}/messages?order=desc&limit={PAGE_ROWS}&clip={CLIP}&reasoning=false",
-            encode(&key)
-        );
+        let path = tail_path(&key, self.app.borrow().reasoning);
         self.start_fetch(cx, Req::Tail(key), "GET", &path, None);
     }
 
@@ -412,19 +433,14 @@ impl Sessions {
         if req == Req::Logout {
             return;
         }
-        let response = match result {
-            Ok(r) if r.head.status == 401 => {
+        let answer = self.app.borrow().answer(result);
+        let response = match answer {
+            Ok(r) => r,
+            Err(Failure::SignedOut) => {
                 self.signed_out(cx);
                 return;
             }
-            Ok(r) if (200..300).contains(&r.head.status) => r,
-            Ok(r) => {
-                let why = self.app.borrow().status_error(&r);
-                self.failed(cx, &req, why);
-                return;
-            }
-            Err(e) => {
-                let why = self.app.borrow().net_error(&e);
+            Err(Failure::Why(why)) => {
                 self.failed(cx, &req, why);
                 return;
             }
@@ -450,6 +466,7 @@ impl Sessions {
                     Ok(page) => {
                         if let Some(t) = a.store.transcript.as_mut().filter(|t| t.key == key) {
                             t.set_tail(&page.messages, page.next_cursor);
+                            t.link_runs(&page.subagent_runs);
                         }
                         a.tail_load = Load::Idle;
                     }
@@ -490,6 +507,7 @@ impl Sessions {
     }
 
     fn open(&mut self, cx: &mut Cx, key: &str, title: &str) {
+        self.rewound = None;
         self.app.borrow_mut().attach(cx, key);
         self.fetch_tail(cx);
         cx.push(Chat::new(self.app.clone(), title));
@@ -499,6 +517,7 @@ impl Sessions {
         if self.app.borrow().token.is_none() {
             return;
         }
+        self.rewound = None;
         self.app.borrow_mut().new_session(cx);
         let title = self.app.borrow().tr(k::sessions::UNTITLED);
         cx.push(Chat::new(self.app.clone(), &title));
@@ -615,7 +634,8 @@ impl Page for Sessions {
         match id {
             NEW => self.new_chat(cx),
             RENAME => {
-                if let Some(s) = self.selected() {
+                self.target = self.selected();
+                if let Some(s) = &self.target {
                     let a = self.app.borrow();
                     let dialog = Dialog::text(&a.tr(k::sessions::RENAME_TITLE), "")
                         .value(&s.title)
@@ -625,7 +645,8 @@ impl Page for Sessions {
                 }
             }
             DELETE => {
-                if self.selected().is_some() {
+                self.target = self.selected();
+                if self.target.is_some() {
                     let a = self.app.borrow();
                     let dialog = Dialog::confirm(
                         &a.tr(k::sessions::DELETE_TITLE),
@@ -649,7 +670,12 @@ impl Page for Sessions {
     }
 
     fn answer(&mut self, id: u32, answer: Answer, cx: &mut Cx) {
-        let Some(s) = self.selected() else { return };
+        if id == SIGNED_OUT {
+            self.ask_again(cx);
+            return;
+        }
+        // The list may have been read again while the dialog was up.
+        let Some(s) = self.target.take() else { return };
         match (id, answer) {
             (RENAME, Answer::Yes(title)) if !title.trim().is_empty() => {
                 let title = title.trim().to_owned();
@@ -672,12 +698,18 @@ impl Page for Sessions {
     }
 
     fn start(&mut self, cx: &mut Cx) {
-        let server = cx.settings().get_str(keys::SERVER).and_then(Target::parse);
-        self.app.borrow_mut().server = server;
+        if let Some(server) = cx.settings().get_str(keys::SERVER).and_then(Target::parse) {
+            self.app.borrow_mut().server = Some(server);
+        }
+        self.app.borrow_mut().reasoning = cx.settings().get_bool(keys::REASONING).unwrap_or(false);
         self.settle(cx, true);
     }
 
     fn uncovered(&mut self, cx: &mut Cx) {
+        if std::mem::take(&mut self.app.borrow_mut().reauth) {
+            self.ask_again(cx);
+            return;
+        }
         self.settle(cx, false);
         if self.app.borrow().token.is_some() && self.app.borrow().sessions_load != Load::Loading {
             self.load_list(cx);

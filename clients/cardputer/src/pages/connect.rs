@@ -6,6 +6,7 @@ use gh0st_app::prelude::*;
 use crate::app::{Load, Shared, Status, keys};
 use crate::net::conn::Conn;
 use crate::net::sock::Target;
+use crate::pages::unwinding;
 
 const ADDRESS: u32 = 1;
 
@@ -52,6 +53,10 @@ impl Page for Connect {
 
     fn stop(&mut self, _: &mut Cx) {
         self.app.borrow_mut().depth -= 1;
+    }
+
+    fn uncovered(&mut self, cx: &mut Cx) {
+        unwinding(&self.app, cx);
     }
 
     fn answer(&mut self, id: u32, answer: Answer, cx: &mut Cx) {

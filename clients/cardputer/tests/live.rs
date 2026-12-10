@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
-use darkwire_cardputer::app::{App, Memory, Shared, Status};
+use darkwire_cardputer::app::{App, Load, Memory, Shared, Status};
 use darkwire_cardputer::pages::sessions::Sessions;
 use darkwire_cardputer::store::Item;
 use gh0st_app::testing::Driver;
@@ -19,6 +19,8 @@ use serde_json::{Value, json};
 const PASSWORD: &str = "cardputer-password";
 const ANSWER: &str = "Hello from the fake model.";
 const AFTER_TOOL: &str = "Ran it.";
+/// What the fake model reasons when asked to think.
+const THOUGHT: &str = "Weighing it up.";
 
 /// The server binary, built with `--features test-hooks`. `None` when it
 /// is not named and the repo has no release build; named and missing fails.
@@ -100,6 +102,7 @@ fn answer(mut stream: TcpStream) {
         .cloned()
         .unwrap_or(Value::Null);
     let asks_to_run = last["role"] == "user" && last["content"].to_string().contains("run");
+    let thinks = last["role"] == "user" && last["content"].to_string().contains("think");
     let (text, call) = if last["role"] == "tool" {
         (AFTER_TOOL, None)
     } else if asks_to_run {
@@ -130,6 +133,9 @@ fn answer(mut stream: TcpStream) {
         format!("data: {c}\n\n")
     };
     let mut events = String::new();
+    if thinks {
+        events.push_str(&chunk(json!({"reasoning_content": THOUGHT}), None));
+    }
     for word in text.split_inclusive(' ') {
         events.push_str(&chunk(json!({"content": word}), None));
     }
@@ -388,4 +394,294 @@ fn an_approval_is_answered_on_its_page() {
         !a.store.busy && answers(a).iter().any(|t| t.trim() == AFTER_TOOL)
     });
     assert!(app.borrow().store.prompt.is_none());
+}
+
+/// A GET with the app's token: the status and the body.
+fn get(port: u16, token: &str, path: &str) -> (u16, String) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let request = format!(
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut answer = String::new();
+    let _ = stream.read_to_string(&mut answer);
+    let status = answer[9..12].parse().unwrap();
+    let body = answer
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b.to_owned())
+        .unwrap_or_default();
+    (status, body)
+}
+
+/// Presses `key` and draws, as the loop does between keys a person types.
+fn press(d: &mut Driver, key: &str) {
+    d.keys(key);
+    d.frame();
+}
+
+/// The open chat's key, and the stored entries' newest seq.
+fn open_chat(app: &App) -> (String, u64) {
+    let t = app.store.transcript.as_ref().unwrap();
+    (t.key.clone(), t.newest)
+}
+
+#[test]
+fn always_saves_the_rule_and_the_call_reads_back_whole() {
+    let Some(bin) = bin() else {
+        eprintln!("skipped: no darkwire binary; set DARKWIRE_BIN or build the release");
+        return;
+    };
+    let server = Server::start(&bin);
+    let (mut d, app) = signed_in(&server, 320, 170);
+
+    d.keys("enter\nenter\ntype run it\nenter");
+    until(&mut d, &app, "the approval", |a| a.approval_open);
+    // The narrowest wildcard comes first.
+    press(&mut d, "a");
+    assert_eq!(d.title(), app.borrow().tr("approval.always"));
+    press(&mut d, "enter");
+    until(&mut d, &app, "the answer after the tool", |a| {
+        !a.store.busy && answers(a).iter().any(|t| t.trim() == AFTER_TOOL)
+    });
+    let token = app.borrow().token.clone().unwrap();
+    let (status, settings) = get(server.port, &token, "/api/settings");
+    assert_eq!(status, 200);
+    assert!(
+        settings.contains(r#""argv":["echo","hi","*"]"#),
+        "{settings}"
+    );
+
+    // The call, opened from the transcript, names what the server finds.
+    until(&mut d, &app, "the stored turn", |a| {
+        open_chat(a).1 > 0 && !a.store.busy
+    });
+    press(&mut d, "esc");
+    press(&mut d, "up");
+    press(&mut d, "up");
+    press(&mut d, "enter");
+    assert_eq!(d.title(), "exec");
+    assert_eq!(d.lint(), Vec::<String>::new());
+    let (key, turn) = {
+        let a = app.borrow();
+        let t = a.store.transcript.as_ref().unwrap();
+        let turn = t
+            .entries()
+            .find_map(|e| match &e.item {
+                Item::Tool(_) => e.turn.clone(),
+                _ => None,
+            })
+            .unwrap();
+        (t.key.clone(), turn)
+    };
+    let (status, result) = get(
+        server.port,
+        &token,
+        &format!("/api/sessions/{key}/calls/call_1?turnId={turn}&part=result&clip=2048"),
+    );
+    assert_eq!(status, 200, "{result}");
+    assert!(result.contains("hi"), "{result}");
+}
+
+#[test]
+fn a_branch_regenerates_and_an_edit_asks_again() {
+    let Some(bin) = bin() else {
+        eprintln!("skipped: no darkwire binary; set DARKWIRE_BIN or build the release");
+        return;
+    };
+    let server = Server::start(&bin);
+    let (mut d, app) = signed_in(&server, 320, 240);
+
+    d.keys("enter\nenter\ntype hello\nenter");
+    until(&mut d, &app, "the answer", |a| {
+        !a.store.busy && open_chat(a).1 >= 2 && answers(a).len() == 1
+    });
+    let (first, _) = open_chat(&app.borrow());
+
+    // Branch after the answer: the chat moves to the fork, which holds both.
+    press(&mut d, "esc");
+    press(&mut d, "up");
+    press(&mut d, "enter");
+    assert_eq!(d.title(), app.borrow().tr("actions.title"));
+    // Copy, Regenerate, Branch, Info.
+    press(&mut d, "down");
+    press(&mut d, "down");
+    press(&mut d, "enter");
+    until(&mut d, &app, "the branch", |a| {
+        let (key, newest) = open_chat(a);
+        key != first && newest >= 2 && answers(a).len() == 1
+    });
+    assert_eq!(d.depth(), 2, "the same chat page, on the fork");
+
+    // Regenerate the answer: a new row replaces it.
+    let (_, before) = open_chat(&app.borrow());
+    press(&mut d, "up");
+    press(&mut d, "enter");
+    press(&mut d, "down");
+    press(&mut d, "enter");
+    until(&mut d, &app, "the answer again", |a| {
+        !a.store.busy && open_chat(a).1 > before && answers(a).len() == 1
+    });
+
+    // Edit the question: it is asked again in its new words.
+    press(&mut d, "up");
+    press(&mut d, "up");
+    press(&mut d, "enter");
+    // Copy, Edit.
+    press(&mut d, "down");
+    press(&mut d, "enter");
+    for _ in 0.."hello".len() {
+        d.keys("backspace");
+    }
+    d.keys("type hi there\nenter");
+    until(&mut d, &app, "the answer to the edit", |a| {
+        let shown: Vec<_> = a
+            .store
+            .transcript
+            .as_ref()
+            .unwrap()
+            .entries()
+            .map(|e| e.item.clone())
+            .collect();
+        !a.store.busy
+            && shown.contains(&Item::User("hi there".into()))
+            && !shown.contains(&Item::User("hello".into()))
+            && answers(a).len() == 1
+    });
+}
+
+/// Types `command` into the open chat and waits for its page to close.
+fn command(d: &mut Driver, command: &str) -> String {
+    d.keys(&format!("enter\ntype {command}\nenter"));
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while d.depth() > 2 {
+        assert!(Instant::now() < deadline, "{command} never finished");
+        d.pump(20);
+    }
+    d.toast().unwrap_or_default().to_owned()
+}
+
+#[test]
+fn commands_change_the_agent_and_keep_the_rest_of_it() {
+    let Some(bin) = bin() else {
+        eprintln!("skipped: no darkwire binary; set DARKWIRE_BIN or build the release");
+        return;
+    };
+    let server = Server::start(&bin);
+    let (mut d, app) = signed_in(&server, 320, 170);
+    d.keys("enter\nenter\ntype hello\nenter");
+    until(&mut d, &app, "the answer", |a| {
+        !a.store.busy && open_chat(a).1 >= 2 && answers(a).len() == 1
+    });
+    d.keys("esc");
+    let token = app.borrow().token.clone().unwrap();
+    let agent = || {
+        let (_, body) = get(server.port, &token, "/api/settings");
+        let settings: Value = serde_json::from_str(&body).unwrap();
+        settings["config"]["agents"]["list"]["default"].clone()
+    };
+
+    let note = command(&mut d, "/model qwen3");
+    assert!(note.contains("qwen3"), "{note}");
+    let entry = agent();
+    assert_eq!(
+        (&entry["model"], &entry["provider"]),
+        (&json!("qwen3"), &json!("fake"))
+    );
+    assert_eq!(
+        entry["tools"],
+        json!({"read": "allow", "exec": "ask"}),
+        "the rest survives"
+    );
+
+    command(&mut d, "/effort high");
+    assert_eq!(agent()["reasoningEffort"], "high");
+    command(&mut d, "/effort default");
+    assert!(
+        agent().get("reasoningEffort").is_none(),
+        "default leaves it out"
+    );
+    command(&mut d, "/temperature 0.5");
+    assert_eq!(agent()["temperature"], 0.5);
+
+    // From the menu: /effort is the ninth, and high the sixth level.
+    d.keys("enter\ntype /");
+    for _ in 0..8 {
+        press(&mut d, "down");
+    }
+    press(&mut d, "enter");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while d.title() != "/effort" {
+        assert!(Instant::now() < deadline, "the levels never came");
+        d.pump(20);
+    }
+    assert_eq!(d.lint(), Vec::<String>::new());
+    for _ in 0..5 {
+        press(&mut d, "down");
+    }
+    press(&mut d, "enter");
+    while d.depth() > 2 {
+        assert!(Instant::now() < deadline, "the level was never saved");
+        d.pump(20);
+    }
+    assert_eq!(agent()["reasoningEffort"], "high");
+
+    let note = command(&mut d, "/rename Plans");
+    assert!(note.contains("Plans"), "{note}");
+    assert_eq!(d.title(), "Plans");
+    let note = command(&mut d, "/agent default");
+    assert!(note.contains("default"), "{note}");
+    let note = command(&mut d, "/agent nobody");
+    assert!(note.contains("nobody"), "{note}");
+}
+
+/// The open chat's thought: how long, its words, and where to read it whole.
+fn thought(app: &App) -> Option<(Option<u64>, String, Option<String>, u64)> {
+    app.store
+        .transcript
+        .as_ref()?
+        .entries()
+        .find_map(|e| match &e.item {
+            Item::Thought(ms, words) => Some((*ms, words.clone(), e.clipped.clone(), e.seq)),
+            _ => None,
+        })
+}
+
+#[test]
+fn reasoning_is_left_out_until_shown_and_reads_back_whole() {
+    let Some(bin) = bin() else {
+        eprintln!("skipped: no darkwire binary; set DARKWIRE_BIN or build the release");
+        return;
+    };
+    let server = Server::start(&bin);
+    let (mut d, app) = signed_in(&server, 320, 170);
+    d.keys("enter\nenter\ntype think it over\nenter");
+    until(&mut d, &app, "the stored thought", |a| {
+        !a.store.busy && answers(a).len() == 1 && thought(a).is_some_and(|t| t.3 > 0)
+    });
+    let (ms, words, clipped, seq) = thought(&app.borrow()).unwrap();
+    assert!(ms.is_some(), "the time survives the words being left out");
+    assert_eq!(words, "");
+    assert_eq!(clipped.as_deref(), Some("/message/reasoning"));
+
+    let token = app.borrow().token.clone().unwrap();
+    let key = open_chat(&app.borrow()).0;
+    let (status, body) = get(
+        server.port,
+        &token,
+        &format!("/api/sessions/{key}/messages/{seq}?path=/message/reasoning&clip=0"),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(THOUGHT), "{body}");
+
+    press(&mut d, "esc");
+    press(&mut d, "r");
+    until(&mut d, &app, "the thought read with its words", |a| {
+        a.tail_load == Load::Idle && thought(a).is_some_and(|t| t.1 == THOUGHT && t.2.is_none())
+    });
+    assert_eq!(
+        app.borrow().status,
+        Status::Online,
+        "the socket took the change"
+    );
+    assert_eq!(d.lint(), Vec::<String>::new());
 }

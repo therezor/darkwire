@@ -9,6 +9,8 @@
     reason = "a fixture that does not hold is a failing test either way, and test frames are small"
 )]
 
+mod fake;
+mod flows;
 mod live;
 mod net_conn;
 mod net_fetch;
@@ -16,6 +18,9 @@ mod net_http;
 mod net_sock;
 mod net_ws;
 mod pages;
+mod pages_chat;
+mod pages_commands;
+mod pages_reader;
 mod render_markdown;
 mod render_wrap;
 mod store;

@@ -8,7 +8,10 @@
     "retrying": "Offline. Trying again in {{seconds}} s",
     "noServer": "No server yet",
     "lookupFailed": "Can't find {{host}}",
-    "signedOut": "Signed out"
+    "signedOut": "Signed out",
+    "percent": "{{percent}}%",
+    "context": "Context",
+    "tokens": "{{used}} of {{window}} tokens"
   },
   "connect": {
     "title": "Server",
@@ -31,7 +34,8 @@
     "throttled": "Too many tries. Wait a minute.",
     "unclaimed": "This server is not set up yet. Finish setup in a browser first.",
     "failed": "Could not sign in: {{reason}}",
-    "signingIn": "Signing in…"
+    "signingIn": "Signing in…",
+    "again": "Sign in again to go on."
   },
   "sessions": {
     "title": "Chats",
@@ -74,7 +78,7 @@
     "sending": "Sending…",
     "queued": "Queued",
     "refused": "Not sent: {{reason}}",
-    "thinking": "Thinking…",
+    "thinking": "Thinking",
     "empty": "Say something to start.",
     "older": "Earlier messages",
     "loading": "Loading…",
@@ -88,19 +92,24 @@
     "latest": "Latest",
     "pasteEmpty": "Nothing to paste",
     "group": "Chat",
-    "openCall": "Open call",
     "review": "Review approval",
-    "kilobytes": "{{count}} KB"
+    "kilobytes": "{{count}} KB",
+    "open": "Open",
+    "thought": "Thought for {{seconds}} s",
+    "showReasoning": "Show reasoning",
+    "hideReasoning": "Hide reasoning"
   },
   "call": {
-    "title": "Call",
     "args": "Arguments",
     "result": "Result",
     "none": "No result yet",
     "loading": "Loading…",
     "failed": "Couldn't load it: {{reason}}",
-    "more": "Load more",
-    "shown": "{{shown}} of {{total}} characters"
+    "read": "Read whole",
+    "clipped": "{{path}}: {{chars}} characters. Enter reads it whole.",
+    "chars": "{{chars}} characters",
+    "done": "done",
+    "run": "Open its run"
   },
   "approval": {
     "title": "Approve",
@@ -117,7 +126,8 @@
       "network": "Uses the network"
     },
     "noticeTitle": "Approval needed",
-    "noticeBody": "{{tool}} waits for your answer"
+    "noticeBody": "{{tool}} waits for your answer",
+    "always": "Always allow"
   },
   "notice": {
     "answered": "Answer ready",
@@ -128,5 +138,93 @@
     "timeout": "The server took too long",
     "status": "The server said {{status}}",
     "unreadable": "The server's answer made no sense"
+  },
+  "info": {
+    "title": "Turn",
+    "gone": "This turn is not stored.",
+    "seconds": "{{seconds}} s",
+    "model": "Model",
+    "provider": "Provider",
+    "input": "Tokens in",
+    "output": "Tokens out",
+    "cached": "Cached",
+    "reasoning": "Reasoning",
+    "time": "Time",
+    "wait": "First token",
+    "speed": "Speed",
+    "rate": "{{rate}} tokens/s",
+    "steps": "Steps",
+    "stopped": "Stopped",
+    "error": "Error",
+    "stop": {
+      "complete": "Finished",
+      "aborted": "Stopped",
+      "maxIterations": "Step limit",
+      "wallTimeout": "Time limit",
+      "error": "Failed"
+    }
+  },
+  "actions": {
+    "title": "Message",
+    "copy": "Copy",
+    "copied": "Copied",
+    "readWhole": "Read whole",
+    "edit": "Edit",
+    "regenerate": "Regenerate",
+    "branch": "Branch from here",
+    "info": "Turn info",
+    "editing": "Editing a message. Esc drops the edit.",
+    "branched": "Opened the branch",
+    "reasoning": "Reasoning"
+  },
+  "commands": {
+    "title": "Commands",
+    "working": "Working…",
+    "new": "Start a fresh chat",
+    "clear": "Forget this chat's history, keeping the chat",
+    "compact": "Summarise this chat into a new one",
+    "rename": "Retitle this chat",
+    "stop": "Stop the turn that is running",
+    "branch": "Fork this chat at your last message",
+    "agent": "Which agent this chat runs on",
+    "model": "Which model this chat's agent runs on",
+    "effort": "How hard this chat's agent is asked to think",
+    "temperature": "The sampling temperature this chat's agent sends",
+    "efforts": {
+      "default": "Sends none. The provider applies its own",
+      "off": "Asks for none"
+    },
+    "errors": {
+      "failed": "The command did not go through",
+      "noAgent": "No agent {{id}}.",
+      "noModel": "No model {{id}}.",
+      "nothingToBranch": "Nothing to branch from: you have not said anything here.",
+      "nothingYet": "Send a message first. There is no chat to act on yet.",
+      "notRunning": "No turn is running.",
+      "unknown": "No command /{{name}}. Type / to see them all.",
+      "usageAgent": "Usage: /agent <id>",
+      "usageEffort": "Usage: /effort <{{levels}}> or /effort default",
+      "usageModel": "Usage: /model <id>",
+      "usageRename": "Usage: /rename <title>",
+      "usageTemperature": "Usage: /temperature <a number from 0 to 2> or /temperature default"
+    },
+    "notes": {
+      "agentSet": "This chat now runs on {{id}}.",
+      "branched": "Branched at message {{seq}}.",
+      "cleared": "History cleared.",
+      "compacting": "Summarising this chat…",
+      "effortDefault": "{{agent}} now sends no reasoning effort. Saved.",
+      "effortSet": "{{agent}} now sends effort {{level}}. Saved.",
+      "modelSet": "{{agent}} now runs {{id}}. Saved.",
+      "renamed": "Renamed to “{{title}}”.",
+      "started": "Started a new chat.",
+      "stopping": "Stopping.",
+      "temperatureDefault": "{{agent}} now sends no temperature. Saved.",
+      "temperatureSet": "{{agent}} now sends temperature {{value}}. Saved."
+    }
+  },
+  "run": {
+    "earlier": "Earlier steps are not shown.",
+    "empty": "Nothing ran yet."
   }
 }

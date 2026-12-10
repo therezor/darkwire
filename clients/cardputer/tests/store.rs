@@ -1,6 +1,7 @@
 use darkwire_cardputer::store::{
     Effect, Item, MAX_ENTRIES, Store, Tone, Tool, summary, unwrap_tool_output,
 };
+use darkwire_protocol::messages::Clip;
 use darkwire_protocol::messages::StoredMessage;
 use darkwire_protocol::ws::ServerMessage;
 use serde_json::{Value, json};
@@ -96,6 +97,8 @@ fn a_tail_page_reads_oldest_first_with_results_on_their_calls() {
                 summary: "a.md".into(),
                 result: Some((true, "file text".into())),
                 scope: None,
+                turn: None,
+                child: None,
             }),
         ]
     );
@@ -139,6 +142,8 @@ fn the_running_turn_is_its_frames_and_not_its_stored_rows() {
                 summary: "ls -la".into(),
                 result: Some((false, "no".into())),
                 scope: None,
+                turn: None,
+                child: None,
             }),
             Item::Answer("Done".into()),
         ]
@@ -170,7 +175,7 @@ fn an_approval_is_held_until_answered_elsewhere_or_run() {
     let request = json!({
         "type": "tool.approvalRequest", "seq": 2, "turnId": "t", "callId": "c", "name": "exec",
         "args": {"command": "rm x"}, "risk": "exec", "expiresAtMs": 99,
-        "command": {"argv": ["rm", "x"], "shell": false}, "clipped": [{"path": "/command", "chars": 9000}],
+        "command": {"argv": ["rm", "x"], "shell": false}, "clipped": [{"path": "/args/command", "chars": 9000}, {"path": "/turnId", "chars": 1}],
     });
     assert_eq!(
         store.apply(&frame(request.clone()), 0),
@@ -179,7 +184,14 @@ fn an_approval_is_held_until_answered_elsewhere_or_run() {
     let prompt = store.prompt.clone().unwrap();
     assert_eq!(
         (prompt.call.as_str(), prompt.clipped, prompt.argv),
-        ("c", true, Some(vec!["rm".into(), "x".into()]))
+        (
+            "c",
+            vec![Clip {
+                path: "/command".into(),
+                chars: 9000
+            }],
+            Some(vec!["rm".into(), "x".into()])
+        )
     );
 
     let pending =
@@ -359,5 +371,221 @@ fn a_calls_line_is_its_telling_field() {
     assert_eq!(
         summary(&json!({"query": "x".repeat(200)})).chars().count(),
         121
+    );
+}
+
+#[test]
+fn a_clipped_text_and_an_attachment_are_marked_on_their_entry() {
+    let mut store = opened();
+    let mut long = row(
+        2,
+        Some("t"),
+        answer(
+            "Long… [9000 characters truncated] …end",
+            json!([{"id": "c", "name": "write", "argumentsJson": "{}"}]),
+        ),
+    );
+    long.clipped = vec![
+        Clip {
+            path: "/message/toolCalls/0/argumentsJson/content".to_owned(),
+            chars: 9_000,
+        },
+        Clip {
+            path: "/message/content/0/text".to_owned(),
+            chars: 9_000,
+        },
+    ];
+    let picture = row(
+        1,
+        Some("t"),
+        json!({"role": "user", "content": [{"type": "text", "text": "Look"}, {"type": "image", "mimeType": "image/png", "url": "/a.png"}]}),
+    );
+    let t = store.transcript.as_mut().unwrap();
+    t.set_tail(&[long, picture], None);
+    assert_eq!(t.newest, 2);
+    let entries: Vec<_> = t.entries().collect();
+    assert!(entries[0].attached && entries[0].clipped.is_none());
+    assert_eq!(
+        entries[1].clipped.as_deref(),
+        Some("/message/content/0/text")
+    );
+    assert!(
+        entries[2].clipped.is_none(),
+        "a call reads whole on its own page"
+    );
+}
+
+#[test]
+fn a_subagents_call_keeps_its_own_turn_and_an_approval_its_shell() {
+    let mut store = opened();
+    store.apply(&replay(Some("t"), true), 0);
+    let nested = json!({
+        "type": "subagent.event", "seq": 7, "turnId": "t", "parentSessionKey": "s1", "parentCallId": "p",
+        "agentId": "helper", "label": "", "sessionKey": "child", "depth": 1,
+        "event": {"type": "tool.call", "turnId": "ct", "callId": "cc", "name": "read", "args": {}, "risk": "safe"},
+    });
+    store.apply(&frame(nested), 0);
+    let call = store
+        .transcript
+        .as_ref()
+        .unwrap()
+        .entries()
+        .find_map(|e| match &e.item {
+            Item::Tool(t) if t.call == "cc" => Some(t.clone()),
+            _ => None,
+        });
+    let call = call.expect("the nested call shows");
+    assert_eq!(
+        (call.scope.as_deref(), call.turn.as_deref()),
+        (Some("child"), Some("ct"))
+    );
+
+    let shell = json!({
+        "type": "tool.approvalRequest", "seq": 8, "turnId": "t", "callId": "e", "name": "exec",
+        "args": {}, "risk": "exec", "expiresAtMs": 5,
+        "command": {"argv": ["sh", "-c", "ls"], "shell": true},
+    });
+    store.apply(&frame(shell), 0);
+    assert!(store.prompt.as_ref().unwrap().shell);
+}
+
+#[test]
+fn reasoning_shows_as_a_thought_before_its_answer() {
+    let mut store = opened();
+    let mut left_out = row(
+        2,
+        Some("t"),
+        json!({"role": "assistant", "content": [{"type": "text", "text": "Yes."}], "reasoningMs": 1_200}),
+    );
+    left_out.clipped.push(Clip {
+        path: "/message/reasoning".to_owned(),
+        chars: 40,
+    });
+    let read = row(
+        4,
+        Some("u"),
+        json!({"role": "assistant", "content": [{"type": "text", "text": "No."}], "reasoning": "Hmm.", "reasoningMs": 300}),
+    );
+    let t = store.transcript.as_mut().unwrap();
+    t.set_tail(&[read, left_out], None);
+    let entries: Vec<_> = t
+        .entries()
+        .map(|e| (e.item.clone(), e.clipped.clone()))
+        .collect();
+    assert_eq!(
+        entries,
+        [
+            (
+                Item::Thought(Some(1_200), String::new()),
+                Some("/message/reasoning".to_owned())
+            ),
+            (Item::Answer("Yes.".to_owned()), None),
+            (Item::Thought(Some(300), "Hmm.".to_owned()), None),
+            (Item::Answer("No.".to_owned()), None),
+        ]
+    );
+
+    store.apply(&replay(Some("v"), true), 0);
+    for text in ["Let me ", "see."] {
+        store.apply(
+            &frame(json!({"type": "reasoning.delta", "seq": 6, "turnId": "v", "text": text})),
+            0,
+        );
+    }
+    store.apply(
+        &frame(json!({"type": "assistant.delta", "seq": 7, "turnId": "v", "text": "Done."})),
+        0,
+    );
+    let live: Vec<_> = store
+        .transcript
+        .as_ref()
+        .unwrap()
+        .live
+        .iter()
+        .map(|e| e.item.clone())
+        .collect();
+    assert_eq!(
+        live,
+        [
+            Item::Thought(None, "Let me see.".to_owned()),
+            Item::Answer("Done.".to_owned())
+        ]
+    );
+}
+
+#[test]
+fn a_call_that_delegated_knows_where_its_subagent_ran() {
+    let mut store = opened();
+    store.apply(&replay(Some("t"), true), 0);
+    store.apply(
+        &frame(json!({"type": "tool.call", "seq": 6, "turnId": "t", "callId": "p", "name": "delegate", "args": {}, "risk": "safe"})),
+        0,
+    );
+    let nested = json!({
+        "type": "subagent.event", "seq": 7, "turnId": "t", "parentSessionKey": "s1", "parentCallId": "p",
+        "agentId": "helper", "label": "", "sessionKey": "child", "depth": 1,
+        "event": {"type": "tool.call", "turnId": "ct", "callId": "cc", "name": "read", "args": {}, "risk": "safe"},
+    });
+    store.apply(&frame(nested), 0);
+    let child = |store: &Store, call: &str| {
+        store
+            .transcript
+            .as_ref()
+            .unwrap()
+            .entries()
+            .find_map(|e| match &e.item {
+                Item::Tool(t) if t.call == call => Some(t.child.clone()),
+                _ => None,
+            })
+    };
+    assert_eq!(child(&store, "p"), Some(Some("child".to_owned())));
+    assert_eq!(
+        child(&store, "cc"),
+        Some(None),
+        "only the call that delegated"
+    );
+
+    // Read back, the page of rows names the run.
+    let mut store = opened();
+    let t = store.transcript.as_mut().unwrap();
+    t.set_tail(
+        &[row(
+            1,
+            Some("u"),
+            answer(
+                "",
+                json!([{"id": "d", "name": "delegate", "argumentsJson": "{}"}]),
+            ),
+        )],
+        None,
+    );
+    let page: darkwire_protocol::rest::SessionMessagesResponse = serde_json::from_value(json!({
+        "sessionKey": "s1", "messages": [],
+        "subagentRuns": {"d": {"sessionKey": "kid", "agentId": "helper", "label": "Helper"}},
+    }))
+    .unwrap();
+    t.link_runs(&page.subagent_runs);
+    assert_eq!(child(&store, "d"), Some(Some("kid".to_owned())));
+}
+
+#[test]
+fn reading_older_counts_a_thought_as_an_entry_of_its_own() {
+    let mut store = opened();
+    let t = store.transcript.as_mut().unwrap();
+    t.set_tail(&[row(3, Some("u"), user("Next"))], Some("c".to_owned()));
+    let thought = json!({"role": "assistant", "content": [{"type": "text", "text": "Yes."}], "reasoning": "Hmm.", "reasoningMs": 300});
+    let added = t.add_older(
+        &[row(2, Some("t"), thought), row(1, Some("t"), user("Sure?"))],
+        None,
+    );
+    assert_eq!(added, 3);
+    assert_eq!(
+        shown(&store),
+        [
+            Item::User("Sure?".to_owned()),
+            Item::Thought(Some(300), "Hmm.".to_owned()),
+            Item::Answer("Yes.".to_owned()),
+            Item::User("Next".to_owned()),
+        ]
     );
 }
