@@ -20,6 +20,7 @@ mod net_http;
 mod net_sock;
 mod net_ws;
 mod pages;
+mod pages_account;
 mod pages_automation;
 mod pages_chat;
 mod pages_commands;

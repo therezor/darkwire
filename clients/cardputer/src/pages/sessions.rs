@@ -21,6 +21,7 @@ use crate::net::fetch::{Fetches, NetError};
 use crate::net::http::Response;
 use crate::net::link::{Event, Link, Masks};
 use crate::net::sock::{Addr, Target};
+use crate::pages::account::Account;
 use crate::pages::approval::Approval;
 use crate::pages::automation::Automation;
 use crate::pages::chat::Chat;
@@ -43,6 +44,7 @@ const FIND: u32 = 9;
 const WORKSPACES: u32 = 10;
 const NOTIFICATIONS: u32 = 11;
 const AUTOMATION: u32 = 12;
+const ACCOUNT: u32 = 13;
 
 /// A read this page started.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -938,6 +940,12 @@ impl Page for Sessions {
                 .enabled(signed_in),
         );
         c.add(
+            Command::action(ACCOUNT, a.tr(k::sessions::ACCOUNT))
+                .keys("u")
+                .opens()
+                .enabled(signed_in),
+        );
+        c.add(
             Command::action(SERVER, a.tr(k::sessions::SERVER))
                 .keys("s")
                 .opens(),
@@ -995,6 +1003,7 @@ impl Page for Sessions {
             WORKSPACES => cx.push(Workspaces::manage(self.app.clone())),
             NOTIFICATIONS => cx.push(Notifications::new(self.app.clone())),
             AUTOMATION => cx.push(Automation::new(self.app.clone())),
+            ACCOUNT => cx.push(Account::new(self.app.clone())),
             SIGN_OUT => {
                 self.start_fetch(cx, Req::Logout, "POST", "/api/auth/logout", None);
                 self.signed_out(cx);
@@ -1062,6 +1071,9 @@ impl Page for Sessions {
             return;
         }
         self.ring();
+        if std::mem::take(&mut self.app.borrow_mut().signing_out) {
+            return self.command(SIGN_OUT, Step::Run, cx);
+        }
         // A chat a notification or a run named, as its row was just read.
         let opening = self.app.borrow_mut().opening.take();
         if let Some(chat) = opening {

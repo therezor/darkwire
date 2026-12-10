@@ -4,7 +4,9 @@
 //! purpose. The two implementations do not share code, so what keeps them honest
 //! is that they are held to the same answers.
 
-use darkwire_i18n::{instant_from_zoned_input, is_valid_time_zone, time_zone, zoned_input_value};
+use darkwire_i18n::{
+    instant_from_zoned_input, is_valid_time_zone, time_zone, time_zone_names, zoned_input_value,
+};
 use jiff::Timestamp;
 
 const KYIV: &str = "Europe/Kyiv";
@@ -179,5 +181,21 @@ fn a_former_name_still_names_its_zone() {
     assert_eq!(
         zoned_input_value(ms("2026-01-15T06:30:00Z"), "Europe/Kiev"),
         "2026-01-15T08:30"
+    );
+}
+
+#[test]
+fn the_zone_names_are_places_and_utc_each_valid_and_sorted() {
+    let names = time_zone_names();
+    assert!(names.len() > 300, "{} names", names.len());
+    assert!(names.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(names.iter().any(|name| name == KYIV));
+    assert!(names.iter().any(|name| name == "UTC"));
+    for odd in ["Factory", "posixrules", "Cuba", "Etc/GMT+5"] {
+        assert!(!names.iter().any(|name| name == odd), "{odd}");
+    }
+    assert!(
+        names.iter().all(|name| is_valid_time_zone(name)),
+        "a listed name the lookup refuses"
     );
 }

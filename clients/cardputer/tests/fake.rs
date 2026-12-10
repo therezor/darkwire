@@ -15,6 +15,8 @@ pub enum Reply {
     Http(u16, String),
     /// The upgrade, and the socket stays open.
     Socket,
+    /// A 200 that sets this session token, as a sign-in does.
+    Session(&'static str),
 }
 
 type Route = dyn Fn(&str, &str) -> Reply + Send + Sync;
@@ -157,6 +159,12 @@ fn serve(mut stream: TcpStream, port: u16, route: &Route, shared: &Mutex<Shared>
             let reply = format!(
                 "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
+            );
+            let _ = stream.write_all(reply.as_bytes());
+        }
+        Reply::Session(token) => {
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nSet-Cookie: darkwire_session={token}; Path=/; HttpOnly\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
             );
             let _ = stream.write_all(reply.as_bytes());
         }

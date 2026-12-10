@@ -934,3 +934,54 @@ fn a_notification_and_a_run_open_their_chats_and_run_now_runs_the_job() {
         answers(a).iter().any(|t| t.trim() == ANSWER)
     });
 }
+
+#[test]
+fn a_new_password_moves_the_device_to_a_new_session_and_the_old_one_is_refused() {
+    const NEW: &str = "a-new-cardputer-password";
+    let Some(bin) = bin() else {
+        eprintln!("skipped: no darkwire binary; set DARKWIRE_BIN or build the release");
+        return;
+    };
+    let server = Server::start(&bin);
+    let (mut d, app) = signed_in(&server, 320, 170);
+    let old = app.borrow().token.clone().unwrap();
+    shown(&mut d, "u");
+
+    // One wrong attempt only: the login throttle counts it.
+    d.keys(&format!(
+        "p\nenter\ntype not-the-password\nenter\ntype {NEW}\nenter\ntype {NEW}\nenter"
+    ));
+    let wrong = app.borrow().tr("account.wrong");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while d.toast() != Some(wrong.as_str()) {
+        assert!(Instant::now() < deadline, "{:?}", d.toast());
+        d.pump(20);
+    }
+    assert_eq!(app.borrow().token.as_deref(), Some(old.as_str()));
+
+    d.keys(&format!(
+        "p\nenter\ntype {PASSWORD}\nenter\ntype {NEW}\nenter\ntype {NEW}\nenter"
+    ));
+    until(&mut d, &app, "the new token", |a| {
+        a.token.as_deref().is_some_and(|t| t != old)
+    });
+    let fresh = app.borrow().token.clone().unwrap();
+    assert_eq!(get(server.port, &old, "/api/auth/me").0, 401);
+    assert_eq!(get(server.port, &fresh, "/api/auth/me").0, 200);
+
+    // The socket moved to the new session: a message still gets its answer.
+    d.keys("esc");
+    assert_eq!(d.depth(), 1);
+    d.keys("enter\nenter\ntype hello\nenter");
+    until(&mut d, &app, "the answer", |a| {
+        !a.store.busy && answers(a).iter().any(|t| t.trim() == ANSWER)
+    });
+    let (status, _) = send(
+        server.port,
+        &fresh,
+        "POST",
+        "/api/auth/login",
+        &json!({"username": "darkwire", "password": NEW}),
+    );
+    assert_eq!(status, 200, "the new password signs in");
+}

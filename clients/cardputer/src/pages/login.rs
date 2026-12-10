@@ -13,9 +13,6 @@ const USER: u32 = 1;
 const PASSWORD: u32 = 2;
 const SIGN_IN: u32 = 3;
 
-/// The cookie the server signs in with.
-const COOKIE: &str = "darkwire_session";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Req {
     Setup,
@@ -84,13 +81,15 @@ impl Login {
             return;
         }
         cx.idle();
-        let a = self.app.borrow();
+        let mut a = self.app.borrow_mut();
         let outcome = match result {
-            Ok(r) if (200..300).contains(&r.head.status) => r
-                .head
-                .cookie(COOKIE)
-                .map(str::to_owned)
-                .ok_or_else(|| a.tr(k::error::UNREADABLE)),
+            Ok(r) if (200..300).contains(&r.head.status) => {
+                if a.adopt(&r) {
+                    Ok(())
+                } else {
+                    Err(a.tr(k::error::UNREADABLE))
+                }
+            }
             Ok(r) if r.head.status == 401 => Err(a.tr(k::login::WRONG)),
             Ok(r) if r.head.status == 429 => Err(a.tr(k::login::THROTTLED)),
             Ok(r) => Err(a.tr_with(
@@ -104,14 +103,8 @@ impl Login {
         };
         drop(a);
         match outcome {
-            Ok(token) => {
+            Ok(()) => {
                 cx.settings().set_str(keys::USER, &self.user);
-                let mut a = self.app.borrow_mut();
-                if let Some(server) = a.server.as_ref().map(ToString::to_string) {
-                    a.vault.store(&server, &token);
-                }
-                a.token = Some(token);
-                drop(a);
                 cx.back();
             }
             Err(why) => {

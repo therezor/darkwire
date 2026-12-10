@@ -39,6 +39,36 @@ pub fn time_zone(name: &str) -> Option<TimeZone> {
         .filter(|zone| zone.iana_name() == Some(name))
 }
 
+/// The areas a place's zone is named under. The database also holds
+/// `Factory`, `posixrules`, `Etc/GMT+5` and old aliases such as `Cuba`,
+/// none of which a person picks.
+const AREAS: [&str; 10] = [
+    "Africa/",
+    "America/",
+    "Antarctica/",
+    "Arctic/",
+    "Asia/",
+    "Atlantic/",
+    "Australia/",
+    "Europe/",
+    "Indian/",
+    "Pacific/",
+];
+
+/// The zones a person picks from for `ui.timezone`, sorted: every place's
+/// zone the database knows, and UTC. For a client without `Intl`.
+#[must_use]
+pub fn time_zone_names() -> Vec<String> {
+    let mut names: Vec<String> = jiff::tz::db()
+        .available()
+        .map(|name| name.as_str().to_owned())
+        .filter(|name| name == "UTC" || AREAS.iter().any(|area| name.starts_with(area)))
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
 /// Whether the zone database knows this name. Case-sensitive, as the IANA names
 /// are. Cheap enough to call before trusting a config value.
 #[must_use]

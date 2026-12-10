@@ -1,6 +1,7 @@
 //! The pages. [`sessions::Sessions`] is the first and owns the connection;
 //! the rest open over it.
 
+pub mod account;
 pub mod approval;
 pub mod automation;
 pub mod call;
@@ -39,12 +40,12 @@ pub fn refused(app: &Shared, cx: &mut Cx) {
     cx.back();
 }
 
-/// For `uncovered` on a page above the list: closes it while a refusal, or
-/// a chat to open, unwinds the pages. True when it closed.
+/// For `uncovered` on a page above the list: closes it while a refusal, a
+/// chat to open or a sign-out unwinds the pages. True when it closed.
 pub fn unwinding(app: &Shared, cx: &mut Cx) -> bool {
     let closing = {
         let a = app.borrow();
-        a.reauth || a.opening.is_some()
+        a.reauth || a.opening.is_some() || a.signing_out
     };
     if closing {
         cx.back();

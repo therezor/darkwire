@@ -361,5 +361,31 @@
       "error": "Failed",
       "skipped": "Skipped"
     }
+  },
+  "account": {
+    "title": "Account",
+    "loading": "Loading your account…",
+    "failed": "Could not load your account: {{reason}}",
+    "name": "Name",
+    "changePassword": "Change password",
+    "noPassword": "No sign-in",
+    "nameTitle": "Name to sign in with",
+    "badName": "Letters, digits, dots, dashes and underscores, starting with a letter or a digit.",
+    "current": "Current password",
+    "new": "New password",
+    "newLine": "At least {{min}} characters. Behind it is an agent that can run commands.",
+    "short": "At least {{min}} characters.",
+    "confirm": "New password again",
+    "mismatch": "The two passwords do not match.",
+    "next": "next",
+    "changing": "Changing the password…",
+    "changed": "Password changed. Every other session is signed out.",
+    "wrong": "That is not the current password.",
+    "timezone": "Timezone",
+    "findZone": "Kyiv, Tokyo, UTC",
+    "noZone": "No timezone holds “{{query}}”.",
+    "zoneSet": "Times now read in {{zone}}.",
+    "until": "Session ends",
+    "signOut": "Sign out"
   }
 }

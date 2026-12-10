@@ -341,6 +341,9 @@ pub struct App {
     /// A chat a page above the list asked for: each page closes as it comes
     /// back to the front, and the list opens it.
     pub opening: Option<SessionSummary>,
+    /// Account asked to sign out: the list does it, since a request a page
+    /// makes closes with the page.
+    pub signing_out: bool,
     /// The words chips and bars hold.
     pub words: &'static Words,
     started: Instant,
@@ -375,6 +378,7 @@ impl App {
             workspace: DEFAULT_WORKSPACE_ID.to_owned(),
             unread: None,
             opening: None,
+            signing_out: false,
             words,
             started: Instant::now(),
             random: [0; 32],
@@ -412,6 +416,20 @@ impl App {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    }
+
+    /// Keeps the session `response` issued, for this server. False when it
+    /// carries none. A password change revokes every other session, so its
+    /// answer holds the only token that still works.
+    pub fn adopt(&mut self, response: &Response) -> bool {
+        let Some(token) = response.head.cookie(COOKIE).map(str::to_owned) else {
+            return false;
+        };
+        if let Some(server) = self.server.as_ref().map(ToString::to_string) {
+            self.vault.store(&server, &token);
+        }
+        self.token = Some(token);
+        true
     }
 
     /// Now on the server's clock, which stamps every row.
@@ -643,6 +661,7 @@ impl App {
         self.background = false;
         self.unread = None;
         self.opening = None;
+        self.signing_out = false;
         if let Some(server) = self.server.as_ref().map(ToString::to_string) {
             self.vault.forget(&server);
         }
@@ -651,6 +670,9 @@ impl App {
         }
     }
 }
+
+/// The cookie a sign-in, a claim or a password change sets.
+const COOKIE: &str = "darkwire_session";
 
 /// The longest text a list keeps of one row, in bytes. A page of whole
 /// rows is read and parsed once; only this much of each stays.
