@@ -8,5 +8,6 @@ pub mod copies;
 pub mod net;
 pub mod pages;
 pub mod render;
+pub mod schema;
 pub mod store;
 pub mod widgets;

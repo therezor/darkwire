@@ -158,6 +158,13 @@ impl Fake {
         let i = shared.requests.iter().position(|r| r.starts_with(line))?;
         serde_json::from_str(&shared.bodies[i]).ok()
     }
+
+    /// The body sent with the last request whose line starts `line`.
+    pub fn last_body(&self, line: &str) -> Option<serde_json::Value> {
+        let shared = self.shared.lock().unwrap();
+        let i = shared.requests.iter().rposition(|r| r.starts_with(line))?;
+        serde_json::from_str(&shared.bodies[i]).ok()
+    }
 }
 
 impl Drop for Fake {

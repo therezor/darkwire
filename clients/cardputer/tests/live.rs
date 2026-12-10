@@ -1513,3 +1513,127 @@ fn a_copy_edited_elsewhere_saves_back_and_a_change_on_the_server_is_kept_apart()
     assert_eq!(fs::read(&aside).unwrap(), b"again\n");
     assert_eq!(content_of(&server, &token, "doc.txt"), "theirs\n");
 }
+
+/// The fields of the object at `pointer`, in the order the server's schema
+/// lists them: the rows a form shows.
+fn fields_at(port: u16, token: &str, pointer: &str) -> Vec<String> {
+    let path = format!("/api/settings/schema?path={}", encode(pointer));
+    let (status, body) = get(port, token, &path);
+    assert_eq!(status, 200, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    darkwire_cardputer::schema::fields(&body["schema"])
+        .into_iter()
+        .map(|(name, _)| name.to_owned())
+        .collect()
+}
+
+/// Pumps until the toast says `text`.
+fn toast_is(d: &mut Driver, text: &str) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while d.toast() != Some(text) {
+        assert!(Instant::now() < deadline, "{:?}, not {text:?}", d.toast());
+        d.pump(20);
+    }
+}
+
+/// Pumps until the settings the server keeps pass `check`, and returns them.
+fn settled(
+    d: &mut Driver,
+    port: u16,
+    token: &str,
+    what: &str,
+    check: impl Fn(&Value) -> bool,
+) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let (_, body) = get(port, token, "/api/settings");
+        let config = serde_json::from_str::<Value>(&body).unwrap()["config"].clone();
+        if check(&config) {
+            return config;
+        }
+        assert!(Instant::now() < deadline, "{what}: {config}");
+        d.pump(50);
+    }
+}
+
+#[test]
+fn settings_save_an_agent_whole_and_rename_one_and_say_why_one_is_refused() {
+    let Some(bin) = bin() else {
+        eprintln!("skipped: no darkwire binary; set DARKWIRE_BIN or build the release");
+        return;
+    };
+    let server = Server::start(&bin);
+    let (mut d, app) = signed_in(&server, 320, 170);
+    let token = app.borrow().token.clone().unwrap();
+    let helper = json!({"agents": {"list": {"helper": {"model": "qwen3", "label": "Helper"}}}});
+    let (status, body) = send(server.port, &token, "PATCH", "/api/settings", &helper);
+    assert_eq!(status, 200, "{body}");
+    let rows = fields_at(server.port, &token, "/agents/list/default");
+    let temperature = rows.iter().position(|r| r == "temperature").unwrap();
+
+    shown(&mut d, "p\nenter");
+    // The agent's page draws from what the section read.
+    press(&mut d, "enter");
+    for _ in 0..temperature {
+        press(&mut d, "down");
+    }
+    d.keys("enter\ntype 0.5\nenter\nctrl+s");
+    let config = settled(&mut d, server.port, &token, "the temperature", |c| {
+        c["agents"]["list"]["default"]["temperature"] == 0.5
+    });
+    // The server has it; the device must have taken the answer too, or Esc
+    // still waits on the save.
+    let saved = app.borrow().tr("settings.saved");
+    toast_is(&mut d, &saved);
+    let entry = &config["agents"]["list"]["default"];
+    assert_eq!(
+        entry["tools"],
+        json!({"read": "allow", "exec": "ask", "todo": "allow"}),
+        "the rest of the entry survives"
+    );
+    assert_eq!(
+        (&entry["model"], &entry["provider"]),
+        (&json!("qwen3"), &json!("auto"))
+    );
+
+    // The server keeps the default agent's name, and says so.
+    d.keys("esc\nr");
+    d.keys(&format!(
+        "{}type main\nenter\nctrl+s",
+        "backspace\n".repeat(7)
+    ));
+    let (_, why) = send(
+        server.port,
+        &token,
+        "PATCH",
+        "/api/settings",
+        &json!({"renameAgents": [{"from": "default", "to": "main"}]}),
+    );
+    let why: Value = serde_json::from_str(&why).unwrap();
+    let note = app.borrow().tr_with(
+        "settings.refused",
+        darkwire_i18n::args!["reason" => why["error"]["message"].as_str().unwrap()],
+    );
+    toast_is(&mut d, &note);
+
+    // Back as it was; then the helper takes a new name and keeps its entry.
+    d.keys("r");
+    d.keys(&format!(
+        "{}type default\nenter\ndown\nr",
+        "backspace\n".repeat(4)
+    ));
+    d.keys(&format!(
+        "{}type aide\nenter\nctrl+s",
+        "backspace\n".repeat(6)
+    ));
+    let config = settled(&mut d, server.port, &token, "the rename", |c| {
+        c["agents"]["list"].get("aide").is_some()
+    });
+    let list = &config["agents"]["list"];
+    assert!(list.get("helper").is_none(), "{list}");
+    assert_eq!(list["aide"]["label"], "Helper");
+    assert_eq!(
+        list["default"]["temperature"], 0.5,
+        "the default kept its name"
+    );
+}

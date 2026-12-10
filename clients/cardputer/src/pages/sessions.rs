@@ -31,6 +31,7 @@ use crate::pages::connect::Connect;
 use crate::pages::files::Files;
 use crate::pages::login::Login;
 use crate::pages::notifications::{self, Notifications};
+use crate::pages::settings::Settings;
 use crate::pages::setup::Setup;
 use crate::pages::workspaces::Workspaces;
 use crate::pages::{KEPT_NOTICE, kept_told, status_word, tell_kept};
@@ -50,6 +51,7 @@ const NOTIFICATIONS: u32 = 11;
 const AUTOMATION: u32 = 12;
 const ACCOUNT: u32 = 13;
 const FILES: u32 = 14;
+const SETTINGS: u32 = 15;
 
 /// A read this page started.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1041,6 +1043,12 @@ impl Page for Sessions {
                 .enabled(signed_in),
         );
         c.add(
+            Command::action(SETTINGS, a.tr(k::settings::TITLE))
+                .keys("p")
+                .opens()
+                .enabled(signed_in),
+        );
+        c.add(
             Command::action(SERVER, a.tr(k::sessions::SERVER))
                 .keys("s")
                 .opens(),
@@ -1099,6 +1107,7 @@ impl Page for Sessions {
             NOTIFICATIONS => cx.push(Notifications::new(self.app.clone())),
             AUTOMATION => cx.push(Automation::new(self.app.clone())),
             ACCOUNT => cx.push(Account::new(self.app.clone())),
+            SETTINGS => cx.push(Settings::new(self.app.clone())),
             FILES => cx.push(Files::new(self.app.clone())),
             SIGN_OUT => {
                 self.start_fetch(cx, Req::Logout, "POST", "/api/auth/logout", None);
