@@ -143,6 +143,46 @@ jobs:
       - name: Test with coverage gates
         run: pnpm test:coverage
 
+  # The CardputerZero app: a Cargo workspace of its own, on the SDK's
+  # toolchain (`clients/cardputer/rust-toolchain.toml`), with the SDK from git.
+  # Its live tests skip here for want of a server binary; the e2e job runs them.
+  cardputer:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clients/cardputer
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: clients/cardputer
+
+      # Installs what the toolchain file names: the compiler, rustfmt, clippy
+      # and the musl target.
+      - name: Toolchain
+        run: rustup toolchain install
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --locked
+
+      # Static, linked by rust-lld: no cross compiler on the runner.
+      - name: Build for the device
+        run: cargo build --release --locked --target aarch64-unknown-linux-musl
+
+      # About 10% over the size today. Growing past it is a decision, made by
+      # raising the number here.
+      - name: Binary size
+        run: |
+          size=$(stat -c %s target/aarch64-unknown-linux-musl/release/darkwire)
+          echo "The device app is $size bytes."
+          test "$size" -le 3500000
+
   e2e:
     runs-on: ubuntu-latest
     steps:
@@ -191,6 +231,21 @@ jobs:
         run: pnpm --filter @darkwire/e2e test:e2e
         env:
           DARKWIRE_BIN: target/release/darkwire
+
+      # The CardputerZero app driven by keys against the same binary. Here
+      # rather than in the cardputer job, which would build the server a
+      # second time. One retry, as Playwright gets: the quiet-chat check
+      # fails about 1 run in 20 on an idle wake it cannot hold still.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: The device app against the server
+        working-directory: clients/cardputer
+        run: |
+          rustup toolchain install
+          cargo nextest run --locked --retries 1 -E 'test(/^live::/)'
+        env:
+          DARKWIRE_BIN: ${{ github.workspace }}/target/release/darkwire
 
       - if: failure()
         uses: actions/upload-artifact@v5

@@ -19,14 +19,14 @@ editing and leave the rest alone.
 ## Run what CI runs before you call a task finished
 
 Every task, before you write the summary. `pnpm check` is the check job, and
-`.github/workflows/ci.yml` is the other three. When this and
+`.github/workflows/ci.yml` is the other four. When this and
 [Development](docs/development.md#the-gate) disagree, that page wins.
 
 ```bash
 pnpm check          # typecheck, lint, token gates, format, shellcheck, i18n, protocol, test, build
 pnpm test:coverage  # the coverage job
 
-# the e2e and rust jobs: docs/development.md#the-gate
+# the e2e, rust and cardputer jobs: docs/development.md#the-gate
 ```
 
 Report what you actually ran. If you skipped e2e because the change was server-only,

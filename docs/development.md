@@ -54,7 +54,7 @@ one.
 ## The gate
 
 **`pnpm check` is the check job, not the whole gate.** It runs that job's nine steps in
-order, and CI is four jobs. Run all of it before calling something done.
+order, and CI is five jobs. Run all of it before calling something done.
 
 CI is [`.github/workflows/ci.yml`](../.github/workflows/ci.yml). It spells the check job
 out as named steps rather than calling `pnpm check`, so a failure names the gate on the
@@ -80,7 +80,20 @@ cargo deny check                                              # advisories, lice
 cargo nextest run --workspace
 cargo llvm-cov nextest --workspace --json --output-path coverage.json
 node scripts/coverage-gate.mjs coverage.json                  # per-crate bars
+
+# job: cardputer — the device app, its own workspace on its own toolchain
+cd clients/cardputer
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked                                           # live tests skip without a server
+cargo build --release --locked --target aarch64-unknown-linux-musl
+# the e2e job then runs its live tests against the server it built:
+DARKWIRE_BIN=../../target/release/darkwire cargo nextest run --locked --retries 1 -E 'test(/^live::/)'
 ```
+
+The device app is outside the coverage gate: it builds on another toolchain, with
+the Gh0st SDK from git. Its tests guard it instead, and a new guard branch still needs a
+test that fails without it.
 
 Notes that save a cycle:
 
