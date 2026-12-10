@@ -947,3 +947,90 @@ fn an_agent_saved_is_offered_where_agents_are_picked() {
         "helper"
     );
 }
+
+fn three_rules(config: &mut Value) {
+    config["agents"]["list"]["default"]["exec"]["rules"] = json!([
+        {"action": "allow", "argv": ["a"]},
+        {"action": "allow", "argv": ["b"]},
+        {"action": "allow", "argv": ["c"]},
+    ]);
+}
+
+/// The screen under the top bar, whose clock moves.
+fn body(d: &mut Driver) -> Vec<u16> {
+    let frame = d.frame();
+    let width = usize::try_from(frame.width()).unwrap();
+    frame.pixels()[20 * width..].to_vec()
+}
+
+/// Opens the default agent's exec settings, on its rules row.
+fn exec_rules(fake: &Fake, d: &mut Driver) {
+    section(fake, d, 0);
+    d.keys("enter");
+    down(d, row_of("/agents/list/x", "exec"));
+    d.keys("enter");
+    down(d, row_of("/agents/list/x/exec", "rules"));
+}
+
+#[test]
+fn a_list_item_moves_up_and_down_and_the_selection_follows() {
+    let fake = server_with(Opts {
+        seed: Some(three_rules),
+        ..Opts::default()
+    });
+    let (mut d, _app) = signed_in(&fake);
+    exec_rules(&fake, &mut d);
+    // a stays at the top, then goes down to the end and stays there.
+    d.keys("enter\nctrl+up\nctrl+down\nctrl+down\nctrl+down");
+    let body = saved(&fake, &mut d);
+    let argv: Vec<&Value> = body["agents"]["list"]["default"]["exec"]["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| &r["argv"][0])
+        .collect();
+    assert_eq!(argv, [&json!("b"), &json!("c"), &json!("a")]);
+}
+
+#[test]
+fn a_list_moved_or_cut_forgets_what_a_refusal_said_of_its_items() {
+    for cut in [false, true] {
+        let fake = server_with(Opts {
+            refuse: Some("/agents/list/default/exec/rules/2/argv"),
+            seed: Some(three_rules),
+            ..Opts::default()
+        });
+        let (mut d, _app) = signed_in(&fake);
+        // A change to save, on a row above the rules.
+        section(&fake, &mut d, 0);
+        d.keys("enter");
+        down(&mut d, row_of("/agents/list/x", "exec"));
+        d.keys("enter");
+        down(&mut d, row_of("/agents/list/x/exec", "timeoutMs"));
+        d.keys("enter\ntype 5\nenter");
+        for _ in 0..row_of("/agents/list/x/exec", "timeoutMs") {
+            d.keys("up");
+        }
+        down(&mut d, row_of("/agents/list/x/exec", "rules"));
+        // Still, past the selection's slide.
+        d.wait(500);
+        let clean = body(&mut d);
+        d.keys("ctrl+s");
+        answered(&fake, &mut d, PATCH);
+        // Past the refusal's toast.
+        d.pump(50).wait(2500);
+        assert_ne!(body(&mut d), clean, "the rules row is marked");
+        // The third item moves up, or goes and a new third takes its place.
+        d.keys("enter\ndown\ndown");
+        if cut {
+            d.keys("d");
+            hold_yes(&mut d);
+            d.keys("n\nesc");
+        } else {
+            d.keys("ctrl+up");
+        }
+        d.keys("esc");
+        d.wait(500);
+        assert_eq!(body(&mut d), clean, "cut: {cut}");
+    }
+}

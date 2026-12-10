@@ -29,6 +29,8 @@ const DELETE: u32 = 4;
 const EDIT: u32 = 5;
 const DISCARD: u32 = 6;
 const KEY: u32 = 7;
+const MOVE_UP: u32 = 8;
+const MOVE_DOWN: u32 = 9;
 
 /// The labels the web's bundle gives the settings. Read for the keys a
 /// section's schema names, then dropped.
@@ -126,6 +128,13 @@ impl Draft {
         self.before = job::editable(&job);
         self.after = self.before.clone();
         self.errors.clear();
+    }
+
+    /// Drops what a refused save said about anything under `at`: a list
+    /// reordered or cut names its items by places that moved.
+    fn forget_under(&mut self, at: &str) {
+        let under = format!("{}{at}/", self.root);
+        self.errors.retain(|(p, _)| !p.starts_with(&under));
     }
 
     /// The zone the install reads times in.
@@ -1172,6 +1181,28 @@ impl Form {
         cx.redraw();
     }
 
+    /// The selected item of a list moved `d` places, the selection with it.
+    /// At an end it stays.
+    fn shift(&mut self, cx: &mut Cx, d: isize) {
+        let Some(field) = self.selected() else { return };
+        let Ok(i) = field.name.parse::<usize>() else {
+            return;
+        };
+        let at = self.at.clone();
+        let mut draft = self.draft.borrow_mut();
+        let Some(Value::Array(items)) = draft.after.pointer_mut(&at) else {
+            return;
+        };
+        let Some(j) = i.checked_add_signed(d).filter(|j| *j < items.len()) else {
+            return;
+        };
+        items.swap(i, j);
+        draft.forget_under(&at);
+        drop(draft);
+        self.list.select(j);
+        cx.redraw();
+    }
+
     fn taken(&self, name: &str) -> Option<String> {
         let d = self.draft.borrow();
         let exists = d
@@ -1475,6 +1506,20 @@ impl Page for Form {
                 .opens()
                 .enabled(ready && picked && self.deletable()),
         );
+        // On at an end too: a key whose command is off reaches the list,
+        // which would move the selection instead.
+        if kind == Kind::List {
+            c.add(
+                Command::action(MOVE_UP, a.tr(k::settings::MOVE_UP))
+                    .keys("ctrl+up")
+                    .enabled(ready && picked),
+            );
+            c.add(
+                Command::action(MOVE_DOWN, a.tr(k::settings::MOVE_DOWN))
+                    .keys("ctrl+down")
+                    .enabled(ready && picked),
+            );
+        }
     }
 
     /// Each command is off until the section is read and while a save is
@@ -1489,6 +1534,8 @@ impl Page for Form {
                     self.ask_rename(cx, &field.name, &field.name, None);
                 }
             }
+            MOVE_UP => self.shift(cx, -1),
+            MOVE_DOWN => self.shift(cx, 1),
             DELETE if self.deletable() => {
                 let Some(field) = self.selected() else { return };
                 let a = self.app.borrow();
@@ -1550,12 +1597,16 @@ impl Page for Form {
                 }
             }
             (DELETE, Some(Target::Delete(pointer))) => {
+                let list = self.node_kind() == Kind::List;
                 // A renamed agent deleted goes under the name it was saved as.
                 let mut d = self.draft.borrow_mut();
                 if format!("{}{}", d.root, self.at) == "/agents/list" {
                     let name = pointer.rsplit('/').next().unwrap_or_default();
                     let name = name.replace("~1", "/").replace("~0", "~");
                     d.renames.retain(|(_, to)| *to != name);
+                }
+                if list {
+                    d.forget_under(&self.at);
                 }
                 drop(d);
                 self.set(cx, &pointer, None);
