@@ -30,6 +30,10 @@ serde_json = "1"
 sha1_smol = "1"
 socket2 = { version = "0.6", features = ["all"] }
 
+[dev-dependencies]
+# The SDK's own drawing crate, already built under gh0st-app: its icon table.
+gh0st-ui = { git = "https://github.com/therezor/CardPuterZeroOS", branch = "sdk-v1" }
+
 # The root workspace's rules, copied: a git dependency's workspace cannot be
 # inherited from here.
 [lints.rust]

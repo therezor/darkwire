@@ -172,6 +172,7 @@ dependencies = [
  "darkwire-i18n",
  "darkwire-protocol",
  "gh0st-app",
+ "gh0st-ui",
  "libc",
  "serde",
  "serde_json",

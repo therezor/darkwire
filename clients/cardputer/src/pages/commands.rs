@@ -862,7 +862,7 @@ impl Page for Slash {
     }
 
     fn icon(&self) -> &'static str {
-        "terminal"
+        "square-terminal"
     }
 
     fn status(&self) -> Option<(&str, Tone)> {
@@ -951,7 +951,13 @@ impl Page for Slash {
         let a = self.app.borrow();
         match &self.view {
             View::Working => {
-                ui.notice("terminal", None, &a.tr(k::commands::WORKING), "", &[]);
+                ui.notice(
+                    "square-terminal",
+                    None,
+                    &a.tr(k::commands::WORKING),
+                    "",
+                    &[],
+                );
             }
             View::Menu => {
                 let mut texts: Vec<(String, String)> = Builtin::ALL

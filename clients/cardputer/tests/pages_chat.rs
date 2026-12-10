@@ -1,7 +1,7 @@
 //! Chat with no server: choosing an entry, what Enter opens on it, and the
 //! helpers behind its actions.
 
-use darkwire_cardputer::app::{App, Memory, Shared, tokens};
+use darkwire_cardputer::app::{App, Memory, Shared};
 use darkwire_cardputer::pages::approval::{Approval, format_pattern, patterns};
 use darkwire_cardputer::pages::call::Call;
 use darkwire_cardputer::pages::chat::{Act, Chat, Move, acts, branch_point, bring};
@@ -203,16 +203,6 @@ fn patterns_match_the_web() {
         format_pattern(&quoted),
         r#"echo '' "say \"hi\"" "back\\slash" "a b""#
     );
-}
-
-#[test]
-fn token_counts_read_short() {
-    assert_eq!(tokens(999), "999");
-    assert_eq!(tokens(1_000), "1k");
-    assert_eq!(tokens(41_234), "41.2k");
-    assert_eq!(tokens(999_949), "999.9k");
-    assert_eq!(tokens(999_950), "1M");
-    assert_eq!(tokens(1_500_000), "1.5M");
 }
 
 fn entry(seq: u64, item: Item) -> Entry {

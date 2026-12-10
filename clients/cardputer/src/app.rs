@@ -13,9 +13,12 @@ use std::io::Read;
 use std::rc::Rc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use darkwire_i18n::{Args, DEFAULT_LOCALE, Translator};
-use gh0st_app::Cx;
+use darkwire_i18n::{
+    Args, DEFAULT_LOCALE, DurationUnit, Translator, duration_parts, format_token_count,
+    format_window_share,
+};
 use gh0st_app::secret::{Keyring, Lookup};
+use gh0st_app::{Cx, Tone};
 
 use darkwire_i18n::device_keys as k;
 use darkwire_protocol::rest::SessionSummary;
@@ -160,6 +163,10 @@ pub struct Words {
     pub close: &'static str,
     /// Top bar: how full the context is, by whole percent from 0 to 100.
     pub percent: Vec<&'static str>,
+    /// Top bar: a window holding something, but under one percent of it.
+    pub under_one: &'static str,
+    /// Top bar: past the window.
+    pub over: &'static str,
     /// Detail: the context's label.
     pub context: &'static str,
 }
@@ -188,8 +195,50 @@ impl Words {
                     )
                 })
                 .collect(),
+            under_one: Box::leak(
+                t.t(k::status::PERCENT, darkwire_i18n::args!["percent" => "<1"])
+                    .into_boxed_str(),
+            ),
+            over: word(k::status::OVER),
             context: word(k::status::CONTEXT),
         }))
+    }
+
+    /// How full the window is, as the web words it, in its tone: warning
+    /// from 80%, critical from 95% or past the window.
+    pub fn share(&self, used: u64, window: u64) -> Option<(&'static str, Tone)> {
+        if window == 0 {
+            return None;
+        }
+        let shown = format_window_share(used, window);
+        let word = match shown.trim_end_matches('%').parse::<usize>() {
+            Ok(n) => self.percent.get(n).copied().unwrap_or(self.over),
+            Err(_) => self.under_one,
+        };
+        let percent = used.saturating_mul(100) / window;
+        let tone = if used > window || percent >= 95 {
+            Tone::Critical
+        } else if percent >= 80 {
+            Tone::Warning
+        } else {
+            Tone::Info
+        };
+        Some((word, tone))
+    }
+}
+
+/// A duration as the web shows it: 850ms, 4.2s, 2m 05s, 1h 03m.
+pub fn duration(ms: u64) -> String {
+    #[allow(clippy::cast_precision_loss, reason = "no job runs 2^52 ms")]
+    let Some(parts) = duration_parts(ms as f64) else {
+        return String::new();
+    };
+    match parts.unit {
+        DurationUnit::Ms => format!("{}ms", parts.value),
+        DurationUnit::Second if parts.fractional => format!("{:.1}s", parts.value),
+        DurationUnit::Second => format!("{}s", parts.value),
+        DurationUnit::Minute => format!("{}m {:02}s", parts.value, parts.remainder),
+        DurationUnit::Hour => format!("{}h {:02}m", parts.value, parts.remainder),
     }
 }
 
@@ -200,23 +249,6 @@ pub fn tail_path(key: &str, reasoning: bool) -> String {
         "/api/sessions/{}/messages?order=desc&limit={PAGE_ROWS}&clip={CLIP}&reasoning={reasoning}",
         encode(key)
     )
-}
-
-/// A token count as people read it: 812, 41.2k, 1.5M.
-pub fn tokens(n: u64) -> String {
-    let short = |n: u64, unit: u64, mark: &str| {
-        let tenths = (n * 10 + unit / 2) / unit;
-        if tenths.is_multiple_of(10) {
-            format!("{}{mark}", tenths / 10)
-        } else {
-            format!("{}.{}{mark}", tenths / 10, tenths % 10)
-        }
-    };
-    match n {
-        0..1000 => n.to_string(),
-        1000..999_950 => short(n, 1000, "k"),
-        _ => short(n, 1_000_000, "M"),
-    }
 }
 
 /// Where a read stands.
@@ -346,6 +378,11 @@ impl App {
     /// A string with arguments.
     pub fn tr_with(&self, key: &str, args: &Args<'_>) -> String {
         self.t.t(key, args)
+    }
+
+    /// A token count as the web and the CLI show it: 950, 1.23k, 41.2k.
+    pub fn tokens(&self, n: u64) -> String {
+        format_token_count(n, self.t.locale().as_str())
     }
 
     /// Milliseconds since the app started.

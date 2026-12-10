@@ -589,3 +589,53 @@ fn reading_older_counts_a_thought_as_an_entry_of_its_own() {
         ]
     );
 }
+
+#[test]
+fn the_open_chats_jobs_come_from_its_status_and_go_when_another_opens() {
+    let mut store = opened();
+    let status = |key: &str| {
+        frame(json!({
+            "type": "session.status", "seq": 3, "sessionKey": key, "busy": false, "queueDepth": 0,
+            "jobs": [{"id": "j", "label": "npm test", "startedAtMs": 1}],
+        }))
+    };
+    store.apply(&status("other"), 0);
+    assert!(store.jobs.is_empty(), "another chat's jobs");
+    store.apply(&status("s1"), 0);
+    assert_eq!(store.jobs.len(), 1);
+    store.tasks = vec![serde_json::from_value(json!({"text": "Read", "status": "todo"})).unwrap()];
+    store.open("s2");
+    assert!(store.jobs.is_empty() && store.tasks.is_empty());
+}
+
+#[test]
+fn only_a_top_level_todo_that_succeeded_asks_for_the_plan_again() {
+    let mut store = opened();
+    store.apply(&replay(Some("t"), true), 0);
+    let call = |id: &str, name: &str| {
+        frame(
+            json!({"type": "tool.call", "seq": 6, "turnId": "t", "callId": id, "name": name, "args": {}, "risk": "safe"}),
+        )
+    };
+    let result = |id: &str, ok: bool| {
+        frame(
+            json!({"type": "tool.result", "seq": 7, "turnId": "t", "callId": id, "ok": ok, "content": "x", "durationMs": 1}),
+        )
+    };
+    store.apply(&call("a", "todo"), 0);
+    store.apply(&call("b", "todo"), 0);
+    store.apply(&call("c", "read"), 0);
+    assert_eq!(store.apply(&result("a", true), 0), vec![Effect::FetchTasks]);
+    assert_eq!(
+        store.apply(&result("b", false), 0),
+        vec![],
+        "a refused write moved nothing"
+    );
+    assert_eq!(store.apply(&result("c", true), 0), vec![]);
+
+    let reset = frame(json!({"type": "session.reset", "seq": 8, "sessionKey": "s1"}));
+    assert_eq!(
+        store.apply(&reset, 0),
+        vec![Effect::FetchTail, Effect::FetchTasks]
+    );
+}

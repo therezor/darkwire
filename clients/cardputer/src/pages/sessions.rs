@@ -7,7 +7,9 @@
 use std::net::SocketAddr;
 
 use darkwire_i18n::device_keys as k;
-use darkwire_protocol::rest::{SessionListResponse, SessionMessagesResponse, SessionSummary};
+use darkwire_protocol::rest::{
+    ContextResponse, SessionListResponse, SessionMessagesResponse, SessionSummary, TasksResponse,
+};
 use darkwire_protocol::ws::ServerMessage;
 use gh0st_app::prelude::*;
 
@@ -42,6 +44,10 @@ enum Req {
     Delete(String),
     Rename(String, String),
     Logout,
+    /// The open conversation's plan.
+    Tasks(String),
+    /// How full the open conversation's window is: the totals only.
+    Context(String),
 }
 
 /// The first page.
@@ -316,6 +322,7 @@ impl Sessions {
     fn effect(&mut self, cx: &mut Cx, effect: Effect) {
         match effect {
             Effect::FetchTail => self.fetch_tail(cx),
+            Effect::FetchTasks => self.fetch_tasks(cx),
             Effect::Approval => {
                 let (open, name) = {
                     let a = self.app.borrow();
@@ -425,12 +432,43 @@ impl Sessions {
             return;
         };
         let path = tail_path(&key, self.app.borrow().reasoning);
-        self.start_fetch(cx, Req::Tail(key), "GET", &path, None);
+        self.start_fetch(cx, Req::Tail(key.clone()), "GET", &path, None);
+        self.fetch_tasks(cx);
+        // Measuring rebuilds the system prompt. A turn's own figures come in
+        // its frames, so measure only a chat that has none yet.
+        let measured = {
+            let a = self.app.borrow();
+            a.store.context.is_some() || a.store.busy
+        };
+        if !measured {
+            let path = format!("/api/sessions/{}/context?summary=true", encode(&key));
+            self.start_fetch(cx, Req::Context(key), "GET", &path, None);
+        }
+    }
+
+    /// Reads the open conversation's plan.
+    fn fetch_tasks(&mut self, cx: &mut Cx) {
+        let key = {
+            let a = self.app.borrow();
+            if a.token.is_none() {
+                return;
+            }
+            let Some(t) = &a.store.transcript else { return };
+            t.key.clone()
+        };
+        let path = format!("/api/sessions/{}/tasks", encode(&key));
+        self.start_fetch(cx, Req::Tasks(key), "GET", &path, None);
     }
 
     fn done(&mut self, cx: &mut Cx, req: Req, result: Result<Response, NetError>) {
         // Signed out here already; whatever the server said changes nothing.
         if req == Req::Logout {
+            return;
+        }
+        // A conversation not started yet has neither.
+        if matches!(req, Req::Tasks(_) | Req::Context(_))
+            && matches!(&result, Ok(r) if r.head.status == 404)
+        {
             return;
         }
         let answer = self.app.borrow().answer(result);
@@ -473,6 +511,22 @@ impl Sessions {
                     Err(_) => a.tail_load = Load::Failed(a.tr(k::error::UNREADABLE)),
                 }
             }
+            Req::Tasks(key) => {
+                if let Ok(list) = serde_json::from_slice::<TasksResponse>(&response.body)
+                    && a.store.transcript.as_ref().is_some_and(|t| t.key == key)
+                {
+                    a.store.tasks = list.tasks;
+                }
+            }
+            Req::Context(key) => {
+                // A turn's own figures are newer than a measure made beside it.
+                if let Ok(c) = serde_json::from_slice::<ContextResponse>(&response.body)
+                    && a.store.transcript.as_ref().is_some_and(|t| t.key == key)
+                    && !a.store.busy
+                {
+                    a.store.context = Some((c.estimated_tokens, c.context_window_tokens));
+                }
+            }
             Req::Delete(key) => a.sessions.retain(|s| s.key != key),
             Req::Rename(key, title) => {
                 if let Some(s) = a.sessions.iter_mut().find(|s| s.key == key) {
@@ -490,6 +544,8 @@ impl Sessions {
         match req {
             Req::List | Req::More => a.sessions_load = Load::Failed(why),
             Req::Tail(_) => a.tail_load = Load::Failed(why),
+            // Neither is worth a word: the strip and the chip stay as they were.
+            Req::Tasks(_) | Req::Context(_) => {}
             Req::Delete(_) | Req::Rename(..) | Req::Logout => {
                 drop(a);
                 cx.toast_tone(Tone::Critical, &why);

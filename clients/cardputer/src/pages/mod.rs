@@ -6,12 +6,15 @@ pub mod call;
 pub mod chat;
 pub mod commands;
 pub mod connect;
+pub mod context;
 pub mod info;
+pub mod jobs;
 pub mod login;
 pub mod pick;
 pub mod reader;
 pub mod run;
 pub mod sessions;
+pub mod tasks;
 
 use gh0st_app::{Cx, Tone};
 

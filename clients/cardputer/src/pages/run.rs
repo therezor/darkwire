@@ -94,7 +94,7 @@ impl Page for Run {
     }
 
     fn icon(&self) -> &'static str {
-        "bot"
+        "sparkles"
     }
 
     fn status(&self) -> Option<(&str, Tone)> {
@@ -141,7 +141,7 @@ impl Page for Run {
     fn draw(&self, ui: &mut Ui) {
         let a = self.app.borrow();
         match &self.read {
-            None => ui.notice("bot", None, &a.tr(k::call::LOADING), "", &[]),
+            None => ui.notice("sparkles", None, &a.tr(k::call::LOADING), "", &[]),
             Some(Err(why)) => {
                 let text = a.tr_with(
                     k::call::FAILED,

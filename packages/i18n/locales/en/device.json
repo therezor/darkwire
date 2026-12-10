@@ -11,7 +11,8 @@
     "signedOut": "Signed out",
     "percent": "{{percent}}%",
     "context": "Context",
-    "tokens": "{{used}} of {{window}} tokens"
+    "tokens": "{{used}} of {{window}} tokens",
+    "over": "Over"
   },
   "connect": {
     "title": "Server",
@@ -97,7 +98,12 @@
     "open": "Open",
     "thought": "Thought for {{seconds}} s",
     "showReasoning": "Show reasoning",
-    "hideReasoning": "Hide reasoning"
+    "hideReasoning": "Hide reasoning",
+    "tasks": "Tasks",
+    "jobs": "Background jobs",
+    "context": "Context",
+    "plan": "Tasks {{progress}}",
+    "work": "{{plan}} · {{jobs}}"
   },
   "call": {
     "args": "Arguments",
@@ -226,5 +232,42 @@
   "run": {
     "earlier": "Earlier steps are not shown.",
     "empty": "Nothing ran yet."
+  },
+  "tasks": {
+    "title": "Tasks",
+    "clear": "Clear",
+    "empty": "No plan. The agent writes one with its todo tool.",
+    "progress": "{{done}}/{{total}}"
+  },
+  "jobs": {
+    "title": "Background jobs",
+    "stop": "Stop",
+    "stopping": "Stopping {{label}}",
+    "empty": "No job is running.",
+    "count_one": "{{count}} job",
+    "count_other": "{{count}} jobs"
+  },
+  "context": {
+    "title": "Context",
+    "used": "Used",
+    "ofWindow": "{{used}} of {{window}}",
+    "share": "Share",
+    "free": "Free",
+    "over": "Over the window",
+    "perMessage": "Per message",
+    "part": "{{tokens}} · {{share}}",
+    "count": "Counted",
+    "measured": "By the provider",
+    "estimated": "Estimated",
+    "agent": "Agent",
+    "missing": "Asked for, not found",
+    "nothingYet": "Nothing to measure yet. Send a message first.",
+    "labels": {
+      "systemPrompt": "System prompt",
+      "tools": "Tool definitions",
+      "messages": "Session",
+      "runtimeBlock": "Live state",
+      "other": "Unattributed"
+    }
   }
 }

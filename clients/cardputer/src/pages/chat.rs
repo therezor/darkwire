@@ -7,18 +7,22 @@ use std::rc::Rc;
 use darkwire_i18n::device_keys as k;
 use darkwire_protocol::messages::ContentPart;
 use darkwire_protocol::rest::{MessagePartResponse, SessionMessagesResponse, SessionSummary};
+use darkwire_protocol::tasks::TaskStatus;
 use gh0st_app::gfx::{Canvas, Color, Font, Rect, Theme};
 use gh0st_app::prelude::*;
 
-use crate::app::{App, Failure, Load, MAX_FRAME_OUT, Shared, encode, keys, tail_path, tokens};
+use crate::app::{App, Failure, Load, MAX_FRAME_OUT, Shared, encode, keys, tail_path};
 use crate::net::fetch::{Fetches, NetError};
 use crate::net::http::Response;
 use crate::pages::approval::Approval;
 use crate::pages::call::Call;
 use crate::pages::commands::{self, Fill, Slash};
+use crate::pages::context::Context;
 use crate::pages::info::Info;
+use crate::pages::jobs::Jobs;
 use crate::pages::pick::{Choice, Pick, Picked};
 use crate::pages::reader::Reader;
+use crate::pages::tasks::Tasks;
 use crate::pages::{failed, status_word, unwinding};
 use crate::render::markdown::{Style, paragraphs};
 use crate::render::wrap::wrap;
@@ -34,6 +38,9 @@ const LATEST: u32 = 6;
 const SEND: u32 = 7;
 const OPEN: u32 = 8;
 const REASONING: u32 = 9;
+const TASKS: u32 = 10;
+const JOBS: u32 = 11;
+const CONTEXT: u32 = 12;
 
 /// The composer's most lines on screen.
 const COMPOSER_LINES: i32 = 3;
@@ -665,22 +672,20 @@ impl Chat {
 
     /// The line over the composer: an edit under way, or an approval
     /// waiting.
+    /// The line over the composer: an edit under way, then an approval
+    /// waiting, then the plan and the jobs.
     fn banner(&self, a: &App) -> Option<(String, Tone)> {
         if self.editing.is_some() {
-            Some((a.tr(k::actions::EDITING), Tone::Info))
-        } else {
-            a.store
-                .prompt
-                .as_ref()
-                .filter(|_| !a.approval_open)
-                .map(|p| {
-                    let text = a.tr_with(
-                        k::chat::APPROVAL,
-                        darkwire_i18n::args!["tool" => p.name.as_str()],
-                    );
-                    (text, Tone::Warning)
-                })
+            return Some((a.tr(k::actions::EDITING), Tone::Info));
         }
+        if let Some(p) = a.store.prompt.as_ref().filter(|_| !a.approval_open) {
+            let text = a.tr_with(
+                k::chat::APPROVAL,
+                darkwire_i18n::args!["tool" => p.name.as_str()],
+            );
+            return Some((text, Tone::Warning));
+        }
+        work(a)
     }
 
     /// The transcript in `body`, with the chosen entry on screen.
@@ -873,6 +878,41 @@ pub fn bring(len: usize, up: usize, visible: usize, span: (usize, usize), moved:
         align_top
     };
     up.min(len.saturating_sub(visible))
+}
+
+/// The plan's progress and the running jobs, as one line.
+fn work(a: &App) -> Option<(String, Tone)> {
+    let tasks = &a.store.tasks;
+    let plan = (!tasks.is_empty()).then(|| {
+        let done = tasks
+            .iter()
+            .filter(|t| t.status == TaskStatus::Done)
+            .count();
+        let progress = a.tr_with(
+            k::tasks::PROGRESS,
+            darkwire_i18n::args![
+                "done" => i64::try_from(done).unwrap_or(i64::MAX),
+                "total" => i64::try_from(tasks.len()).unwrap_or(i64::MAX),
+            ],
+        );
+        a.tr_with(
+            k::chat::PLAN,
+            darkwire_i18n::args!["progress" => progress.as_str()],
+        )
+    });
+    let jobs = (!a.store.jobs.is_empty()).then(|| {
+        let count = i64::try_from(a.store.jobs.len()).unwrap_or(i64::MAX);
+        a.tr_with(k::jobs::COUNT, darkwire_i18n::args!["count" => count])
+    });
+    let line = match (plan, jobs) {
+        (Some(plan), Some(jobs)) => a.tr_with(
+            k::chat::WORK,
+            darkwire_i18n::args!["plan" => plan.as_str(), "jobs" => jobs.as_str()],
+        ),
+        (Some(one), None) | (None, Some(one)) => one,
+        (None, None) => return None,
+    };
+    Some((line, Tone::Info))
 }
 
 /// Milliseconds as seconds, to one decimal.
@@ -1148,15 +1188,8 @@ impl Page for Chat {
     fn status(&self) -> Option<(&str, Tone)> {
         let a = self.app.borrow();
         status_word(&a).or_else(|| {
-            let (used, window) = a.store.context.filter(|(_, w)| *w > 0)?;
-            let percent = (used.saturating_mul(100) / window).min(100);
-            let tone = match percent {
-                95.. => Tone::Critical,
-                80.. => Tone::Warning,
-                _ => Tone::Info,
-            };
-            let word = a.words.percent[usize::try_from(percent).unwrap_or(100)];
-            Some((word, tone))
+            let (used, window) = a.store.context?;
+            a.words.share(used, window)
         })
     }
 
@@ -1167,7 +1200,7 @@ impl Page for Chat {
             .map(|(used, window)| {
                 let value = a.tr_with(
                     k::status::TOKENS,
-                    darkwire_i18n::args!["used" => tokens(used), "window" => tokens(window)],
+                    darkwire_i18n::args!["used" => a.tokens(used), "window" => a.tokens(window)],
                 );
                 vec![(a.words.context, value)]
             })
@@ -1220,6 +1253,24 @@ impl Page for Chat {
             .enabled(!self.typing),
         );
         c.add(
+            Command::action(TASKS, a.tr(k::chat::TASKS))
+                .keys("t")
+                .opens()
+                .enabled(!self.typing && !a.store.tasks.is_empty()),
+        );
+        c.add(
+            Command::action(JOBS, a.tr(k::chat::JOBS))
+                .keys("j")
+                .opens()
+                .enabled(!self.typing && !a.store.jobs.is_empty()),
+        );
+        c.add(
+            Command::action(CONTEXT, a.tr(k::chat::CONTEXT))
+                .keys("u")
+                .opens()
+                .enabled(!self.typing && a.store.transcript.is_some()),
+        );
+        c.add(
             Command::action(REVIEW, a.tr(k::chat::REVIEW))
                 .keys("a")
                 .enabled(a.store.prompt.is_some()),
@@ -1270,6 +1321,20 @@ impl Page for Chat {
             SEND => self.send(cx),
             OPEN => self.open(cx),
             REASONING => self.reasoning(cx),
+            TASKS => cx.push(Tasks::new(self.app.clone())),
+            JOBS => cx.push(Jobs::new(self.app.clone())),
+            CONTEXT => {
+                let key = self
+                    .app
+                    .borrow()
+                    .store
+                    .transcript
+                    .as_ref()
+                    .map(|t| t.key.clone());
+                if let Some(key) = key {
+                    cx.push(Context::new(self.app.clone(), &key));
+                }
+            }
             _ => {}
         }
     }

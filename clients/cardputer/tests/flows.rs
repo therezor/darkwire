@@ -5,8 +5,10 @@ use std::time::{Duration, Instant};
 
 use darkwire_cardputer::app::{App, Memory, Shared, Status, Vault};
 use darkwire_cardputer::net::sock::{Addr, Target};
+use darkwire_cardputer::pages::context::Context;
 use darkwire_cardputer::pages::run::Run;
 use darkwire_cardputer::pages::sessions::Sessions;
+use darkwire_cardputer::pages::tasks::Tasks;
 use gh0st_app::testing::Driver;
 use serde_json::json;
 
@@ -210,11 +212,13 @@ fn a_refusal_on_the_call_page_closes_it_and_opens_login() {
         a.status == Status::SignedOut
     });
     at_login(&mut d, &app);
+    // The first refusal closes the page, so the other half may never go.
     let asked = fake.requests();
-    for part in ["args", "result"] {
+    let sent = ["args", "result"].iter().any(|part| {
         let want = format!("/calls/r?turnId=t0&part={part}&clip=");
-        assert!(asked.iter().any(|r| r.contains(&want)), "{asked:?}");
-    }
+        asked.iter().any(|r| r.contains(&want))
+    });
+    assert!(sent, "{asked:?}");
 }
 
 #[test]
@@ -479,4 +483,367 @@ fn a_deleted_run_says_so_and_keeps_the_page() {
     assert_eq!(d.depth(), 1);
     assert_ne!(app.borrow().status, Status::SignedOut);
     assert_eq!(d.lint(), Vec::<String>::new());
+}
+
+/// A server with `s1`, a plan of three tasks and a measured window. Past
+/// the open's own reads, clearing the plan and measuring again answer
+/// `later`.
+fn working(later: u16) -> Fake {
+    let measured = std::sync::atomic::AtomicUsize::new(0);
+    Fake::start(move |method, path| {
+        match (method, path) {
+        ("GET", p) if p.starts_with("/ws") => Reply::Socket,
+        ("GET", p) if p.starts_with("/api/sessions?") => Reply::Http(
+            200,
+            json!({"sessions": [{"key": "s1", "title": "First", "messageCount": 2, "createdAtMs": 1, "updatedAtMs": 2}], "total": 1})
+                .to_string(),
+        ),
+        ("GET", p) if p.starts_with("/api/sessions/s1/messages?") => Reply::Http(
+            200,
+            json!({"sessionKey": "s1", "messages": stored()}).to_string(),
+        ),
+        ("GET", "/api/sessions/s1/tasks") => Reply::Http(
+            200,
+            json!({"tasks": [
+                {"text": "Read", "status": "done"},
+                {"text": "Write", "status": "doing"},
+                {"text": "Test", "status": "todo"},
+            ]})
+            .to_string(),
+        ),
+        ("DELETE", "/api/sessions/s1/tasks") if later != 200 => {
+            Reply::Http(later, UNAUTHORIZED.to_owned())
+        }
+        ("DELETE", "/api/sessions/s1/tasks") => Reply::Http(200, json!({"tasks": []}).to_string()),
+        ("GET", "/api/sessions/s1/context?summary=true") => {
+            let n = measured.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if n > 0 && later != 200 {
+                return Reply::Http(later, UNAUTHORIZED.to_owned());
+            }
+            Reply::Http(
+                200,
+                json!({
+                    "sessionKey": "s1", "systemPrompt": "", "runtimeBlock": "", "tools": [], "messages": [],
+                    "estimatedTokens": 41_234, "contextWindowTokens": 131_072,
+                    "breakdown": {"systemPrompt": 30_000.0, "messages": 9_000.0, "runtimeBlock": 400.0},
+                    "measured": true, "agentId": "default",
+                })
+                .to_string(),
+            )
+        }
+        _ => Reply::Http(404, "{}".to_owned()),
+    }
+    })
+}
+
+#[test]
+fn opening_a_chat_reads_its_plan_and_its_window_and_clear_empties_the_plan() {
+    let fake = working(200);
+    let (mut d, app) = signed_in(&fake);
+    opened(&mut d, &app);
+    wait(&mut d, &app, "the plan and the window", |a| {
+        a.store.tasks.len() == 3 && a.store.context == Some((41_234, 131_072))
+    });
+    assert_eq!(d.lint(), Vec::<String>::new());
+
+    d.keys("t");
+    assert_eq!(d.title(), app.borrow().tr("tasks.title"));
+    d.frame();
+    assert_eq!(d.lint(), Vec::<String>::new());
+    d.keys("d");
+    wait(&mut d, &app, "the plan cleared", |a| {
+        a.store.tasks.is_empty()
+    });
+    assert!(
+        fake.requests()
+            .iter()
+            .any(|r| r == "DELETE /api/sessions/s1/tasks")
+    );
+    d.frame();
+    assert_eq!(d.lint(), Vec::<String>::new());
+
+    d.keys("esc\nu");
+    assert_eq!(d.title(), app.borrow().tr("context.title"));
+    let until = Instant::now() + Duration::from_secs(10);
+    while fake
+        .requests()
+        .iter()
+        .filter(|r| r.ends_with("/context?summary=true"))
+        .count()
+        < 2
+    {
+        assert!(Instant::now() < until, "the page never measured");
+        d.pump(10);
+    }
+    d.pump(50);
+    d.frame();
+    assert_eq!(d.lint(), Vec::<String>::new());
+}
+
+#[test]
+fn a_refusal_on_the_plan_or_the_window_closes_the_page_and_opens_login() {
+    for key in ["t\nd", "u"] {
+        let fake = working(401);
+        let (mut d, app) = signed_in(&fake);
+        opened(&mut d, &app);
+        wait(&mut d, &app, "the plan", |a| a.store.tasks.len() == 3);
+        d.keys(key);
+        assert_eq!(d.depth(), 3, "{key}");
+        wait(&mut d, &app, "the refusal", |a| {
+            a.status == Status::SignedOut
+        });
+        at_login(&mut d, &app);
+    }
+}
+
+#[test]
+fn a_job_shows_on_its_page_and_enter_stops_it() {
+    let fake = working(200);
+    let (mut d, app) = signed_in(&fake);
+    opened(&mut d, &app);
+    d.keys("j");
+    assert_eq!(d.depth(), 2, "no job, no page");
+    fake.send(
+        &json!({
+            "type": "session.status", "seq": 9, "sessionKey": "s1", "busy": false, "queueDepth": 0,
+            "jobs": [{"id": "j1", "label": "npm test", "startedAtMs": 1}],
+        })
+        .to_string(),
+    );
+    wait(&mut d, &app, "the job", |a| a.store.jobs.len() == 1);
+    d.keys("j");
+    assert_eq!(d.title(), app.borrow().tr("jobs.title"));
+    d.frame();
+    assert_eq!(d.lint(), Vec::<String>::new());
+    d.keys("enter");
+    let until = Instant::now() + Duration::from_secs(10);
+    while !fake
+        .heard()
+        .iter()
+        .any(|f| f.contains(r#""type":"job.stop""#) && f.contains(r#""id":"j1""#))
+    {
+        assert!(Instant::now() < until, "{:?}", fake.heard());
+        d.pump(10);
+    }
+}
+
+/// The window's totals as the server answers them.
+fn window() -> serde_json::Value {
+    json!({
+        "sessionKey": "s1", "systemPrompt": "", "runtimeBlock": "", "tools": [], "messages": [],
+        "estimatedTokens": 41_234, "contextWindowTokens": 131_072,
+        "breakdown": {"systemPrompt": 30_000.0}, "measured": true,
+    })
+}
+
+/// A server with `s1` whose plan and window answer after `delay` ms, the
+/// plan with `tasks`.
+fn slow(delay: u64, tasks: u16) -> Fake {
+    Fake::start(move |method, path| {
+        match (method, path) {
+        ("GET", p) if p.starts_with("/ws") => Reply::Socket,
+        ("GET", p) if p.starts_with("/api/sessions?") => Reply::Http(
+            200,
+            json!({"sessions": [{"key": "s1", "title": "First", "messageCount": 2, "createdAtMs": 1, "updatedAtMs": 2}], "total": 1})
+                .to_string(),
+        ),
+        ("GET", p) if p.starts_with("/api/sessions/s1/messages?") => Reply::Http(
+            200,
+            json!({"sessionKey": "s1", "messages": stored()}).to_string(),
+        ),
+        ("GET", "/api/sessions/s1/tasks") => {
+            std::thread::sleep(Duration::from_millis(delay));
+            if tasks == 200 {
+                Reply::Http(200, json!({"tasks": [{"text": "Read", "status": "todo"}]}).to_string())
+            } else {
+                Reply::Http(tasks, "{}".to_owned())
+            }
+        }
+        ("GET", "/api/sessions/s1/context?summary=true") => {
+            std::thread::sleep(Duration::from_millis(delay));
+            Reply::Http(200, window().to_string())
+        }
+        _ => Reply::Http(404, "{}".to_owned()),
+    }
+    })
+}
+
+/// Pumps until both of the open's side reads have gone out, then a while
+/// past their delay.
+fn after_side_reads(fake: &Fake, d: &mut Driver) {
+    let until = Instant::now() + Duration::from_secs(10);
+    let sent = |fake: &Fake| {
+        let asked = fake.requests();
+        asked.iter().any(|r| r.ends_with("/tasks"))
+            && asked.iter().any(|r| r.ends_with("summary=true"))
+    };
+    while !sent(fake) {
+        assert!(Instant::now() < until, "{:?}", fake.requests());
+        d.pump(10);
+    }
+    let until = Instant::now() + Duration::from_millis(600);
+    while Instant::now() < until {
+        d.pump(10);
+    }
+}
+
+#[test]
+fn a_late_window_is_dropped_once_a_turn_runs() {
+    let fake = slow(300, 200);
+    let (mut d, app) = signed_in(&fake);
+    d.keys("enter");
+    fake.send(
+        &json!({"type": "session.status", "seq": 9, "sessionKey": "s1", "busy": true, "queueDepth": 0, "jobs": []})
+            .to_string(),
+    );
+    wait(&mut d, &app, "the turn", |a| a.store.busy);
+    after_side_reads(&fake, &mut d);
+    let a = app.borrow();
+    assert_eq!(a.store.context, None, "the turn's own figures win");
+    assert_eq!(a.store.tasks.len(), 1, "the plan is not the turn's to give");
+}
+
+#[test]
+fn a_late_plan_and_window_are_dropped_once_the_chat_moved() {
+    let fake = slow(300, 200);
+    let (mut d, app) = signed_in(&fake);
+    d.keys("enter");
+    app.borrow_mut().store.open("s2");
+    after_side_reads(&fake, &mut d);
+    let a = app.borrow();
+    assert!(a.store.tasks.is_empty(), "another chat's plan");
+    assert_eq!(a.store.context, None, "another chat's window");
+}
+
+#[test]
+fn the_window_is_not_measured_beside_a_turn_nor_again_once_known() {
+    // Not started: the open's measure finds nothing.
+    let fake = Fake::start(|method, path| {
+        match (method, path) {
+        ("GET", p) if p.starts_with("/ws") => Reply::Socket,
+        ("GET", p) if p.starts_with("/api/sessions?") => Reply::Http(
+            200,
+            json!({"sessions": [{"key": "s1", "title": "First", "messageCount": 2, "createdAtMs": 1, "updatedAtMs": 2}], "total": 1})
+                .to_string(),
+        ),
+        ("GET", p) if p.starts_with("/api/sessions/s1/messages?") => Reply::Http(
+            200,
+            json!({"sessionKey": "s1", "messages": stored()}).to_string(),
+        ),
+        _ => Reply::Http(404, "{}".to_owned()),
+    }
+    });
+    let (mut d, app) = signed_in(&fake);
+    opened(&mut d, &app);
+    let count = |fake: &Fake, end: &str| {
+        fake.requests()
+            .iter()
+            .filter(|r| r.ends_with(end) || r.contains(end))
+            .count()
+    };
+    let tails = |fake: &Fake| count(fake, "/messages?order=desc");
+    let reads = tails(&fake);
+    after_side_reads(&fake, &mut d);
+    assert_eq!(count(&fake, "summary=true"), 1);
+
+    // A turn picked up mid-way reads the rows again, and measures nothing.
+    fake.send(
+        &json!({"type": "session.replay", "seq": 9, "sessionKey": "s1", "complete": false, "resumingTurnId": "t9", "epoch": "e"})
+            .to_string(),
+    );
+    let until = Instant::now() + Duration::from_secs(10);
+    while tails(&fake) <= reads {
+        assert!(Instant::now() < until, "{:?}", fake.requests());
+        d.pump(10);
+    }
+    assert!(app.borrow().store.busy);
+    assert_eq!(count(&fake, "summary=true"), 1, "beside a turn");
+
+    // Its figures come in its frames; its end reads the rows, not the window.
+    let reads = tails(&fake);
+    fake.send(
+        &json!({"type": "context.usage", "seq": 10, "sessionKey": "s1", "estimatedTokens": 500, "contextWindowTokens": 1_000})
+            .to_string(),
+    );
+    fake.send(
+        &json!({"type": "turn.end", "seq": 11, "turnId": "t9", "stopReason": "complete"})
+            .to_string(),
+    );
+    let until = Instant::now() + Duration::from_secs(10);
+    while tails(&fake) <= reads {
+        assert!(Instant::now() < until, "{:?}", fake.requests());
+        d.pump(10);
+    }
+    d.pump(50);
+    assert_eq!(app.borrow().store.context, Some((500, 1_000)));
+    assert_eq!(count(&fake, "summary=true"), 1, "known already");
+}
+
+#[test]
+fn a_plan_that_cannot_be_read_says_nothing() {
+    let fake = slow(0, 500);
+    let (mut d, app) = signed_in(&fake);
+    d.keys("enter");
+    after_side_reads(&fake, &mut d);
+    assert_eq!(d.toast(), None);
+    assert_eq!(d.depth(), 2);
+    let a = app.borrow();
+    assert!(a.store.tasks.is_empty());
+    assert_eq!(a.store.context, Some((41_234, 131_072)));
+}
+
+/// An app signed in to `fake` with `s1` open, for a page alone.
+fn signed_to(fake: &Fake) -> Shared {
+    let app = App::new(Box::new(Memory::default())).shared();
+    {
+        let mut a = app.borrow_mut();
+        a.server = Target::parse(&format!("http://127.0.0.1:{}", fake.port));
+        a.addr = Some(Addr::Tcp(([127, 0, 0, 1], fake.port).into()));
+        a.token = Some("token".to_owned());
+        a.store.open("s1");
+    }
+    app
+}
+
+/// Pumps until `fake` has seen `n` requests and answered them.
+fn served(fake: &Fake, d: &mut Driver, n: usize) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while fake.requests().len() < n {
+        assert!(Instant::now() < until, "{:?}", fake.requests());
+        d.pump(10);
+    }
+    d.pump(100);
+    d.frame();
+}
+
+#[test]
+fn the_window_page_fits_both_screens_measured_or_not_started() {
+    for (status, body) in [(200, window()), (404, json!({}))] {
+        for h in [170, 240] {
+            let body = body.to_string();
+            let fake = Fake::start(move |_, _| Reply::Http(status, body.clone()));
+            let mut d = Driver::sized(Context::new(signed_to(&fake), "s1"), 320, h);
+            served(&fake, &mut d, 1);
+            assert_eq!(d.lint(), Vec::<String>::new(), "{status} at 320x{h}");
+        }
+    }
+}
+
+#[test]
+fn a_plan_that_cannot_be_cleared_says_why() {
+    let fake = Fake::start(|_, _| {
+        Reply::Http(
+            500,
+            json!({"error": {"code": "internal", "message": "disk full"}}).to_string(),
+        )
+    });
+    let app = signed_to(&fake);
+    let mut d = Driver::sized(Tasks::new(app.clone()), 320, 170);
+    app.borrow_mut().store.tasks =
+        vec![serde_json::from_value(json!({"text": "Read", "status": "todo"})).unwrap()];
+    d.frame();
+    d.keys("d");
+    served(&fake, &mut d, 1);
+    assert!(d.toast().is_some(), "a failed clear is said");
+    assert_eq!(app.borrow().store.tasks.len(), 1, "and the plan stays");
 }

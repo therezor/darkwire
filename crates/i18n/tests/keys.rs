@@ -6,7 +6,8 @@ use darkwire_i18n::{DEFAULT_LOCALE, Translator, args, cli_bundle, keys};
 
 const PLURAL_SUFFIXES: [&str; 6] = ["_zero", "_one", "_two", "_few", "_many", "_other"];
 
-fn base_key(key: &str) -> &str {
+/// A plural key's base: `files_other` is `files`.
+pub fn base_key(key: &str) -> &str {
     PLURAL_SUFFIXES
         .iter()
         .find_map(|suffix| key.strip_suffix(suffix))

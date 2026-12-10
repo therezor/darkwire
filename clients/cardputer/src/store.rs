@@ -9,9 +9,10 @@ use std::collections::VecDeque;
 
 use darkwire_protocol::messages::{ChatMessage, Clip, ContentPart, StoredMessage};
 use darkwire_protocol::subagent::SubagentRunRef;
+use darkwire_protocol::tasks::TaskItem;
 use darkwire_protocol::tools::ToolRisk;
 use darkwire_protocol::ws::{
-    NestedAgentEvent, PendingApproval, ServerMessage, ToolApprovalRequest,
+    NestedAgentEvent, PendingApproval, RunningJob, ServerMessage, ToolApprovalRequest,
 };
 use serde_json::Value;
 
@@ -20,6 +21,9 @@ pub const MAX_ENTRIES: usize = 64;
 
 /// The most text a conversation keeps on the device, in bytes.
 pub const MAX_TEXT: usize = 256 * 1024;
+
+/// The tool that writes a conversation's plan.
+const TODO: &str = "todo";
 
 /// The longest one line of a tool's arguments, as a card shows it.
 const SUMMARY_CHARS: usize = 120;
@@ -387,6 +391,8 @@ impl Prompt {
 pub enum Effect {
     /// Read the open conversation's newest rows.
     FetchTail,
+    /// Read the open conversation's task list: the agent wrote it.
+    FetchTasks,
     /// An approval arrived for the open conversation.
     Approval,
     /// A turn ended.
@@ -414,6 +420,11 @@ pub struct Store {
     pub queued: u64,
     /// Context use: tokens, and the window.
     pub context: Option<(u64, u64)>,
+    /// The open conversation's background jobs, as the server last listed
+    /// them.
+    pub jobs: Vec<RunningJob>,
+    /// The open conversation's plan, as last read.
+    pub tasks: Vec<TaskItem>,
     /// The server's clock minus this one's, in milliseconds.
     pub clock_skew: i64,
 }
@@ -429,6 +440,8 @@ impl Store {
         self.busy = false;
         self.queued = 0;
         self.context = None;
+        self.jobs.clear();
+        self.tasks.clear();
     }
 
     /// A message the person sent, shown until its row is read.
@@ -535,6 +548,10 @@ impl Store {
                     .and_then(|t| t.live_tool(&r.event.call_id))
                 {
                     tool.result = Some((r.event.ok, unwrap_tool_output(&r.event.content)));
+                    // A subagent keeps a plan of its own, in its own session.
+                    if r.event.ok && tool.name == TODO && tool.scope.is_none() {
+                        out.push(Effect::FetchTasks);
+                    }
                 }
                 if self
                     .prompt
@@ -609,6 +626,7 @@ impl Store {
                 if self.is_open(&s.event.session_key) {
                     self.busy = s.event.busy;
                     self.queued = s.event.queue_depth;
+                    self.jobs.clone_from(&s.event.jobs);
                 }
             }
             ServerMessage::SessionReset(r) => {
@@ -616,6 +634,7 @@ impl Store {
                     let key = t.key.clone();
                     *t = Transcript::new(&key);
                     out.push(Effect::FetchTail);
+                    out.push(Effect::FetchTasks);
                 }
             }
             ServerMessage::SessionReplay(r) => {

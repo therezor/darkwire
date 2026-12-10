@@ -103,8 +103,17 @@ fn answer(mut stream: TcpStream) {
         .unwrap_or(Value::Null);
     let asks_to_run = last["role"] == "user" && last["content"].to_string().contains("run");
     let thinks = last["role"] == "user" && last["content"].to_string().contains("think");
+    let plans = last["role"] == "user" && last["content"].to_string().contains("plan");
     let (text, call) = if last["role"] == "tool" {
         (AFTER_TOOL, None)
+    } else if plans {
+        let tasks = json!({"tasks": [{"text": "Read", "status": "done"}, {"text": "Write", "status": "doing"}]});
+        (
+            "",
+            Some(
+                json!({"id": "call_1", "type": "function", "function": {"name": "todo", "arguments": tasks.to_string()}}),
+            ),
+        )
     } else if asks_to_run {
         (
             "",
@@ -180,7 +189,7 @@ impl Server {
         let config = json!({
             "workspaces": workspaces,
             "providers": {"fake": {"type": "ollama", "label": "Fake", "apiBase": fake_model(), "models": ["qwen3"]}},
-            "agents": {"list": {"default": {"provider": "auto", "model": "qwen3", "tools": {"read": "allow", "exec": "ask"}}}},
+            "agents": {"list": {"default": {"provider": "auto", "model": "qwen3", "tools": {"read": "allow", "exec": "ask", "todo": "allow"}}}},
             "server": {"host": "127.0.0.1"},
             "ui": {"locale": "en"},
         });
@@ -589,7 +598,7 @@ fn commands_change_the_agent_and_keep_the_rest_of_it() {
     );
     assert_eq!(
         entry["tools"],
-        json!({"read": "allow", "exec": "ask"}),
+        json!({"read": "allow", "exec": "ask", "todo": "allow"}),
         "the rest survives"
     );
 
@@ -683,5 +692,45 @@ fn reasoning_is_left_out_until_shown_and_reads_back_whole() {
         Status::Online,
         "the socket took the change"
     );
+    assert_eq!(d.lint(), Vec::<String>::new());
+}
+
+#[test]
+fn the_plan_shows_once_written_and_clear_empties_it_and_the_window_measures() {
+    let Some(bin) = bin() else {
+        eprintln!("skipped: no darkwire binary; set DARKWIRE_BIN or build the release");
+        return;
+    };
+    let server = Server::start(&bin);
+    let (mut d, app) = signed_in(&server, 320, 170);
+    d.keys("enter\nenter\ntype plan it\nenter");
+    until(&mut d, &app, "the plan", |a| {
+        !a.store.busy
+            && answers(a).iter().any(|t| t.trim() == AFTER_TOOL)
+            && a.store.tasks.len() == 2
+    });
+    d.keys("esc");
+    press(&mut d, "t");
+    assert_eq!(d.title(), app.borrow().tr("tasks.title"));
+    assert_eq!(d.lint(), Vec::<String>::new());
+    press(&mut d, "d");
+    until(&mut d, &app, "the plan cleared", |a| {
+        a.store.tasks.is_empty()
+    });
+    let token = app.borrow().token.clone().unwrap();
+    let key = open_chat(&app.borrow()).0;
+    let (status, body) = get(server.port, &token, &format!("/api/sessions/{key}/tasks"));
+    assert_eq!((status, body.contains("Read")), (200, false), "{body}");
+
+    press(&mut d, "esc");
+    app.borrow_mut().store.context = None;
+    press(&mut d, "u");
+    assert_eq!(d.title(), app.borrow().tr("context.title"));
+    until(&mut d, &app, "the window measured", |a| {
+        a.store
+            .context
+            .is_some_and(|(used, window)| used > 0 && window > 0)
+    });
+    d.frame();
     assert_eq!(d.lint(), Vec::<String>::new());
 }
