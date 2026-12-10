@@ -85,6 +85,7 @@ entry whether or not `x` exists. A path the schema does not reach is a 404.
 | `x-darkwire-label`        | The `web.json` key the web labels the field with.                                                                                                |
 | `x-darkwire-help`         | The `web.json` key of its hint.                                                                                                                  |
 | `x-darkwire-scale`        | What the label's unit is in the stored one: `1000` for a value stored in ms and labelled in seconds, `1024` for bytes labelled in KB.            |
+| `x-darkwire-multiline`    | Text that runs to many lines, such as a prompt: an editor, not a one-line field.                                                                 |
 | `x-darkwire-options`      | Where its choices come from: `agents`, `providers`, `models`, `tools`, `environments`, `workspaces`, `timezones` or `locales`.                   |
 | `x-darkwire-patch`        | `replace`: a patch sends this node whole. See [patching](configuration.md#patching).                                                             |
 | `x-darkwire-null-deletes` | On a map: `null` for a key deletes that entry.                                                                                                   |

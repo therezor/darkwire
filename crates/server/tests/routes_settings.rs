@@ -809,6 +809,10 @@ async fn the_schema_says_how_each_node_is_written() {
     assert_eq!(temperature["x-darkwire-help"], "agents.temperatureHint");
     assert_eq!(agent["properties"]["model"]["x-darkwire-options"], "models");
     assert_eq!(
+        agent["properties"]["systemPrompt"]["x-darkwire-multiline"],
+        true
+    );
+    assert_eq!(
         agent["properties"]["toolTimeoutMs"]["x-darkwire-scale"],
         1000
     );

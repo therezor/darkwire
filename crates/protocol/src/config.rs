@@ -1022,7 +1022,7 @@ pub struct SubagentRef {
     pub id: String,
     /// The operator's guidance. Empty means the built-in sentence.
     #[serde(default)]
-    #[schemars(extend("x-darkwire-help" = "agents.subagentPromptHint"))]
+    #[schemars(extend("x-darkwire-help" = "agents.subagentPromptHint", "x-darkwire-multiline" = true))]
     pub prompt: String,
     /// Whether delegation runs unattended.
     #[serde(default = "allow")]
@@ -1062,16 +1062,16 @@ pub struct AgentEntry {
     /// built-in, which is what keeps an install that never customised a prompt
     /// receiving improvements to it on upgrade.
     #[serde(default)]
-    #[schemars(extend("x-darkwire-label" = "agents.promptSystem", "x-darkwire-help" = "agents.promptSystemHint"))]
+    #[schemars(extend("x-darkwire-label" = "agents.promptSystem", "x-darkwire-help" = "agents.promptSystemHint", "x-darkwire-multiline" = true))]
     pub system_prompt: String,
     /// The per-iteration half's live-state section. Never cached, so every
     /// line is re-sent on every request of every turn.
     #[serde(default)]
-    #[schemars(extend("x-darkwire-label" = "agents.promptLive", "x-darkwire-help" = "agents.promptLiveHint"))]
+    #[schemars(extend("x-darkwire-label" = "agents.promptLive", "x-darkwire-help" = "agents.promptLiveHint", "x-darkwire-multiline" = true))]
     pub live_prompt: String,
     /// What is appended in the last few iterations of a turn.
     #[serde(default)]
-    #[schemars(extend("x-darkwire-label" = "agents.promptWrapUp", "x-darkwire-help" = "agents.promptWrapUpHint"))]
+    #[schemars(extend("x-darkwire-label" = "agents.promptWrapUp", "x-darkwire-help" = "agents.promptWrapUpHint", "x-darkwire-multiline" = true))]
     pub wrap_up_prompt: String,
     /// Whether `system_prompt` is the static half or the entire system message.
     ///
@@ -1098,7 +1098,7 @@ pub struct AgentEntry {
     /// Editing it does not widen anything: where a command may reach is decided
     /// by the exec guard and the jail, neither of which reads the prompt.
     #[serde(default)]
-    #[schemars(extend("x-darkwire-label" = "agents.promptPlatform", "x-darkwire-help" = "agents.promptPlatformHintDefault"))]
+    #[schemars(extend("x-darkwire-label" = "agents.promptPlatform", "x-darkwire-help" = "agents.promptPlatformHintDefault", "x-darkwire-multiline" = true))]
     pub platform_prompt: String,
     /// Read by nothing. `platform_prompt` above is the one section about
     /// placement, and in a container its built-in is already the definition's
@@ -1112,17 +1112,17 @@ pub struct AgentEntry {
     /// nonce regenerated whatever this says — this is the *explanation* of a
     /// defence, not the defence.
     #[serde(default)]
-    #[schemars(extend("x-darkwire-label" = "agents.promptToolPolicy", "x-darkwire-help" = "agents.promptToolPolicyHint"))]
+    #[schemars(extend("x-darkwire-label" = "agents.promptToolPolicy", "x-darkwire-help" = "agents.promptToolPolicyHint", "x-darkwire-multiline" = true))]
     pub tool_policy_prompt: String,
     /// The `## Memory` section. Only rendered while the agent may call
     /// `memory` and the workspace has at least one.
     #[serde(default)]
-    #[schemars(extend("x-darkwire-label" = "agents.promptMemory", "x-darkwire-help" = "agents.promptMemoryHint"))]
+    #[schemars(extend("x-darkwire-label" = "agents.promptMemory", "x-darkwire-help" = "agents.promptMemoryHint", "x-darkwire-multiline" = true))]
     pub memory_prompt: String,
     /// The `## Skills` section. Only rendered while the agent may call `skill`
     /// and the workspace has at least one.
     #[serde(default)]
-    #[schemars(extend("x-darkwire-label" = "agents.promptSkills", "x-darkwire-help" = "agents.promptSkillsHint"))]
+    #[schemars(extend("x-darkwire-label" = "agents.promptSkills", "x-darkwire-help" = "agents.promptSkillsHint", "x-darkwire-multiline" = true))]
     pub skills_prompt: String,
     /// Per-tool replacements for the description and the parameter
     /// descriptions the model is sent. Keyed by advertised tool name, so it
