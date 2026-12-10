@@ -1135,3 +1135,13 @@ fn stop_names_the_turn_it_stops() {
     }
     assert!(named(&stops(&fake)), "{:?}", stops(&fake));
 }
+
+#[test]
+fn a_sign_out_close_with_a_command_change_out_still_lands_on_login() {
+    let fake = server();
+    let (mut d, app) = signed_in(&fake);
+    opened(&mut d, &app);
+    d.keys("enter\ntype /rename Plans\nenter");
+    crate::pages_notifications::heard(&fake, &mut d, "PATCH /api/sessions/s1");
+    crate::pages_notifications::closed_to_login(&fake, &mut d, &app);
+}

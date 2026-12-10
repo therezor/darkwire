@@ -373,3 +373,48 @@ fn a_late_answer_from_the_server_left_behind_changes_nothing_on_the_new_one() {
     assert_eq!(a.token.as_deref(), Some("theirs"));
     assert!(a.sessions.iter().all(|s| s.key == "new"));
 }
+
+#[test]
+fn a_chat_being_renamed_takes_no_other_change_and_its_neighbour_does() {
+    let fake = Fake::start(|method, path| match (method, path) {
+        ("GET", p) if p.starts_with("/ws") => Reply::Socket,
+        ("GET", p) if p.starts_with("/api/sessions?") => {
+            Reply::Http(200, chats(&["s1", "s2"], None))
+        }
+        ("PATCH", "/api/sessions/s1") => {
+            std::thread::sleep(Duration::from_millis(400));
+            Reply::Http(200, "{}".to_owned())
+        }
+        _ => Reply::Http(404, "{}".to_owned()),
+    });
+    let address = format!("http://127.0.0.1:{}", fake.port);
+    let mut vault = darkwire_cardputer::app::Memory::default();
+    darkwire_cardputer::app::Vault::store(&mut vault, &address, "token");
+    let app = darkwire_cardputer::app::App::new(Box::new(vault)).shared();
+    app.borrow_mut().server = darkwire_cardputer::net::sock::Target::parse(&address);
+    fake.send(
+        &json!({
+            "type": "connected", "protocolVersion": 2, "sessionKey": "main",
+            "serverTimeMs": 1, "lastSeq": 0, "epoch": "e",
+        })
+        .to_string(),
+    );
+    let mut d = Driver::sized(
+        darkwire_cardputer::pages::sessions::Sessions::new(app.clone()),
+        320,
+        170,
+    );
+    wait(&mut d, &app, "the list", |a| {
+        a.status == Status::Online && a.sessions.len() == 2
+    });
+    d.keys("r\ntype !\nenter");
+    heard(&fake, &mut d, "PATCH /api/sessions/s1");
+    d.keys("r");
+    assert!(d.dialog().is_none(), "no second rename");
+    d.keys("d");
+    assert!(d.dialog().is_none(), "no delete either");
+    d.keys("down\nr");
+    assert!(d.dialog().is_some(), "the next chat is not held up");
+    d.keys("esc");
+    replied(&fake, &mut d, "PATCH /api/sessions/s1");
+}

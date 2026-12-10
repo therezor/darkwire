@@ -358,3 +358,74 @@ fn a_change_out_takes_no_other_and_esc_waits_for_its_answer() {
     d.pump(100);
     assert_eq!(d.busy(), None);
 }
+
+/// The list over `s1`, with Workspaces' read slow and a new one slower.
+fn slow_server() -> Fake {
+    Fake::start(|method, path| match (method, path) {
+        ("GET", p) if p.starts_with("/ws") => Reply::Socket,
+        ("GET", p) if p.starts_with("/api/sessions?") => Reply::Http(
+            200,
+            json!({"sessions": [chat("s1", "default")], "total": 1}).to_string(),
+        ),
+        ("GET", "/api/workspaces") => {
+            std::thread::sleep(Duration::from_millis(500));
+            let list = [workspace("default", "Default", 1)];
+            Reply::Http(200, json!({ "workspaces": list }).to_string())
+        }
+        ("POST", "/api/workspaces") => {
+            std::thread::sleep(Duration::from_millis(1500));
+            Reply::Http(200, "{}".to_owned())
+        }
+        _ => Reply::Http(404, "{}".to_owned()),
+    })
+}
+
+#[test]
+fn esc_closes_workspaces_while_only_its_list_is_read() {
+    let fake = slow_server();
+    let (mut d, _app) = crate::flows::signed_in(&fake);
+    d.keys("w");
+    crate::pages_notifications::heard(&fake, &mut d, "GET /api/workspaces");
+    d.keys("esc");
+    assert_eq!(d.depth(), 1);
+}
+
+#[test]
+fn a_sign_out_close_with_a_change_out_still_lands_on_login() {
+    let fake = slow_server();
+    let (mut d, app) = crate::flows::signed_in(&fake);
+    d.keys("w");
+    crate::pages_notifications::answered(&fake, &mut d, "GET /api/workspaces");
+    d.keys("n\ntype Lab\nenter");
+    crate::pages_notifications::heard(&fake, &mut d, "POST /api/workspaces");
+    crate::pages_notifications::closed_to_login(&fake, &mut d, &app);
+    assert_eq!(d.busy(), None);
+}
+
+#[test]
+fn esc_closes_the_chat_s_pick_while_only_its_row_is_read() {
+    let fake = Fake::start(|method, path| match (method, path) {
+        ("GET", p) if p.starts_with("/ws") => Reply::Socket,
+        ("GET", p) if p.starts_with("/api/sessions?") => Reply::Http(
+            200,
+            json!({"sessions": [chat("s1", "default")], "total": 1}).to_string(),
+        ),
+        ("GET", "/api/sessions/s1") => {
+            std::thread::sleep(Duration::from_millis(500));
+            Reply::Http(200, chat("s1", "default").to_string())
+        }
+        ("GET", "/api/workspaces") => {
+            let list = [workspace("default", "Default", 1)];
+            Reply::Http(200, json!({ "workspaces": list }).to_string())
+        }
+        _ => Reply::Http(404, "{}".to_owned()),
+    });
+    let (mut d, _app) = crate::flows::signed_in(&fake);
+    d.keys("enter");
+    assert_eq!(d.depth(), 2);
+    d.keys("w");
+    crate::pages_notifications::answered(&fake, &mut d, "GET /api/workspaces");
+    crate::pages_notifications::heard(&fake, &mut d, "GET /api/sessions/s1");
+    d.keys("esc");
+    assert_eq!(d.depth(), 2);
+}
