@@ -20,7 +20,7 @@
 //! cannot express.
 
 use darkwire_core::ids::DEFAULT_WORKSPACE_ID;
-use darkwire_protocol::rest::CallPart;
+use darkwire_protocol::rest::{CallPart, SettingsSchemaOf};
 use darkwire_protocol::ws::{
     ConfigureSocketMessage, ConfigureSocketTag, MAX_CLIP_CHARS, MAX_COALESCE_MS, SocketView,
     SubagentView,
@@ -189,6 +189,21 @@ pub struct MessagePartQuery {
     #[serde(default)]
     #[garde(range(max = MAX_CLIP_CHARS))]
     pub clip: u64,
+}
+
+/// `GET /api/settings/schema`.
+#[derive(Debug, Clone, Deserialize, JsonSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsSchemaQuery {
+    /// The schema read from.
+    #[serde(default)]
+    #[garde(skip)]
+    pub of: SettingsSchemaOf,
+    /// A JSON Pointer into the document the schema describes: a map key or
+    /// an array index stands for any. Absent is the whole schema.
+    #[serde(default)]
+    #[garde(skip)]
+    pub path: String,
 }
 
 /// `GET /api/sessions`.

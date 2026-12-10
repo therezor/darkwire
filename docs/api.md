@@ -70,6 +70,25 @@ the schema, and changing either revokes every other session.
 | PATCH  | `/api/settings`             | `required` | Deep-partial. Also carries `renameAgents`. See [patch semantics](configuration.md#patching). |
 | PUT    | `/api/settings/credentials` | `required` | **Write-only.** Nothing reads a key back out.                                                |
 | POST   | `/api/settings/reload`      | `required` | Re-reads `config.yaml` from disk.                                                            |
+| GET    | `/api/settings/schema`      | `required` | One subtree of a settings schema, annotated for a form. See below.                           |
+
+`GET /api/settings/schema?of=&path=` answers `{ of, path, schema }`: the JSON Schema of the
+settings tree (`of=config`, the default), a new automation job (`automationJob`) or an
+environment definition (`environment`), at a JSON Pointer `path`. Every subschema is inline.
+A map key or an array index in the path stands for any, so `/agents/list/x` is an agent
+entry whether or not `x` exists. A path the schema does not reach is a 404.
+
+`x-darkwire-*` keys annotate a node for a client that builds its form from the schema:
+
+| Key                       | Meaning                                                                                                                                          |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `x-darkwire-label`        | The `web.json` key the web labels the field with.                                                                                                |
+| `x-darkwire-help`         | The `web.json` key of its hint.                                                                                                                  |
+| `x-darkwire-scale`        | What the label's unit is in the stored one: `1000` for a value stored in ms and labelled in seconds, `1024` for bytes labelled in KB.            |
+| `x-darkwire-options`      | Where its choices come from: `agents`, `providers`, `models`, `tools`, `environments`, `workspaces`, `timezones` or `locales`.                   |
+| `x-darkwire-patch`        | `replace`: a patch sends this node whole. See [patching](configuration.md#patching).                                                             |
+| `x-darkwire-null-deletes` | On a map: `null` for a key deletes that entry.                                                                                                   |
+| `x-darkwire-secret`       | The credential this node stands for, `{ namespace, key? }`. Absent `key` is the node's map key. Written through `PUT /api/settings/credentials`. |
 
 ### Providers and models
 

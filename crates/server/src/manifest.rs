@@ -131,6 +131,8 @@ pub enum RouteId {
     SettingsPatch,
     /// `PUT /api/settings/credentials`
     SettingsCredential,
+    /// `GET /api/settings/schema`
+    SettingsSchema,
     /// `POST /api/settings/reload`
     SettingsReload,
     /// `GET /api/providers`
@@ -288,6 +290,7 @@ impl RouteId {
             RouteId::SettingsGet => "settings.get",
             RouteId::SettingsPatch => "settings.patch",
             RouteId::SettingsCredential => "settings.credential",
+            RouteId::SettingsSchema => "settings.schema",
             RouteId::SettingsReload => "settings.reload",
             RouteId::ProvidersList => "providers.list",
             RouteId::ProvidersTest => "providers.test",
@@ -361,7 +364,7 @@ impl RouteId {
 }
 
 /// The routes every build serves.
-const BASE: [Route; 71] = [
+const BASE: [Route; 72] = [
     // Status and health
     Route {
         id: RouteId::SystemHealth,
@@ -451,6 +454,14 @@ const BASE: [Route; 71] = [
         id: RouteId::SettingsCredential,
         method: RouteMethod::PUT,
         path: "/api/settings/credentials",
+        auth: RouteAuth::Required,
+    },
+    // Behind sign-in like the tree it describes, though it holds no value:
+    // the paths it answers name every agent and provider an install has.
+    Route {
+        id: RouteId::SettingsSchema,
+        method: RouteMethod::GET,
+        path: "/api/settings/schema",
         auth: RouteAuth::Required,
     },
     // A POST because it is not idempotent in the way that matters: it rebuilds
@@ -890,8 +901,8 @@ const HOOKS: [Route; 5] = [
 
 /// `BASE` followed by `HOOKS`, in const so the manifest stays a `&[Route]`.
 #[cfg(feature = "test-hooks")]
-const fn with_hooks(base: &[Route; 71], hooks: &[Route; 5]) -> [Route; 76] {
-    let mut all = [base[0]; 76];
+const fn with_hooks(base: &[Route; 72], hooks: &[Route; 5]) -> [Route; 77] {
+    let mut all = [base[0]; 77];
     let mut i = 0;
     while i < base.len() {
         all[i] = base[i];
@@ -906,7 +917,7 @@ const fn with_hooks(base: &[Route; 71], hooks: &[Route; 5]) -> [Route; 76] {
 }
 
 #[cfg(feature = "test-hooks")]
-const ALL: [Route; 76] = with_hooks(&BASE, &HOOKS);
+const ALL: [Route; 77] = with_hooks(&BASE, &HOOKS);
 
 /// Every route this build serves, and the only path to one.
 #[cfg(not(feature = "test-hooks"))]

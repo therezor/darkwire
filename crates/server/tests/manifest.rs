@@ -19,7 +19,7 @@ use darkwire_server::manifest::{ROUTE_MANIFEST, RouteAuth, RouteId, RouteMethod}
 
 /// The routes every build serves. The `test-hooks` entries are extra, and the
 /// feature is on for this test binary, so the base set is what is filtered for.
-const BASE_ROUTES: usize = 71;
+const BASE_ROUTES: usize = 72;
 
 fn base() -> Vec<&'static darkwire_server::manifest::Route> {
     ROUTE_MANIFEST

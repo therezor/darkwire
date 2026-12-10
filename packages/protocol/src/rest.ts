@@ -278,6 +278,33 @@ export const SetCredentialRequestSchema = z.object({
 });
 export type SetCredentialRequest = z.infer<typeof SetCredentialRequestSchema>;
 
+/** Which schema `GET /api/settings/schema` reads from. */
+export const SettingsSchemaOfSchema = z.enum([
+  'config',
+  'automationJob',
+  'environment',
+]);
+export type SettingsSchemaOf = z.infer<typeof SettingsSchemaOfSchema>;
+
+/**
+ * One subtree of a settings schema, for a client that builds its form from
+ * it rather than shipping one per panel.
+ */
+export const SettingsSchemaResponseSchema = z.object({
+  of: SettingsSchemaOfSchema,
+  /** A JSON Pointer into the document the schema describes. Empty for all. */
+  path: z.string(),
+  /**
+   * The JSON Schema at `path`, every subschema inline. `x-darkwire-*` keys
+   * annotate a node: its label and help (`web.json` keys), where its choices
+   * come from, how a patch writes it, and the credential it stands for.
+   */
+  schema: z.record(z.string(), z.unknown()),
+});
+export type SettingsSchemaResponse = z.infer<
+  typeof SettingsSchemaResponseSchema
+>;
+
 // Providers and models
 
 /**

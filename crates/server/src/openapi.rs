@@ -55,6 +55,8 @@ pub enum QueryShape {
     CallQuery,
     /// Which part of a stored row, and how much of it.
     MessagePartQuery,
+    /// Which schema, and where in it.
+    SettingsSchemaQuery,
 }
 
 /// A path-parameter shape one route accepts.
@@ -542,6 +544,14 @@ pub static ROUTE_DOCS: &[RouteDoc] = &[
         responses: &[],
     },
     RouteDoc {
+        id: RouteId::SettingsSchema,
+        summary: "One subtree of a settings schema, annotated for a form",
+        body: None,
+        query: Some(QueryShape::SettingsSchemaQuery),
+        params: None,
+        responses: &[(200, "SettingsSchemaResponse")],
+    },
+    RouteDoc {
         id: RouteId::SystemHealth,
         summary: "Liveness and the checks behind it",
         body: None,
@@ -849,6 +859,9 @@ fn query_schema(shape: QueryShape) -> Value {
         QueryShape::CallQuery => schema_of::<crate::queries::CallQuery>(&mut generator),
         QueryShape::MessagePartQuery => {
             schema_of::<crate::queries::MessagePartQuery>(&mut generator)
+        }
+        QueryShape::SettingsSchemaQuery => {
+            schema_of::<crate::queries::SettingsSchemaQuery>(&mut generator)
         }
     }
 }

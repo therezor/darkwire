@@ -208,3 +208,117 @@ fn a_422_carries_its_details_into_the_envelope() {
     let details = body.error.details.expect("a 422 carries details");
     assert!(!details.is_empty());
 }
+
+// A pointer into a schema
+
+#[test]
+fn a_pointer_walks_properties_map_values_items_and_unions() {
+    use darkwire_server::schema::schema_at;
+    let schema = json!({
+        "properties": {
+            "list": {"additionalProperties": {"properties": {"model": {"type": "string"}}}},
+            "rules": {"items": {"properties": {"argv": {"type": "array"}}}},
+            "a/b": {"type": "boolean"},
+            "maybe": {"oneOf": [{"type": "null"}, {"properties": {"on": {"type": "boolean"}}}]},
+        }
+    });
+    assert_eq!(schema_at(&schema, ""), Some(&schema));
+    assert_eq!(
+        schema_at(&schema, "/list/anyone/model"),
+        Some(&json!({"type": "string"}))
+    );
+    assert_eq!(
+        schema_at(&schema, "/rules/3/argv"),
+        Some(&json!({"type": "array"}))
+    );
+    assert_eq!(
+        schema_at(&schema, "/a~1b"),
+        Some(&json!({"type": "boolean"}))
+    );
+    assert_eq!(
+        schema_at(&schema, "/maybe/on"),
+        Some(&json!({"type": "boolean"}))
+    );
+    assert_eq!(
+        schema_at(&schema, "/rules/first"),
+        None,
+        "an array takes an index"
+    );
+    assert_eq!(schema_at(&schema, "/nope"), None);
+    assert_eq!(schema_at(&schema, "list"), None, "not a pointer");
+}
+
+// A form's annotations
+
+/// Every value under `key` anywhere in `schema`.
+fn annotations(schema: &serde_json::Value, key: &str, out: &mut Vec<serde_json::Value>) {
+    match schema {
+        serde_json::Value::Object(map) => {
+            if let Some(value) = map.get(key) {
+                out.push(value.clone());
+            }
+            for value in map.values() {
+                annotations(value, key, out);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for value in items {
+                annotations(value, key, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn form_schemas() -> Vec<serde_json::Value> {
+    ["Config", "CreateAutomationJob", "EnvironmentDefinition"]
+        .iter()
+        .map(|name| inline_for(name).unwrap())
+        .collect()
+}
+
+#[test]
+fn every_label_and_help_names_a_web_key() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../packages/i18n/locales/en/web.json"
+    );
+    let web: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let mut keys = Vec::new();
+    for schema in form_schemas() {
+        annotations(&schema, "x-darkwire-label", &mut keys);
+        annotations(&schema, "x-darkwire-help", &mut keys);
+    }
+    assert!(keys.len() > 20, "the forms are labelled: {}", keys.len());
+    for key in keys {
+        let key = key.as_str().unwrap();
+        let found = key.split('.').try_fold(&web, |node, part| node.get(part));
+        assert!(
+            found.is_some_and(serde_json::Value::is_string),
+            "{key} is not in web.json"
+        );
+    }
+}
+
+#[test]
+fn every_choice_source_is_one_a_client_knows() {
+    const SOURCES: &[&str] = &[
+        "agents",
+        "providers",
+        "models",
+        "tools",
+        "environments",
+        "workspaces",
+        "timezones",
+        "locales",
+    ];
+    let mut found = Vec::new();
+    for schema in form_schemas() {
+        annotations(&schema, "x-darkwire-options", &mut found);
+    }
+    assert!(!found.is_empty());
+    for source in found {
+        assert!(SOURCES.contains(&source.as_str().unwrap()), "{source}");
+    }
+}

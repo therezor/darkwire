@@ -138,41 +138,49 @@ pub struct AgentSettings {
     /// model-picking code anywhere: an empty model refuses every turn, which is
     /// the fresh-install state and a question the UI asks the operator.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "agents.model", "x-darkwire-options" = "models"))]
     pub model: String,
     /// `auto` runs the resolution order; otherwise a provider *instance* id. A
     /// bare provider type is still accepted and means "any instance of that
     /// type, or a default one if none is configured".
     #[serde(default = "default_provider")]
     #[garde(length(utf16, min = 1))]
+    #[schemars(extend("x-darkwire-label" = "agents.provider", "x-darkwire-options" = "providers"))]
     pub provider: String,
     /// The completion cap.
     #[serde(default = "default_max_tokens")]
     #[garde(range(min = 1, max = MAX_SAFE_INTEGER))]
     #[schemars(transform = positive)]
+    #[schemars(extend("x-darkwire-label" = "agents.maxOutputTokens"))]
     pub max_tokens: u64,
     /// The context window the history is trimmed to.
     #[serde(default = "default_context_window_tokens")]
     #[garde(range(min = 1, max = MAX_SAFE_INTEGER))]
     #[schemars(transform = positive)]
+    #[schemars(extend("x-darkwire-label" = "agents.contextWindow"))]
     pub context_window_tokens: u64,
     /// Unset is not the same as `0`: unset sends no `temperature` at all and
     /// the provider applies its own, which is the only correct answer for the
     /// models that reject the parameter outright.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[garde(range(min = 0.0, max = 2.0))]
+    #[schemars(extend("x-darkwire-label" = "agents.temperature", "x-darkwire-help" = "agents.temperatureHint"))]
     pub temperature: Option<f64>,
     /// Tool round-trips per turn.
     #[serde(default = "default_max_tool_iterations")]
     #[garde(range(min = 1, max = MAX_SAFE_INTEGER))]
     #[schemars(transform = positive)]
+    #[schemars(extend("x-darkwire-label" = "agents.maxToolIterations"))]
     pub max_tool_iterations: u64,
     /// Per-call cap. `0` disables it.
     #[serde(default)]
     #[garde(range(max = MAX_SAFE_INTEGER))]
+    #[schemars(extend("x-darkwire-label" = "agents.toolTimeout", "x-darkwire-help" = "agents.zeroDisablesHint", "x-darkwire-scale" = 1000))]
     pub tool_timeout_ms: u64,
     /// Wall-clock cap on one turn, checked at the top of each iteration.
     #[serde(default)]
     #[garde(range(max = MAX_SAFE_INTEGER))]
+    #[schemars(extend("x-darkwire-label" = "agents.turnTimeout", "x-darkwire-help" = "agents.zeroDisablesHint", "x-darkwire-scale" = 1000))]
     pub loop_wall_timeout_ms: u64,
     /// Cap on one delegated run. `0` disables it.
     #[serde(default)]
@@ -181,9 +189,11 @@ pub struct AgentSettings {
     /// Background jobs one session may run at once. `0` turns them off.
     #[serde(default = "default_background_jobs")]
     #[garde(range(max = MAX_SAFE_INTEGER))]
+    #[schemars(extend("x-darkwire-label" = "agents.backgroundJobs", "x-darkwire-help" = "agents.backgroundJobsHint"))]
     pub background_jobs: u64,
     /// How hard to think. Unset sends nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-darkwire-label" = "agents.reasoningEffort"))]
     pub reasoning_effort: Option<ReasoningEffort>,
     /// Whether attached images are sent to the model as images.
     ///
@@ -192,6 +202,7 @@ pub struct AgentSettings {
     /// text-only model answering "let me open it" and the request being
     /// rejected outright.
     #[serde(default = "yes")]
+    #[schemars(extend("x-darkwire-label" = "agents.vision", "x-darkwire-help" = "agents.visionHint"))]
     pub vision_enabled: bool,
     /// Whether the request advertises any tools at all.
     ///
@@ -201,10 +212,12 @@ pub struct AgentSettings {
     /// `tools` — a turn where the model answers from memory is a wrong answer
     /// rather than a failed request.
     #[serde(default = "yes")]
+    #[schemars(extend("x-darkwire-label" = "agents.toolsEnabled", "x-darkwire-help" = "agents.toolsEnabledHint"))]
     pub tools_enabled: bool,
     /// Whether a conversation at 90% of `context_window_tokens` is summarised
     /// into a new session before the next message runs.
     #[serde(default = "yes")]
+    #[schemars(extend("x-darkwire-label" = "agents.autoCompact", "x-darkwire-help" = "agents.autoCompactHint"))]
     pub auto_compact: bool,
     /// What the `exec` tool may run for this agent, and for how long.
     ///
@@ -219,6 +232,7 @@ pub struct AgentSettings {
     #[serde(default = "default_approval_timeout_ms")]
     #[garde(range(min = 1, max = MAX_SAFE_INTEGER))]
     #[schemars(transform = positive)]
+    #[schemars(extend("x-darkwire-label" = "agents.approvalTimeout", "x-darkwire-help" = "agents.approvalTimeoutHint", "x-darkwire-scale" = 1000))]
     pub approval_timeout_ms: u64,
     /// Head+tail truncation budget for a single tool result.
     ///
@@ -231,6 +245,7 @@ pub struct AgentSettings {
     #[serde(default = "default_max_output_chars")]
     #[garde(range(min = 1, max = MAX_SAFE_INTEGER))]
     #[schemars(transform = positive)]
+    #[schemars(extend("x-darkwire-label" = "agents.maxOutputChars", "x-darkwire-help" = "agents.maxOutputCharsHint"))]
     pub max_output_chars: u64,
     /// Send the model `tool_search` plus the pinned tools, and nothing else.
     ///
@@ -238,6 +253,7 @@ pub struct AgentSettings {
     /// name through `tool_search` and stay in the list for the rest of the
     /// session once activated.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "agents.lazyDiscovery", "x-darkwire-help" = "agents.lazyDiscoveryHint"))]
     pub lazy_discovery: bool,
     /// Tools that stay in the list while `lazy_discovery` is on.
     ///
@@ -245,6 +261,7 @@ pub struct AgentSettings {
     /// denies is still not sent. Replaced whole on a patch, so a pin can be
     /// removed. `tool_search` itself is never pinned or hidden.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-options" = "tools"))]
     pub pinned_tools: Vec<String>,
 }
 
@@ -315,19 +332,24 @@ impl Default for AgentSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Validate)]
 #[serde(rename_all = "camelCase")]
 #[garde(allow_unvalidated)]
+#[schemars(extend("x-darkwire-secret" = {"namespace": "providers"}))]
 pub struct ProviderConfig {
     /// A provider registry id — `ollama`, `openai`, `custom`.
     #[serde(rename = "type")]
     #[garde(length(utf16, min = 1))]
+    #[schemars(extend("x-darkwire-label" = "common.type"))]
     pub kind: String,
     /// Shown in the UI. Empty falls back to the type's display name.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "common.name", "x-darkwire-help" = "providers.labelHint"))]
     pub label: String,
     /// The endpoint. Absent means the type's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-darkwire-label" = "providers.apiBase", "x-darkwire-help" = "providers.apiBaseHint"))]
     pub api_base: Option<String>,
     /// Headers sent with every request.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-patch" = "replace"))]
     pub extra_headers: IndexMap<String, String>,
     /// Models to offer for this instance: a fallback rather than the
     /// catalogue, for an endpoint that does not answer `GET /models`, or while
@@ -336,6 +358,7 @@ pub struct ProviderConfig {
     pub models: Vec<String>,
     /// A disabled instance is kept, and skipped by resolution and model listing.
     #[serde(default = "yes")]
+    #[schemars(extend("x-darkwire-label" = "providers.enabled", "x-darkwire-help" = "providers.enabledHint"))]
     pub enabled: bool,
 }
 
@@ -568,6 +591,7 @@ pub struct ExecToolConfig {
     /// Per-command cap. `0` disables it.
     #[serde(default)]
     #[garde(range(max = MAX_SAFE_INTEGER))]
+    #[schemars(extend("x-darkwire-label" = "agents.execTimeout", "x-darkwire-help" = "agents.zeroDisablesHint", "x-darkwire-scale" = 1000))]
     pub timeout_ms: u64,
     /// Appended to the child's `PATH`.
     #[serde(default)]
@@ -581,6 +605,7 @@ pub struct ExecToolConfig {
     /// shell outright. Only a rule naming the exact command decides one on its
     /// own.
     #[serde(default = "default_shell")]
+    #[schemars(extend("x-darkwire-label" = "agents.execRules.shell", "x-darkwire-help" = "agents.execRules.shellHint"))]
     pub shell: ToolPermission,
     /// Environment variables passed through to the child.
     #[serde(default = "default_env_allowlist")]
@@ -589,6 +614,7 @@ pub struct ExecToolConfig {
     #[serde(default = "default_max_output_bytes")]
     #[garde(range(min = 1, max = MAX_SAFE_INTEGER))]
     #[schemars(transform = positive)]
+    #[schemars(extend("x-darkwire-label" = "agents.execMaxOutputKb", "x-darkwire-scale" = 1024))]
     pub max_output_bytes: u64,
 }
 
@@ -627,15 +653,19 @@ impl Default for ExecToolConfig {
 pub struct McpOAuthConfig {
     /// The authorisation endpoint.
     #[garde(length(utf16, min = 1))]
+    #[schemars(extend("x-darkwire-label" = "settings.mcp.authUrl"))]
     pub auth_url: String,
     /// The token endpoint.
     #[garde(length(utf16, min = 1))]
+    #[schemars(extend("x-darkwire-label" = "settings.mcp.tokenUrl"))]
     pub token_url: String,
     /// The client id.
     #[garde(length(utf16, min = 1))]
+    #[schemars(extend("x-darkwire-label" = "settings.mcp.clientId", "x-darkwire-help" = "settings.mcp.clientIdHint"))]
     pub client_id: String,
     /// Scopes to request.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "settings.mcp.scopes", "x-darkwire-help" = "settings.mcp.scopesHint"))]
     pub scopes: Vec<String>,
     /// How long to wait for the browser to come back. `0` disables the limit.
     #[serde(default)]
@@ -662,35 +692,45 @@ pub enum McpTransport {
 pub struct McpServerConfig {
     /// Inferred from `command` vs `url` when omitted.
     #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-darkwire-label" = "settings.mcp.transport", "x-darkwire-help" = "settings.mcp.transportHint"))]
     pub kind: Option<McpTransport>,
     /// The program, for `stdio`.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "settings.mcp.command", "x-darkwire-help" = "settings.mcp.commandHint"))]
     pub command: String,
     /// Its arguments.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "settings.mcp.args", "x-darkwire-help" = "settings.mcp.argsHint"))]
     pub args: Vec<String>,
     /// Its environment.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "settings.mcp.env", "x-darkwire-help" = "settings.mcp.envHint"))]
     pub env: IndexMap<String, String>,
     /// The endpoint, for `sse` and `streamableHttp`.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "settings.mcp.url", "x-darkwire-help" = "settings.mcp.urlHint"))]
     pub url: String,
     /// Headers sent with every request.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "settings.mcp.headers", "x-darkwire-help" = "settings.mcp.headersHint"))]
     pub headers: IndexMap<String, String>,
     /// OAuth, when the server needs it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[garde(dive)]
+    #[schemars(extend("x-darkwire-label" = "settings.mcp.usesOAuth", "x-darkwire-help" = "settings.mcp.usesOAuthHint"))]
     pub oauth: Option<McpOAuthConfig>,
     /// Per-call cap. `0` disables it.
     #[serde(default)]
     #[garde(range(max = MAX_SAFE_INTEGER))]
+    #[schemars(extend("x-darkwire-label" = "settings.mcp.toolTimeout", "x-darkwire-help" = "settings.mcp.toolTimeoutHint", "x-darkwire-scale" = 1000))]
     pub tool_timeout_ms: u64,
     /// `["*"]` exposes everything the server advertises.
     #[serde(default = "default_enabled_tools")]
+    #[schemars(extend("x-darkwire-label" = "settings.mcp.enabledTools", "x-darkwire-help" = "settings.mcp.enabledToolsHint"))]
     pub enabled_tools: Vec<String>,
     /// A disabled server is kept and not connected.
     #[serde(default = "yes")]
+    #[schemars(extend("x-darkwire-label" = "settings.mcp.enabled", "x-darkwire-help" = "settings.mcp.enabledHint"))]
     pub enabled: bool,
 }
 
@@ -709,6 +749,7 @@ pub struct ToolsConfig {
     /// MCP servers, by id.
     #[serde(default)]
     #[garde(custom(crate::json::validate_map_values))]
+    #[schemars(extend("x-darkwire-null-deletes" = true))]
     pub mcp_servers: IndexMap<String, McpServerConfig>,
     /// How this install reaches the web.
     #[serde(default)]
@@ -750,9 +791,11 @@ pub enum WebSearchProvider {
 pub struct WebToolsConfig {
     /// Which backend answers `web_search`.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "settings.tools.searchProvider", "x-darkwire-help" = "settings.tools.searchProviderHint"))]
     pub search_provider: WebSearchProvider,
     /// The SearXNG instance, for `searxng`. Ignored otherwise.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "settings.tools.searchUrl", "x-darkwire-help" = "settings.tools.searchUrlHint"))]
     pub search_url: String,
     /// Sent verbatim, with no client hints.
     ///
@@ -761,29 +804,35 @@ pub struct WebToolsConfig {
     /// client hints are dropped with it: a hint set naming Chrome beside a
     /// custom agent is a contradiction that gives the whole thing away.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "settings.tools.userAgent", "x-darkwire-help" = "settings.tools.userAgentHint"))]
     pub user_agent: String,
     /// Per fetch.
     #[serde(default = "default_web_timeout_seconds")]
     #[garde(range(min = 1, max = MAX_SAFE_INTEGER))]
     #[schemars(transform = positive)]
+    #[schemars(extend("x-darkwire-label" = "settings.tools.timeout", "x-darkwire-help" = "settings.tools.timeoutHint"))]
     pub timeout_seconds: u64,
     /// Per page read inside a search, so one slow origin cannot eat the batch.
     #[serde(default = "default_web_read_timeout_seconds")]
     #[garde(range(min = 1, max = MAX_SAFE_INTEGER))]
     #[schemars(transform = positive)]
+    #[schemars(extend("x-darkwire-label" = "settings.tools.readTimeout", "x-darkwire-help" = "settings.tools.readTimeoutHint"))]
     pub read_timeout_seconds: u64,
     /// The streaming body cap, counted after decompression.
     #[serde(default = "default_web_max_bytes")]
     #[garde(range(min = 1, max = MAX_SAFE_INTEGER))]
     #[schemars(transform = positive)]
+    #[schemars(extend("x-darkwire-label" = "settings.tools.maxDownloadKb", "x-darkwire-help" = "settings.tools.maxDownloadKbHint", "x-darkwire-scale" = 1024))]
     pub max_bytes: u64,
     /// Pages and result sets held in memory. `0` disables the cache.
     #[serde(default = "default_web_cache_entries")]
     #[garde(range(min = 0, max = MAX_SAFE_INTEGER))]
+    #[schemars(extend("x-darkwire-label" = "settings.tools.cacheEntries", "x-darkwire-help" = "settings.tools.cacheEntriesHint"))]
     pub cache_entries: u64,
     /// How long a cached entry stays usable. `0` disables the cache.
     #[serde(default = "default_web_cache_ttl_seconds")]
     #[garde(range(min = 0, max = MAX_SAFE_INTEGER))]
+    #[schemars(extend("x-darkwire-label" = "settings.tools.cacheTtl", "x-darkwire-help" = "settings.tools.cacheTtlHint"))]
     pub cache_ttl_seconds: u64,
 }
 
@@ -888,9 +937,11 @@ pub fn default_agent_tools() -> ToolPermissions {
 pub struct EnvironmentNetwork {
     /// How much network to permit at all.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "agents.environmentNetwork"))]
     pub mode: NetworkMode,
     /// What `allowlist` permits: blocks, addresses, names, `.suffix` names.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "agents.environmentAllow", "x-darkwire-help" = "agents.environmentAllowHint"))]
     pub allow: Vec<String>,
 }
 
@@ -925,6 +976,7 @@ pub enum NetworkMode {
 pub struct AgentEnvironment {
     /// An installed environment name, or empty to run on the host.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "agents.environmentProfile", "x-darkwire-options" = "environments"))]
     pub name: String,
     /// What this agent's environment may reach.
     #[serde(default)]
@@ -947,6 +999,7 @@ pub struct AgentEnvironment {
     /// It is a property of the agent rather than of one delegation because an
     /// agent that needs its own toolchain needs it from every caller.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "agents.environmentAlwaysUseOwn", "x-darkwire-help" = "agents.environmentAlwaysUseOwnHint"))]
     pub always_use_own: bool,
 }
 
@@ -965,9 +1018,11 @@ pub struct AgentEnvironment {
 #[garde(allow_unvalidated)]
 pub struct SubagentRef {
     /// An id in `agents.list`.
+    #[schemars(extend("x-darkwire-options" = "agents"))]
     pub id: String,
     /// The operator's guidance. Empty means the built-in sentence.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-help" = "agents.subagentPromptHint"))]
     pub prompt: String,
     /// Whether delegation runs unattended.
     #[serde(default = "allow")]
@@ -993,6 +1048,7 @@ fn allow() -> ToolPermission {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Validate)]
 #[serde(rename_all = "camelCase")]
 #[garde(allow_unvalidated)]
+#[schemars(extend("x-darkwire-patch" = "replace"))]
 pub struct AgentEntry {
     /// What the agent sends, and what it costs.
     #[serde(flatten)]
@@ -1000,18 +1056,22 @@ pub struct AgentEntry {
     pub settings: AgentSettings,
     /// Shown in the UI. Empty falls back to the id.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "common.name", "x-darkwire-help" = "agents.labelHint"))]
     pub label: String,
     /// The whole static system prompt, as a template. Empty means the
     /// built-in, which is what keeps an install that never customised a prompt
     /// receiving improvements to it on upgrade.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "agents.promptSystem", "x-darkwire-help" = "agents.promptSystemHint"))]
     pub system_prompt: String,
     /// The per-iteration half's live-state section. Never cached, so every
     /// line is re-sent on every request of every turn.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "agents.promptLive", "x-darkwire-help" = "agents.promptLiveHint"))]
     pub live_prompt: String,
     /// What is appended in the last few iterations of a turn.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "agents.promptWrapUp", "x-darkwire-help" = "agents.promptWrapUpHint"))]
     pub wrap_up_prompt: String,
     /// Whether `system_prompt` is the static half or the entire system message.
     ///
@@ -1038,6 +1098,7 @@ pub struct AgentEntry {
     /// Editing it does not widen anything: where a command may reach is decided
     /// by the exec guard and the jail, neither of which reads the prompt.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "agents.promptPlatform", "x-darkwire-help" = "agents.promptPlatformHintDefault"))]
     pub platform_prompt: String,
     /// Read by nothing. `platform_prompt` above is the one section about
     /// placement, and in a container its built-in is already the definition's
@@ -1051,14 +1112,17 @@ pub struct AgentEntry {
     /// nonce regenerated whatever this says — this is the *explanation* of a
     /// defence, not the defence.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "agents.promptToolPolicy", "x-darkwire-help" = "agents.promptToolPolicyHint"))]
     pub tool_policy_prompt: String,
     /// The `## Memory` section. Only rendered while the agent may call
     /// `memory` and the workspace has at least one.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "agents.promptMemory", "x-darkwire-help" = "agents.promptMemoryHint"))]
     pub memory_prompt: String,
     /// The `## Skills` section. Only rendered while the agent may call `skill`
     /// and the workspace has at least one.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "agents.promptSkills", "x-darkwire-help" = "agents.promptSkillsHint"))]
     pub skills_prompt: String,
     /// Per-tool replacements for the description and the parameter
     /// descriptions the model is sent. Keyed by advertised tool name, so it
@@ -1070,11 +1134,13 @@ pub struct AgentEntry {
     pub tool_prompts: ToolPromptOverrides,
     /// A disabled agent is kept and refused a turn.
     #[serde(default = "yes")]
+    #[schemars(extend("x-darkwire-label" = "agents.enabled", "x-darkwire-help" = "agents.enabledHint"))]
     pub enabled: bool,
     /// Replaces, never merges. An entry that names three tools has three tools
     /// — the seed is what a *new* agent gets, not a floor every agent stands
     /// on, or switching a tool off would be impossible to express.
     #[serde(default = "default_agent_tools")]
+    #[schemars(extend("x-darkwire-options" = "tools"))]
     pub tools: ToolPermissions,
     /// Where built-in command execution runs.
     #[serde(default)]
@@ -1125,6 +1191,7 @@ pub struct AgentsConfig {
     #[serde(default = "default_agent_list")]
     #[schemars(transform = prefault_agent_list)]
     #[garde(custom(crate::json::validate_map_values))]
+    #[schemars(extend("x-darkwire-null-deletes" = true))]
     pub list: IndexMap<String, AgentEntry>,
 }
 
@@ -1162,14 +1229,17 @@ impl Default for AgentsConfig {
 pub struct SchedulerConfig {
     /// Whether anything fires.
     #[serde(default = "yes")]
+    #[schemars(extend("x-darkwire-label" = "automation.engineEnabled", "x-darkwire-help" = "automation.engineEnabledHint"))]
     pub enabled: bool,
     /// Concurrent automation runs. Two keeps a slow job from blocking the queue.
     #[serde(default = "default_concurrency")]
     #[garde(range(min = 1, max = MAX_SAFE_INTEGER))]
     #[schemars(transform = positive)]
+    #[schemars(extend("x-darkwire-label" = "automation.concurrency", "x-darkwire-help" = "automation.concurrencyHint"))]
     pub concurrency: u64,
     /// Run `at` jobs whose time passed while the process was down.
     #[serde(default = "yes")]
+    #[schemars(extend("x-darkwire-label" = "automation.catchUp", "x-darkwire-help" = "automation.catchUpHint"))]
     pub catch_up_on_boot: bool,
     /// Runs kept per job, trimmed on write. Per job rather than a global cap:
     /// a nightly job's year of history must not be evicted by a five-minute
@@ -1177,6 +1247,7 @@ pub struct SchedulerConfig {
     #[serde(default = "default_run_retention")]
     #[garde(range(min = 1, max = MAX_SAFE_INTEGER))]
     #[schemars(transform = positive)]
+    #[schemars(extend("x-darkwire-label" = "automation.retention", "x-darkwire-help" = "automation.retentionHint"))]
     pub run_retention: u64,
 }
 
@@ -1268,6 +1339,7 @@ pub struct ExtensionsConfig {
 pub struct UiConfig {
     /// A BCP-47 tag. Unknown values fall back rather than failing to parse.
     #[serde(default = "default_locale")]
+    #[schemars(extend("x-darkwire-label" = "settings.appearance.language", "x-darkwire-help" = "settings.appearance.languageHint", "x-darkwire-options" = "locales"))]
     pub locale: String,
     /// How much of the model's reasoning a reader is shown by default.
     ///
@@ -1282,6 +1354,7 @@ pub struct UiConfig {
     /// than of the terminal. The browser collapses reasoning already, so only
     /// `hidden` changes anything there.
     #[serde(default)]
+    #[schemars(extend("x-darkwire-label" = "settings.appearance.reasoning", "x-darkwire-help" = "settings.appearance.reasoningHint"))]
     pub reasoning: ReasoningDisplay,
     /// Whether a tool's output arrives open.
     ///
@@ -1316,6 +1389,7 @@ pub struct UiConfig {
     /// zone as the default, because a server's zone moves when the box moves.
     #[serde(default = "default_timezone")]
     #[garde(length(utf16, min = 1))]
+    #[schemars(extend("x-darkwire-label" = "settings.appearance.timezone", "x-darkwire-help" = "settings.appearance.timezoneHint", "x-darkwire-options" = "timezones"))]
     pub timezone: String,
 }
 
@@ -1361,6 +1435,7 @@ pub struct Config {
     /// Every provider instance.
     #[serde(default)]
     #[garde(custom(crate::json::validate_map_values))]
+    #[schemars(extend("x-darkwire-null-deletes" = true))]
     pub providers: ProvidersConfig,
     /// The server.
     #[serde(default)]

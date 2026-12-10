@@ -117,7 +117,7 @@ impl Transform for ConstUnionAsEnum {
             matches!(
                 k.as_str(),
                 "oneOf" | "$schema" | "title" | "description" | "default"
-            )
+            ) || k.starts_with("x-darkwire-")
         });
         if let Some(literals) = literals
             && annotations_only
@@ -775,6 +775,14 @@ pub static PROTOCOL_SCHEMAS: &[RegisteredSchema] = &[
     RegisteredSchema {
         name: "SetCredentialRequest",
         schema: schema_for::<rest::SetCredentialRequest>,
+    },
+    RegisteredSchema {
+        name: "SettingsSchemaOf",
+        schema: schema_for::<rest::SettingsSchemaOf>,
+    },
+    RegisteredSchema {
+        name: "SettingsSchemaResponse",
+        schema: schema_for::<rest::SettingsSchemaResponse>,
     },
     RegisteredSchema {
         name: "ProviderInfo",

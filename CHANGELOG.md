@@ -39,6 +39,11 @@ a test holds equal; what you install is one binary, `darkwire`.
 - **`serve --seed-config <file>`** copies a config into place when there is none yet, so
   a package can ship its defaults and leave the user's changes alone. A bad seed stops
   the boot and names the file.
+- **The settings describe themselves.** `GET /api/settings/schema` answers the JSON
+  Schema of one subtree of the settings, a new automation job or an environment, at a JSON
+  Pointer. Each node says which `web.json` key labels it, where its choices come from, the
+  unit its label uses, how a patch writes it and which credential it stands for, so a
+  client can build its forms from the schema. See [API](docs/api.md#settings).
 - **`DARKWIRE_MAX_BLOCKING_THREADS`** caps the threads that run file and database work.
 
 ### Changed

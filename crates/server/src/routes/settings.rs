@@ -19,26 +19,63 @@
 
 use axum::Json;
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use darkwire_protocol::config::{
     AgentEntry, AgentEntryPatch, AgentsConfigPatch, Config, ConfigPatch,
 };
 use darkwire_protocol::ids::{DEFAULT_AGENT_ID, RESERVED_AGENT_IDS, is_agent_id};
 use darkwire_protocol::rest::{
-    AgentRename, SetCredentialRequest, SettingsPatchRequest, SettingsResponse,
+    AgentRename, SetCredentialRequest, SettingsPatchRequest, SettingsResponse, SettingsSchemaOf,
+    SettingsSchemaResponse,
 };
 use indexmap::IndexMap;
 
 use crate::boot::assert_boot_policy;
 use crate::errors::HttpError;
+use crate::queries::SettingsSchemaQuery;
 use crate::routes::AppState;
-use crate::schema::parse_body;
+use crate::schema::{inline_for, parse_body, schema_at, validated};
 use darkwire_core::db::blocking;
 
 /// The settings tree, with credentials replaced by presence flags.
 pub async fn get(State(state): State<AppState>) -> Result<Json<SettingsResponse>, HttpError> {
     Ok(Json(settings_response(&state)))
+}
+
+/// One subtree of a settings schema, for a form built from it.
+pub async fn schema(
+    query: Result<Query<SettingsSchemaQuery>, QueryRejection>,
+) -> Result<Json<SettingsSchemaResponse>, HttpError> {
+    let Query(query) = query.map_err(|error| HttpError::unprocessable(error.body_text()))?;
+    let query = validated("query", query)?;
+    if !query.path.is_empty() && !query.path.starts_with('/') {
+        return Err(HttpError::unprocessable("path must be a JSON Pointer"));
+    }
+    let name = match query.of {
+        SettingsSchemaOf::Config => "Config",
+        SettingsSchemaOf::AutomationJob => "CreateAutomationJob",
+        SettingsSchemaOf::Environment => "EnvironmentDefinition",
+    };
+    let whole =
+        inline_for(name).ok_or_else(|| HttpError::not_found(format!("No schema named {name}")))?;
+    let schema = match schema_at(&whole, &query.path) {
+        Some(serde_json::Value::Object(map)) => map.clone(),
+        // `true` accepts anything, as an empty schema does.
+        Some(serde_json::Value::Bool(true)) => serde_json::Map::new(),
+        _ => {
+            return Err(HttpError::not_found(format!(
+                "No setting at {}",
+                query.path
+            )));
+        }
+    };
+    Ok(Json(SettingsSchemaResponse {
+        of: query.of,
+        path: query.path,
+        schema,
+    }))
 }
 
 /// Apply a settings patch and rebuild what depends on it.

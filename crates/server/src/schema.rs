@@ -62,6 +62,41 @@ pub fn inline_for(name: &str) -> Option<Value> {
     PROTOCOL_COMPONENTS.get(name).cloned()
 }
 
+/// The subschema a JSON Pointer reaches in a document `schema` describes.
+///
+/// A map key reaches the map's value schema and an array index its items,
+/// so `/agents/list/anything` is an agent entry whether or not one by that
+/// name exists. A union is searched member by member. `None` when the path
+/// leaves the schema.
+pub fn schema_at<'a>(schema: &'a Value, pointer: &str) -> Option<&'a Value> {
+    if pointer.is_empty() {
+        return Some(schema);
+    }
+    let rest = pointer.strip_prefix('/')?;
+    rest.split('/')
+        .map(|segment| segment.replace("~1", "/").replace("~0", "~"))
+        .try_fold(schema, |node, segment| step(node, &segment))
+}
+
+fn step<'a>(node: &'a Value, segment: &str) -> Option<&'a Value> {
+    if let Some(found) = node.get("properties").and_then(|p| p.get(segment)) {
+        return Some(found);
+    }
+    if let Some(values) = node.get("additionalProperties").filter(|v| v.is_object()) {
+        return Some(values);
+    }
+    if segment.parse::<usize>().is_ok()
+        && let Some(items) = node.get("items")
+    {
+        return Some(items);
+    }
+    ["oneOf", "anyOf", "allOf"]
+        .iter()
+        .filter_map(|key| node.get(*key).and_then(Value::as_array))
+        .flatten()
+        .find_map(|member| step(member, segment))
+}
+
 /// Reads a request body into a protocol type, reporting a 422 with field-level
 /// detail.
 ///

@@ -741,3 +741,92 @@ async fn a_credential_write_that_is_not_json_is_a_400() {
     let (status, _) = send_raw(&test, Method::PUT, "/api/settings/credentials", "]").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+// GET /api/settings/schema
+
+#[tokio::test]
+async fn the_schema_answers_the_tree_and_any_subtree_of_it() {
+    let test = server(TestServerOptions::default());
+    let (status, whole) = send(&test, Method::GET, "/api/settings/schema", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(whole["of"], "config");
+    assert_eq!(whole["path"], "");
+    assert!(whole["schema"]["properties"]["agents"].is_object());
+
+    // A map key stands for any: no agent of this name exists.
+    let uri = "/api/settings/schema?path=/agents/list/nobody";
+    let (status, entry) = send(&test, Method::GET, uri, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(entry["path"], "/agents/list/nobody");
+    assert!(entry["schema"]["properties"]["model"].is_object());
+}
+
+#[tokio::test]
+async fn the_schema_reads_a_job_and_an_environment_too() {
+    let test = server(TestServerOptions::default());
+    let uri = "/api/settings/schema?of=automationJob";
+    let (status, job) = send(&test, Method::GET, uri, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(job["schema"]["properties"]["schedule"].is_object());
+    let uri = "/api/settings/schema?of=environment";
+    let (status, environment) = send(&test, Method::GET, uri, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(environment["of"], "environment");
+}
+
+#[tokio::test]
+async fn the_schema_refuses_a_path_that_is_not_a_pointer_or_not_in_it() {
+    let test = server(TestServerOptions::default());
+    let (status, _) = send(&test, Method::GET, "/api/settings/schema?path=agents", None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = send(&test, Method::GET, "/api/settings/schema?path=/nope", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = send(&test, Method::GET, "/api/settings/schema?of=other", None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn the_schema_says_how_each_node_is_written() {
+    let test = server(TestServerOptions::default());
+    let (_, whole) = send(&test, Method::GET, "/api/settings/schema", None).await;
+    let root = &whole["schema"]["properties"];
+    assert_eq!(root["providers"]["x-darkwire-null-deletes"], true);
+    assert_eq!(
+        root["agents"]["properties"]["list"]["x-darkwire-null-deletes"],
+        true
+    );
+    assert_eq!(
+        root["tools"]["properties"]["mcpServers"]["x-darkwire-null-deletes"],
+        true
+    );
+
+    let uri = "/api/settings/schema?path=/agents/list/helper";
+    let (_, agent) = send(&test, Method::GET, uri, None).await;
+    let agent = &agent["schema"];
+    assert_eq!(agent["x-darkwire-patch"], "replace");
+    let temperature = &agent["properties"]["temperature"];
+    assert_eq!(temperature["x-darkwire-label"], "agents.temperature");
+    assert_eq!(temperature["x-darkwire-help"], "agents.temperatureHint");
+    assert_eq!(agent["properties"]["model"]["x-darkwire-options"], "models");
+    assert_eq!(
+        agent["properties"]["toolTimeoutMs"]["x-darkwire-scale"],
+        1000
+    );
+    assert_eq!(
+        agent["properties"]["exec"]["properties"]["shell"]["enum"],
+        json!(["allow", "ask", "deny"]),
+        "an annotated choice is still an enum"
+    );
+
+    let uri = "/api/settings/schema?path=/providers/local";
+    let (_, provider) = send(&test, Method::GET, uri, None).await;
+    let provider = &provider["schema"];
+    assert_eq!(
+        provider["x-darkwire-secret"],
+        json!({"namespace": "providers"})
+    );
+    assert_eq!(
+        provider["properties"]["extraHeaders"]["x-darkwire-patch"],
+        "replace"
+    );
+}

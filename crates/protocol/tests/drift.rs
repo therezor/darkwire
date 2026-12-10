@@ -11,7 +11,9 @@
 //! spell differently without meaning anything different by it:
 //!
 //! - `$schema`, `$id`, `title`, `description` and `examples` are dropped; they
-//!   annotate, they do not constrain.
+//!   annotate, they do not constrain. So is every `x-darkwire-*` key: the Rust
+//!   side annotates a setting for a form built from its schema, and zod has
+//!   no word for it.
 //! - Every `$ref` is inlined (the Rust generator already inlines; this keeps
 //!   the rule symmetric).
 //! - A nullable type is written `anyOf: [T, {type: null}]` whichever way it
@@ -115,6 +117,7 @@ fn normalise(value: Value) -> Value {
             for key in ["$schema", "$id", "title", "description", "examples"] {
                 map.remove(key);
             }
+            map.retain(|key, _| !key.starts_with("x-darkwire-"));
             if map.get("additionalProperties") == Some(&Value::Bool(true))
                 || map
                     .get("additionalProperties")

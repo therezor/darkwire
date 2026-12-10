@@ -194,6 +194,8 @@ export const PROTOCOL_SCHEMAS = {
   SettingsPatchRequest: rest.SettingsPatchRequestSchema,
   SettingsResponse: rest.SettingsResponseSchema,
   SetCredentialRequest: rest.SetCredentialRequestSchema,
+  SettingsSchemaOf: rest.SettingsSchemaOfSchema,
+  SettingsSchemaResponse: rest.SettingsSchemaResponseSchema,
   ProviderInfo: rest.ProviderInfoSchema,
   ProviderInstanceInfo: rest.ProviderInstanceInfoSchema,
   ProvidersResponse: rest.ProvidersResponseSchema,

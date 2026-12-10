@@ -217,6 +217,7 @@ fn mount(
         RouteId::SettingsGet => handler!(settings::get),
         RouteId::SettingsPatch => handler!(settings::patch),
         RouteId::SettingsCredential => handler!(settings::credential),
+        RouteId::SettingsSchema => handler!(settings::schema),
         RouteId::SettingsReload => handler!(settings::reload),
 
         RouteId::ProvidersList => handler!(providers::list),

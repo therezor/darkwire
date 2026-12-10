@@ -410,6 +410,36 @@ pub struct SetCredentialRequest {
     pub value: Option<String>,
 }
 
+/// Which schema `GET /api/settings/schema` reads from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum SettingsSchemaOf {
+    /// The settings tree, [`Config`].
+    #[default]
+    Config,
+    /// A new automation job, [`CreateAutomationJob`](crate::automation::CreateAutomationJob).
+    AutomationJob,
+    /// An environment definition, [`EnvironmentDefinition`](crate::environment::EnvironmentDefinition).
+    Environment,
+}
+
+/// One subtree of a settings schema, for a client that builds its form from
+/// it rather than shipping one per panel.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+#[garde(allow_unvalidated)]
+pub struct SettingsSchemaResponse {
+    /// The schema read from.
+    pub of: SettingsSchemaOf,
+    /// A JSON Pointer into the document the schema describes. Empty for all.
+    pub path: String,
+    /// The JSON Schema at `path`, every subschema inline. `x-darkwire-*`
+    /// keys annotate a node: its label and help (`web.json` keys), where its
+    /// choices come from, how a patch writes it, and the credential it
+    /// stands for.
+    pub schema: serde_json::Map<String, Value>,
+}
+
 // Providers and models
 
 /// A provider *type*: the catalogue an operator adds an endpoint from.

@@ -1,0 +1,28 @@
+{
+  "type": "object",
+  "properties": {
+    "of": {
+      "type": "string",
+      "enum": [
+        "config",
+        "automationJob",
+        "environment"
+      ]
+    },
+    "path": {
+      "type": "string"
+    },
+    "schema": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {}
+    }
+  },
+  "required": [
+    "of",
+    "path",
+    "schema"
+  ]
+}
