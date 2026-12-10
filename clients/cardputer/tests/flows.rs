@@ -847,3 +847,16 @@ fn a_plan_that_cannot_be_cleared_says_why() {
     assert!(d.toast().is_some(), "a failed clear is said");
     assert_eq!(app.borrow().store.tasks.len(), 1, "and the plan stays");
 }
+
+#[test]
+fn going_behind_with_nothing_running_closes_the_socket_with_a_goodbye() {
+    let fake = server();
+    let (mut d, app) = signed_in(&fake);
+    d.pause();
+    assert!(app.borrow().link.is_none());
+    let until = Instant::now() + Duration::from_secs(10);
+    while !fake.heard().iter().any(|f| f == "close 1000") {
+        assert!(Instant::now() < until, "{:?}", fake.heard());
+        d.pump(10);
+    }
+}

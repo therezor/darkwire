@@ -122,8 +122,12 @@ impl Link {
     /// Closes it: a close frame if open, and out of the loop.
     pub fn close(mut self, cx: &mut Cx) {
         match self.stage.take() {
-            Some(Stage::Open { watch, .. }) => {
-                cx.write(watch, &ws::close(1000, self.masks.next_mask()));
+            Some(Stage::Open {
+                mut sock, watch, ..
+            }) => {
+                // Not through the SDK's queue: that writes after this returns,
+                // when the fd is closed and its number may be a new socket's.
+                sock.write_now(&ws::close(1000, self.masks.next_mask()));
                 cx.unwatch(watch);
             }
             Some(Stage::Upgrading { watch, .. }) => cx.unwatch(watch),
@@ -206,7 +210,12 @@ impl Link {
     /// Frames out of the decoder, then the end if the read saw one.
     fn drain(&mut self, cx: &mut Cx, end: &ReadEnd) -> Vec<Event> {
         let mut events = Vec::new();
-        let Some(Stage::Open { watch, decoder, .. }) = &mut self.stage else {
+        let Some(Stage::Open {
+            sock,
+            watch,
+            decoder,
+        }) = &mut self.stage
+        else {
             return events;
         };
         let watch = *watch;
@@ -222,7 +231,7 @@ impl Link {
                 }
                 Ok(Some(Frame::Pong | Frame::Binary(_))) => {}
                 Ok(Some(Frame::Close(code))) => {
-                    cx.write(watch, &ws::close(1000, self.masks.next_mask()));
+                    sock.write_now(&ws::close(1000, self.masks.next_mask()));
                     self.stage = None;
                     cx.unwatch(watch);
                     events.push(Event::Closed(code));

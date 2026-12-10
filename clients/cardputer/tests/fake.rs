@@ -27,6 +27,8 @@ struct Shared {
     heard: Vec<String>,
     /// Request lines, as `GET /path`.
     requests: Vec<String>,
+    /// Request lines that were not this fake's: another socket's bytes.
+    foreign: Vec<String>,
 }
 
 /// The server.
@@ -47,7 +49,7 @@ impl Fake {
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let (route, shared) = (route.clone(), inner.clone());
-                thread::spawn(move || serve(stream, &*route, &shared));
+                thread::spawn(move || serve(stream, port, &*route, &shared));
             }
         });
         Self { port, shared }
@@ -82,6 +84,20 @@ impl Fake {
     }
 }
 
+impl Drop for Fake {
+    /// A request that reached the wrong fake is bytes the app wrote to a
+    /// socket that was not theirs.
+    fn drop(&mut self) {
+        let foreign = std::mem::take(&mut self.shared.lock().unwrap().foreign);
+        if !thread::panicking() {
+            assert!(
+                foreign.is_empty(),
+                "requests not meant for this server: {foreign:?}"
+            );
+        }
+    }
+}
+
 /// A frame as a server sends it: unmasked.
 pub fn frame(op: u8, payload: &[u8]) -> Vec<u8> {
     let mut out = vec![0x80 | op];
@@ -100,7 +116,7 @@ pub fn frame(op: u8, payload: &[u8]) -> Vec<u8> {
     out
 }
 
-fn serve(mut stream: TcpStream, route: &Route, shared: &Mutex<Shared>) {
+fn serve(mut stream: TcpStream, port: u16, route: &Route, shared: &Mutex<Shared>) {
     let mut head = Vec::new();
     let mut byte = [0u8; 1];
     while !head.ends_with(b"\r\n\r\n") {
@@ -112,6 +128,11 @@ fn serve(mut stream: TcpStream, route: &Route, shared: &Mutex<Shared>) {
     let head = String::from_utf8_lossy(&head).into_owned();
     let mut words = head.split_whitespace();
     let (method, path) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
+    let host = header(&head, "host").unwrap_or_default();
+    if host != format!("127.0.0.1:{port}") || !head.starts_with(|c: char| c.is_ascii_uppercase()) {
+        let line = head.lines().next().unwrap_or("").to_owned();
+        shared.lock().unwrap().foreign.push(line);
+    }
     let length: usize = header(&head, "content-length").map_or(0, |v| v.parse().unwrap_or(0));
     let mut body = vec![0u8; length];
     let _ = stream.read_exact(&mut body);
@@ -179,7 +200,13 @@ fn socket(mut stream: TcpStream, shared: &Mutex<Shared>) {
                     .unwrap()
                     .heard
                     .push(String::from_utf8_lossy(&payload).into_owned()),
-                0x8 => return,
+                0x8 => {
+                    let code = payload
+                        .get(..2)
+                        .map_or(0, |c| u16::from_be_bytes([c[0], c[1]]));
+                    shared.lock().unwrap().heard.push(format!("close {code}"));
+                    return;
+                }
                 _ => {}
             }
         }

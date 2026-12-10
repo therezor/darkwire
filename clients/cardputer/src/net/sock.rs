@@ -3,12 +3,13 @@
 //! and macOS answers a write mid-connect with ENOTCONN, so nothing is queued
 //! until [`Sock::connected`] says the connect is through.
 
-use std::io::{self, Read};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::cell::RefCell;
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use socket2::{Domain, Protocol, Socket, TcpKeepalive, Type};
 
@@ -107,12 +108,39 @@ pub enum Addr {
     Unix(PathBuf),
 }
 
-/// An open socket.
-pub enum Sock {
+/// An open socket. Dropped, it shuts down at once, but its fd number stays
+/// taken for [`PARKED`]: the SDK applies a page's writes and unwatches by fd
+/// number after the page returns, and a socket opened in between would get
+/// the number and the old socket's bytes.
+pub struct Sock(Option<Inner>);
+
+enum Inner {
     /// TCP, maybe still connecting.
     Tcp(Socket),
     /// A Unix socket, connected.
     Unix(UnixStream),
+}
+
+/// How long a dropped socket's fd stays taken. Far longer than one turn of
+/// the loop; the socket is already shut down, so the server sees it close.
+const PARKED: Duration = Duration::from_secs(1);
+
+thread_local! {
+    static PARK: RefCell<Vec<(Instant, Inner)>> = const { RefCell::new(Vec::new()) };
+}
+
+impl Drop for Sock {
+    fn drop(&mut self) {
+        let Some(inner) = self.0.take() else {
+            return;
+        };
+        let _ = match &inner {
+            Inner::Tcp(s) => s.shutdown(Shutdown::Both),
+            Inner::Unix(s) => s.shutdown(Shutdown::Both),
+        };
+        // At thread exit the list is gone, and so is the loop it was for.
+        let _ = PARK.try_with(|park| park.borrow_mut().push((Instant::now(), inner)));
+    }
 }
 
 /// How a read ended.
@@ -129,7 +157,8 @@ pub enum ReadEnd {
 impl Sock {
     /// Starts a connect that does not block.
     pub fn open(addr: &Addr) -> io::Result<Self> {
-        match addr {
+        PARK.with_borrow_mut(|park| park.retain(|(at, _)| at.elapsed() < PARKED));
+        let inner = match addr {
             Addr::Tcp(addr) => {
                 let socket = Socket::new(
                     Domain::for_address(*addr),
@@ -152,29 +181,31 @@ impl Sock {
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
                     Err(e) => return Err(e),
                 }
-                Ok(Self::Tcp(socket))
+                Inner::Tcp(socket)
             }
             Addr::Unix(path) => {
                 // A local socket answers at once, so a blocking connect is
                 // fine; reads after it are not.
                 let stream = UnixStream::connect(path)?;
                 stream.set_nonblocking(true)?;
-                Ok(Self::Unix(stream))
+                Inner::Unix(stream)
             }
-        }
+        };
+        Ok(Self(Some(inner)))
     }
 
     /// The fd, for the SDK to watch.
     pub fn fd(&self) -> RawFd {
-        match self {
-            Self::Tcp(s) => s.as_raw_fd(),
-            Self::Unix(s) => s.as_raw_fd(),
+        match &self.0 {
+            Some(Inner::Tcp(s)) => s.as_raw_fd(),
+            Some(Inner::Unix(s)) => s.as_raw_fd(),
+            None => -1,
         }
     }
 
     /// True once the connect is through; an error if it failed.
     pub fn connected(&self) -> io::Result<bool> {
-        let Self::Tcp(socket) = self else {
+        let Some(Inner::Tcp(socket)) = &self.0 else {
             return Ok(true);
         };
         if let Some(e) = socket.take_error()? {
@@ -187,6 +218,16 @@ impl Sock {
         }
     }
 
+    /// Writes what fits now and drops the rest: for a last word just before
+    /// the fd closes, which a queued write would miss.
+    pub fn write_now(&mut self, bytes: &[u8]) {
+        let _ = match &mut self.0 {
+            Some(Inner::Tcp(s)) => s.write(bytes),
+            Some(Inner::Unix(s)) => s.write(bytes),
+            None => Ok(0),
+        };
+    }
+
     /// Reads all there is into `out`, up to `cap` bytes held.
     pub fn read_into(&mut self, out: &mut Vec<u8>, cap: usize) -> ReadEnd {
         let mut buf = [0u8; 16 * 1024];
@@ -194,9 +235,10 @@ impl Sock {
             if out.len() >= cap {
                 return ReadEnd::Open;
             }
-            let read = match self {
-                Self::Tcp(s) => s.read(&mut buf),
-                Self::Unix(s) => s.read(&mut buf),
+            let read = match &mut self.0 {
+                Some(Inner::Tcp(s)) => s.read(&mut buf),
+                Some(Inner::Unix(s)) => s.read(&mut buf),
+                None => Ok(0),
             };
             match read {
                 Ok(0) => return ReadEnd::Eof,
@@ -205,9 +247,9 @@ impl Sock {
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) => {
                     // A refused connect shows as POLLERR; its error is here.
-                    let pending = match self {
-                        Self::Tcp(s) => s.take_error().ok().flatten(),
-                        Self::Unix(_) => None,
+                    let pending = match &self.0 {
+                        Some(Inner::Tcp(s)) => s.take_error().ok().flatten(),
+                        _ => None,
                     };
                     return ReadEnd::Failed(pending.unwrap_or(e));
                 }

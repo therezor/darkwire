@@ -1,7 +1,9 @@
-use std::net::SocketAddr;
+use std::io::Read;
+use std::net::{SocketAddr, TcpListener};
 use std::path::PathBuf;
+use std::time::Duration;
 
-use darkwire_cardputer::net::sock::{DEFAULT_PORT, Target};
+use darkwire_cardputer::net::sock::{Addr, DEFAULT_PORT, Sock, Target};
 
 fn tcp(host: &str, port: u16) -> Target {
     Target::Tcp {
@@ -78,4 +80,23 @@ fn it_reads_back_as_typed_and_names_its_host() {
     let unix = Target::parse("/tmp/x.sock").unwrap();
     assert_eq!(unix.host_header(), "localhost");
     assert_eq!(unix.to_string(), "/tmp/x.sock");
+}
+
+#[test]
+fn a_dropped_socket_ends_at_once_and_keeps_its_number_from_the_next() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = Addr::Tcp(listener.local_addr().unwrap());
+    let first = Sock::open(&addr).unwrap();
+    let (mut peer, _) = listener.accept().unwrap();
+    let number = first.fd();
+    drop(first);
+    peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    assert_eq!(
+        peer.read(&mut [0u8; 1]).unwrap(),
+        0,
+        "the peer sees it close"
+    );
+    // The SDK may still write to `number` for the dropped one this turn.
+    let second = Sock::open(&addr).unwrap();
+    assert_ne!(second.fd(), number);
 }
