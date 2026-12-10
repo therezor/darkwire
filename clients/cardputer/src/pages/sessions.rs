@@ -1,0 +1,903 @@
+//! The conversation list, and the first page: it owns the connection.
+//!
+//! A watch reports to the page that made it, so every dial and every read
+//! that a frame starts is made here. Pages above send through the link and
+//! read their own REST.
+
+use std::net::SocketAddr;
+
+use darkwire_i18n::device_keys as k;
+use darkwire_protocol::rest::{SessionListResponse, SessionMessagesResponse, SessionSummary};
+use darkwire_protocol::ws::ServerMessage;
+use gh0st_app::prelude::*;
+
+use crate::app::{self, App, CLIP, Load, PAGE_ROWS, Shared, Status, encode, keys};
+use crate::net::conn::{Action as ConnAction, Conn};
+use crate::net::fetch::{Fetches, NetError};
+use crate::net::http::Response;
+use crate::net::link::{Event, Link, Masks};
+use crate::net::sock::{Addr, Target};
+use crate::pages::approval::Approval;
+use crate::pages::chat::Chat;
+use crate::pages::connect::Connect;
+use crate::pages::login::Login;
+use crate::pages::status_word;
+use crate::store::Effect;
+
+const NEW: u32 = 1;
+const RENAME: u32 = 2;
+const DELETE: u32 = 3;
+const REFRESH: u32 = 4;
+const SERVER: u32 = 5;
+const SIGN_OUT: u32 = 6;
+const MORE: u32 = 7;
+
+/// A read this page started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Req {
+    List,
+    More,
+    Tail(String),
+    Delete(String),
+    Rename(String, String),
+    Logout,
+}
+
+/// The first page.
+pub struct Sessions {
+    app: Shared,
+    title: String,
+    list: List,
+    fetches: Fetches<Req>,
+    lookup: Option<Job>,
+    /// The connection's next deadline.
+    clock: Option<Timer>,
+    /// A name lookup's first address.
+    found: Option<SocketAddr>,
+    /// This turn was asked for again after a frame too big to read.
+    rewound: bool,
+}
+
+impl Sessions {
+    /// The first page over `app`.
+    pub fn new(app: Shared) -> Self {
+        let title = app.borrow().tr(k::sessions::TITLE);
+        Self {
+            app,
+            title,
+            list: List::stopping(),
+            fetches: Fetches::default(),
+            lookup: None,
+            clock: None,
+            found: None,
+            rewound: false,
+        }
+    }
+
+    /// Works out what is missing and goes for it. `first` opens the page
+    /// that fills it in; after one closes, the list says what is missing.
+    fn settle(&mut self, cx: &mut Cx, first: bool) {
+        let (server, addr, token) = {
+            let a = self.app.borrow();
+            (a.server.clone(), a.addr.clone(), a.token.is_some())
+        };
+        let Some(server) = server else {
+            self.app.borrow_mut().status = Status::NoServer;
+            if first {
+                cx.push(Connect::new(self.app.clone()));
+            }
+            return;
+        };
+        if addr.is_none() {
+            self.resolve(cx, &server);
+            return;
+        }
+        if !token {
+            self.app.borrow_mut().status = Status::SignedOut;
+            if first {
+                cx.push(Login::new(self.app.clone()));
+            }
+            return;
+        }
+        if !cx.in_front() {
+            return;
+        }
+        let now = self.app.borrow().now();
+        let actions = self.app.borrow_mut().conn.start(now);
+        self.act(cx, actions);
+        if self.app.borrow().sessions_load == Load::Idle && self.app.borrow().sessions.is_empty() {
+            self.load_list(cx);
+        }
+    }
+
+    /// Finds the server's address: at once for a path or an IP, through
+    /// `getent` for a name, since std's lookup blocks.
+    fn resolve(&mut self, cx: &mut Cx, server: &Target) {
+        let addr = match server {
+            Target::Unix(path) => Some(Addr::Unix(path.clone())),
+            Target::Tcp { .. } => server.literal().map(Addr::Tcp),
+        };
+        if let Some(addr) = addr {
+            self.got_addr(cx, addr);
+            return;
+        }
+        if self.lookup.is_some() {
+            return;
+        }
+        if let Target::Tcp { host, .. } = server {
+            self.found = None;
+            self.app.borrow_mut().status = Status::LookingUp;
+            self.lookup = Some(cx.spawn(&["getent", "ahosts", host]));
+        }
+    }
+
+    fn got_addr(&mut self, cx: &mut Cx, addr: Addr) {
+        let server = {
+            let mut a = self.app.borrow_mut();
+            a.addr = Some(addr);
+            a.server.as_ref().map(ToString::to_string)
+        };
+        if let Some(server) = server {
+            let token = self.app.borrow_mut().vault.load(&server);
+            self.app.borrow_mut().token = token;
+        }
+        self.settle(cx, true);
+    }
+
+    /// Runs what the connection asked for.
+    fn act(&mut self, cx: &mut Cx, actions: Vec<ConnAction>) {
+        let rest = self.app.borrow_mut().deliver(cx, actions);
+        for action in rest {
+            match action {
+                ConnAction::Dial => self.dial(cx),
+                ConnAction::Hangup => {
+                    let link = self.app.borrow_mut().link.take();
+                    if let Some(link) = link {
+                        link.close(cx);
+                    }
+                    self.lost(cx, None);
+                }
+                ConnAction::SignedOut => self.signed_out(cx),
+                ConnAction::Send(_) => {}
+            }
+        }
+        self.arm(cx);
+        cx.redraw();
+    }
+
+    fn dial(&mut self, cx: &mut Cx) {
+        let opened = {
+            let mut a = self.app.borrow_mut();
+            if let Some(old) = a.link.take() {
+                old.close(cx);
+            }
+            a.conn.dialing();
+            a.status = Status::Connecting;
+            let (Some(addr), Some(server)) = (a.addr.clone(), a.server.clone()) else {
+                return;
+            };
+            let nonce: [u8; 16] = a.random();
+            let seed: [u8; 8] = a.random();
+            let path = a.ws_path();
+            let token = a.token.clone();
+            Link::open(
+                cx,
+                &addr,
+                &server.host_header(),
+                &path,
+                token.as_deref(),
+                &nonce,
+                Masks::new(u64::from_le_bytes(seed)),
+            )
+        };
+        match opened {
+            Ok(link) => self.app.borrow_mut().link = Some(link),
+            Err(_) => self.lost(cx, None),
+        }
+    }
+
+    fn lost(&mut self, cx: &mut Cx, code: Option<u16>) {
+        let actions = {
+            let mut a = self.app.borrow_mut();
+            a.link = None;
+            let now = a.now();
+            let actions = a.conn.lost(code, now);
+            if a.status != Status::Resting {
+                a.status = Status::Offline(a.conn.deadline());
+            }
+            actions
+        };
+        self.act(cx, actions);
+    }
+
+    /// The server refused the token: forget it and ask again.
+    fn signed_out(&mut self, cx: &mut Cx) {
+        let (link, above) = {
+            let mut a = self.app.borrow_mut();
+            a.conn = Conn::new();
+            a.token = None;
+            a.status = Status::SignedOut;
+            a.background = false;
+            if let Some(server) = a.server.as_ref().map(ToString::to_string) {
+                a.vault.forget(&server);
+            }
+            (a.link.take(), a.depth)
+        };
+        if let Some(link) = link {
+            link.close(cx);
+        }
+        self.fetches.cancel_where(cx, |req| *req != Req::Logout);
+        self.arm(cx);
+        // Login opens over the list, so closing it lands where the dial is.
+        for _ in 0..above {
+            cx.back();
+        }
+        cx.push(Login::new(self.app.clone()));
+    }
+
+    /// One timer, for the connection's next deadline. None while it is
+    /// open or idle, so a quiet app never wakes.
+    fn arm(&mut self, cx: &mut Cx) {
+        if let Some(t) = self.clock.take() {
+            cx.cancel(t);
+        }
+        let (deadline, now) = {
+            let a = self.app.borrow();
+            (a.conn.deadline(), a.now())
+        };
+        if let Some(at) = deadline {
+            self.clock = Some(cx.after(at.saturating_sub(now).max(1)));
+        }
+    }
+
+    fn events(&mut self, cx: &mut Cx, events: Vec<Event>) {
+        for event in events {
+            match event {
+                Event::Text(text) => self.frame(cx, &text),
+                Event::Skipped => {
+                    // Too big to read: ask for the turn again, once, and read
+                    // the rest over REST. A frame in the turn's own log comes
+                    // back on every replay, so a second rewind would loop.
+                    if !std::mem::replace(&mut self.rewound, true) {
+                        let actions = self.app.borrow_mut().conn.rewind();
+                        self.act(cx, actions);
+                    }
+                    self.fetch_tail(cx);
+                }
+                Event::Closed(code) => self.lost(cx, code),
+            }
+        }
+        cx.redraw();
+    }
+
+    fn frame(&mut self, cx: &mut Cx, text: &str) {
+        // A frame this build does not know is skipped, as the web does.
+        let Ok(message) = serde_json::from_str::<ServerMessage>(text) else {
+            return;
+        };
+        let (actions, effects) = {
+            let mut a = self.app.borrow_mut();
+            if a.status != Status::Online && matches!(message, ServerMessage::Connected(_)) {
+                a.status = Status::Online;
+            }
+            let actions = a.conn.frame(&message);
+            let effects = a.store.apply(&message, App::wall_ms());
+            (actions, effects)
+        };
+        self.act(cx, actions);
+        for effect in effects {
+            self.effect(cx, effect);
+        }
+    }
+
+    fn effect(&mut self, cx: &mut Cx, effect: Effect) {
+        match effect {
+            Effect::FetchTail => self.fetch_tail(cx),
+            Effect::Approval => {
+                let (open, name) = {
+                    let a = self.app.borrow();
+                    (
+                        a.approval_open,
+                        a.store.prompt.as_ref().map(|p| p.name.clone()),
+                    )
+                };
+                let Some(name) = name else { return };
+                if !cx.in_front() {
+                    let a = self.app.borrow();
+                    let title = a.tr(k::approval::NOTICE_TITLE);
+                    let body = a.tr_with(
+                        k::approval::NOTICE_BODY,
+                        darkwire_i18n::args!["tool" => name],
+                    );
+                    drop(a);
+                    cx.post("approval", &title, &body);
+                } else if !open {
+                    cx.push(Approval::new(self.app.clone()));
+                }
+            }
+            Effect::TurnEnded => {
+                self.rewound = false;
+                if !cx.in_front() {
+                    let a = self.app.borrow();
+                    let title = a.tr(k::notice::ANSWERED);
+                    let key = a.store.transcript.as_ref().map(|t| t.key.clone());
+                    let name = key
+                        .and_then(|key| {
+                            a.sessions
+                                .iter()
+                                .find(|s| s.key == key)
+                                .map(|s| s.title.clone())
+                        })
+                        .unwrap_or_default();
+                    drop(a);
+                    cx.post("answer", &title, &name);
+                }
+            }
+            Effect::Follow(key) => {
+                self.app.borrow_mut().attach(cx, &key);
+                self.fetch_tail(cx);
+            }
+            Effect::Toast(text) => cx.toast_tone(Tone::Critical, &text),
+            Effect::Notify(title, body) => cx.post("notification", &title, &body),
+        }
+    }
+
+    fn start_fetch(
+        &mut self,
+        cx: &mut Cx,
+        req: Req,
+        method: &str,
+        path: &str,
+        body: Option<&[u8]>,
+    ) -> bool {
+        let request = self.app.borrow().request(method, path, body);
+        let Some((addr, request)) = request else {
+            return false;
+        };
+        self.fetches.cancel(cx, &req);
+        if let Err(e) = self.fetches.start(cx, req.clone(), &addr, request) {
+            self.done(cx, req, Err(e));
+        }
+        true
+    }
+
+    fn load_list(&mut self, cx: &mut Cx) {
+        if self.app.borrow().token.is_none() {
+            return;
+        }
+        let path = format!("/api/sessions?limit={PAGE_ROWS}&excludeOrigin=subagent");
+        if self.start_fetch(cx, Req::List, "GET", &path, None) && self.fetches.pending(&Req::List) {
+            self.app.borrow_mut().sessions_load = Load::Loading;
+        }
+    }
+
+    fn load_more(&mut self, cx: &mut Cx) {
+        let Some(cursor) = self.app.borrow().sessions_more.clone() else {
+            return;
+        };
+        if self.fetches.pending(&Req::More) {
+            return;
+        }
+        let path = format!(
+            "/api/sessions?limit={PAGE_ROWS}&excludeOrigin=subagent&cursor={}",
+            encode(&cursor)
+        );
+        self.start_fetch(cx, Req::More, "GET", &path, None);
+    }
+
+    /// Reads the open conversation's newest rows.
+    fn fetch_tail(&mut self, cx: &mut Cx) {
+        if self.app.borrow().token.is_none() {
+            return;
+        }
+        let Some(key) = self
+            .app
+            .borrow()
+            .store
+            .transcript
+            .as_ref()
+            .map(|t| t.key.clone())
+        else {
+            return;
+        };
+        let path = format!(
+            "/api/sessions/{}/messages?order=desc&limit={PAGE_ROWS}&clip={CLIP}&reasoning=false",
+            encode(&key)
+        );
+        self.start_fetch(cx, Req::Tail(key), "GET", &path, None);
+    }
+
+    fn done(&mut self, cx: &mut Cx, req: Req, result: Result<Response, NetError>) {
+        // Signed out here already; whatever the server said changes nothing.
+        if req == Req::Logout {
+            return;
+        }
+        let response = match result {
+            Ok(r) if r.head.status == 401 => {
+                self.signed_out(cx);
+                return;
+            }
+            Ok(r) if (200..300).contains(&r.head.status) => r,
+            Ok(r) => {
+                let why = self.app.borrow().status_error(&r);
+                self.failed(cx, &req, why);
+                return;
+            }
+            Err(e) => {
+                let why = self.app.borrow().net_error(&e);
+                self.failed(cx, &req, why);
+                return;
+            }
+        };
+        let mut a = self.app.borrow_mut();
+        match req {
+            Req::List | Req::More => {
+                match serde_json::from_slice::<SessionListResponse>(&response.body) {
+                    Ok(page) => {
+                        if req == Req::List {
+                            a.sessions = page.sessions;
+                        } else {
+                            a.sessions.extend(page.sessions);
+                        }
+                        a.sessions_more = page.next_cursor;
+                        a.sessions_load = Load::Idle;
+                    }
+                    Err(_) => a.sessions_load = Load::Failed(a.tr(k::error::UNREADABLE)),
+                }
+            }
+            Req::Tail(key) => {
+                match serde_json::from_slice::<SessionMessagesResponse>(&response.body) {
+                    Ok(page) => {
+                        if let Some(t) = a.store.transcript.as_mut().filter(|t| t.key == key) {
+                            t.set_tail(&page.messages, page.next_cursor);
+                        }
+                        a.tail_load = Load::Idle;
+                    }
+                    Err(_) => a.tail_load = Load::Failed(a.tr(k::error::UNREADABLE)),
+                }
+            }
+            Req::Delete(key) => a.sessions.retain(|s| s.key != key),
+            Req::Rename(key, title) => {
+                if let Some(s) = a.sessions.iter_mut().find(|s| s.key == key) {
+                    s.title = title;
+                }
+            }
+            Req::Logout => {}
+        }
+        drop(a);
+        cx.redraw();
+    }
+
+    fn failed(&mut self, cx: &mut Cx, req: &Req, why: String) {
+        let mut a = self.app.borrow_mut();
+        match req {
+            Req::List | Req::More => a.sessions_load = Load::Failed(why),
+            Req::Tail(_) => a.tail_load = Load::Failed(why),
+            Req::Delete(_) | Req::Rename(..) | Req::Logout => {
+                drop(a);
+                cx.toast_tone(Tone::Critical, &why);
+            }
+        }
+        cx.redraw();
+    }
+
+    fn selected(&self) -> Option<SessionSummary> {
+        self.app
+            .borrow()
+            .sessions
+            .get(self.list.selected())
+            .cloned()
+    }
+
+    fn open(&mut self, cx: &mut Cx, key: &str, title: &str) {
+        self.app.borrow_mut().attach(cx, key);
+        self.fetch_tail(cx);
+        cx.push(Chat::new(self.app.clone(), title));
+    }
+
+    fn new_chat(&mut self, cx: &mut Cx) {
+        if self.app.borrow().token.is_none() {
+            return;
+        }
+        self.app.borrow_mut().new_session(cx);
+        let title = self.app.borrow().tr(k::sessions::UNTITLED);
+        cx.push(Chat::new(self.app.clone(), &title));
+    }
+
+    /// Going behind: a running turn keeps a lean socket for its approvals
+    /// and its end; with nothing running the socket closes, so the server
+    /// can go idle.
+    fn behind(&mut self, cx: &mut Cx) {
+        let running = {
+            let a = self.app.borrow();
+            a.store.busy || a.store.prompt.is_some() || !a.store.waiting.is_empty()
+        };
+        if running {
+            let mut a = self.app.borrow_mut();
+            a.background = true;
+            a.send(
+                cx,
+                serde_json::json!({"type": "socket.configure", "background": true}).to_string(),
+            );
+            return;
+        }
+        let link = {
+            let mut a = self.app.borrow_mut();
+            a.conn.stop();
+            a.status = Status::Resting;
+            a.link.take()
+        };
+        if let Some(link) = link {
+            link.close(cx);
+        }
+        self.arm(cx);
+    }
+
+    /// Back in front: whole frames again, and the turn from its start, since
+    /// the cursor skipped what the lean socket left out.
+    fn ahead(&mut self, cx: &mut Cx) {
+        let was_background = std::mem::take(&mut self.app.borrow_mut().background);
+        if was_background {
+            let actions = {
+                let mut a = self.app.borrow_mut();
+                a.send(
+                    cx,
+                    serde_json::json!({"type": "socket.configure", "background": false})
+                        .to_string(),
+                );
+                a.conn.rewind()
+            };
+            self.act(cx, actions);
+            self.fetch_tail(cx);
+        } else if self.app.borrow().status == Status::Resting {
+            self.app.borrow_mut().status = Status::Connecting;
+            self.fetch_tail(cx);
+        }
+        self.settle(cx, false);
+        self.load_list(cx);
+    }
+}
+
+impl Page for Sessions {
+    fn title(&self) -> &str {
+        &self.title
+    }
+
+    fn icon(&self) -> &'static str {
+        "sparkles"
+    }
+
+    fn status(&self) -> Option<(&str, Tone)> {
+        status_word(&self.app.borrow())
+    }
+
+    fn commands(&self, c: &mut Commands) {
+        let a = self.app.borrow();
+        let signed_in = a.token.is_some();
+        let picked = !a.sessions.is_empty();
+        c.add(
+            Command::action(NEW, a.tr(k::sessions::NEW))
+                .keys("n")
+                .chip(6, "plus", a.words.new)
+                .enabled(signed_in),
+        );
+        c.add(
+            Command::action(RENAME, a.tr(k::sessions::RENAME))
+                .keys("r")
+                .opens()
+                .enabled(picked),
+        );
+        c.add(
+            Command::action(DELETE, a.tr(k::sessions::DELETE))
+                .keys("d")
+                .opens()
+                .enabled(picked),
+        );
+        c.add(
+            Command::action(REFRESH, a.tr(k::sessions::REFRESH))
+                .keys("g")
+                .enabled(signed_in),
+        );
+        c.add(
+            Command::action(MORE, a.tr(k::sessions::MORE))
+                .keys("m")
+                .enabled(a.sessions_more.is_some()),
+        );
+        c.add(
+            Command::action(SERVER, a.tr(k::sessions::SERVER))
+                .keys("s")
+                .opens(),
+        );
+        c.add(Command::action(SIGN_OUT, a.tr(k::sessions::SIGN_OUT)).enabled(signed_in));
+    }
+
+    fn command(&mut self, id: u32, _: Step, cx: &mut Cx) {
+        match id {
+            NEW => self.new_chat(cx),
+            RENAME => {
+                if let Some(s) = self.selected() {
+                    let a = self.app.borrow();
+                    let dialog = Dialog::text(&a.tr(k::sessions::RENAME_TITLE), "")
+                        .value(&s.title)
+                        .yes(&a.tr(k::sessions::SAVE));
+                    drop(a);
+                    cx.ask(RENAME, dialog);
+                }
+            }
+            DELETE => {
+                if self.selected().is_some() {
+                    let a = self.app.borrow();
+                    let dialog = Dialog::confirm(
+                        &a.tr(k::sessions::DELETE_TITLE),
+                        &a.tr(k::sessions::DELETE_LINE),
+                    )
+                    .yes(&a.tr(k::sessions::DELETE_YES))
+                    .hold();
+                    drop(a);
+                    cx.ask(DELETE, dialog);
+                }
+            }
+            REFRESH => self.load_list(cx),
+            MORE => self.load_more(cx),
+            SERVER => cx.push(Connect::new(self.app.clone())),
+            SIGN_OUT => {
+                self.start_fetch(cx, Req::Logout, "POST", "/api/auth/logout", None);
+                self.signed_out(cx);
+            }
+            _ => {}
+        }
+    }
+
+    fn answer(&mut self, id: u32, answer: Answer, cx: &mut Cx) {
+        let Some(s) = self.selected() else { return };
+        match (id, answer) {
+            (RENAME, Answer::Yes(title)) if !title.trim().is_empty() => {
+                let title = title.trim().to_owned();
+                let body = serde_json::json!({ "title": title }).to_string();
+                let path = format!("/api/sessions/{}", encode(&s.key));
+                self.start_fetch(
+                    cx,
+                    Req::Rename(s.key, title),
+                    "PATCH",
+                    &path,
+                    Some(body.as_bytes()),
+                );
+            }
+            (DELETE, Answer::Yes(_)) => {
+                let path = format!("/api/sessions/{}", encode(&s.key));
+                self.start_fetch(cx, Req::Delete(s.key), "DELETE", &path, None);
+            }
+            _ => {}
+        }
+    }
+
+    fn start(&mut self, cx: &mut Cx) {
+        let server = cx.settings().get_str(keys::SERVER).and_then(Target::parse);
+        self.app.borrow_mut().server = server;
+        self.settle(cx, true);
+    }
+
+    fn uncovered(&mut self, cx: &mut Cx) {
+        self.settle(cx, false);
+        if self.app.borrow().token.is_some() && self.app.borrow().sessions_load != Load::Loading {
+            self.load_list(cx);
+        }
+    }
+
+    fn stop(&mut self, cx: &mut Cx) {
+        let link = self.app.borrow_mut().link.take();
+        if let Some(link) = link {
+            link.close(cx);
+        }
+    }
+
+    fn front(&mut self, front: bool, cx: &mut Cx) {
+        if front {
+            self.ahead(cx);
+        } else {
+            self.behind(cx);
+        }
+    }
+
+    fn low_memory(&mut self, _: u8, _: &mut Cx) {
+        let mut a = self.app.borrow_mut();
+        a.sessions.truncate(PAGE_ROWS as usize);
+        a.sessions.shrink_to_fit();
+    }
+
+    fn job(&mut self, job: Job, event: JobEvent, cx: &mut Cx) {
+        if self.lookup != Some(job) {
+            return;
+        }
+        match event {
+            JobEvent::Line(line) => {
+                if self.found.is_none() {
+                    let Some(Target::Tcp { port, .. }) = self.app.borrow().server else {
+                        return;
+                    };
+                    self.found = line
+                        .split_whitespace()
+                        .next()
+                        .and_then(|ip| ip.parse().ok())
+                        .map(|ip| SocketAddr::new(ip, port));
+                }
+            }
+            JobEvent::Done(_) => {
+                self.lookup = None;
+                if let Some(addr) = self.found.take() {
+                    self.got_addr(cx, Addr::Tcp(addr));
+                } else {
+                    self.app.borrow_mut().status = Status::LookupFailed;
+                    cx.redraw();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn timer(&mut self, timer: Timer, cx: &mut Cx) {
+        if self.clock == Some(timer) {
+            self.clock = None;
+            let actions = {
+                let mut a = self.app.borrow_mut();
+                let now = a.now();
+                a.conn.tick(now)
+            };
+            self.act(cx, actions);
+            return;
+        }
+        let events = {
+            let mut a = self.app.borrow_mut();
+            match a.link.as_mut() {
+                Some(link) if link.owns_timer(timer) => Some(link.timer(cx)),
+                _ => None,
+            }
+        };
+        if let Some(events) = events {
+            self.events(cx, events);
+        } else if let Some((req, result)) = self.fetches.timer(timer, cx) {
+            self.done(cx, req, result);
+        }
+    }
+
+    fn ready(&mut self, watch: Watch, cx: &mut Cx) {
+        let events = {
+            let mut a = self.app.borrow_mut();
+            match a.link.as_mut() {
+                Some(link) if link.owns_watch(watch) => Some(link.ready(cx)),
+                _ => None,
+            }
+        };
+        if let Some(events) = events {
+            self.events(cx, events);
+        } else if let Some((req, result)) = self.fetches.ready(watch, cx) {
+            self.done(cx, req, result);
+        }
+    }
+
+    fn key(&mut self, key: Key, cx: &mut Cx) {
+        let len = self.app.borrow().sessions.len();
+        self.list.set_len(len);
+        if len == 0 {
+            if key == Key::Enter {
+                let (server, addr, token) = {
+                    let a = self.app.borrow();
+                    (a.server.clone(), a.addr.is_some(), a.token.is_some())
+                };
+                match server {
+                    None => cx.push(Connect::new(self.app.clone())),
+                    // The name did not resolve: look again.
+                    Some(server) if !addr => self.resolve(cx, &server),
+                    Some(_) if !token => cx.push(Login::new(self.app.clone())),
+                    Some(_) => self.new_chat(cx),
+                }
+            }
+            return;
+        }
+        if let Some(Action::Open(i)) = self.list.key(key) {
+            let session = self.app.borrow().sessions.get(i).cloned();
+            if let Some(s) = session {
+                let title = if s.title.is_empty() {
+                    self.app.borrow().tr(k::sessions::UNTITLED)
+                } else {
+                    s.title
+                };
+                self.open(cx, &s.key, &title);
+            }
+        }
+        if self.list.selected() + 1 == len && self.app.borrow().sessions_more.is_some() {
+            self.load_more(cx);
+        }
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        let a = self.app.borrow();
+        if a.sessions.is_empty() {
+            let (icon, text, note) = match (&a.status, &a.sessions_load) {
+                (Status::NoServer, _) => (
+                    "server",
+                    a.tr(k::status::NO_SERVER),
+                    a.tr(k::connect::ADDRESS_NOTE),
+                ),
+                (Status::SignedOut, _) => ("lock", a.tr(k::status::SIGNED_OUT), String::new()),
+                (Status::LookupFailed, _) => {
+                    let host = a
+                        .server
+                        .as_ref()
+                        .map(ToString::to_string)
+                        .unwrap_or_default();
+                    (
+                        "wifi-off",
+                        a.tr_with(
+                            k::status::LOOKUP_FAILED,
+                            darkwire_i18n::args!["host" => host],
+                        ),
+                        String::new(),
+                    )
+                }
+                (_, Load::Loading) => ("refresh-cw", a.tr(k::sessions::LOADING), String::new()),
+                (_, Load::Failed(why)) => (
+                    "triangle-alert",
+                    a.tr_with(
+                        k::sessions::FAILED,
+                        darkwire_i18n::args!["reason" => why.as_str()],
+                    ),
+                    String::new(),
+                ),
+                _ => (
+                    "sparkles",
+                    a.tr(k::sessions::EMPTY),
+                    a.tr(k::sessions::EMPTY_NOTE),
+                ),
+            };
+            ui.notice(icon, None, &text, &note, &[]);
+            return;
+        }
+        let now = App::wall_ms();
+        let untitled = a.tr(k::sessions::UNTITLED);
+        let waiting = a.tr(k::sessions::WAITING);
+        let ages: Vec<String> = a
+            .sessions
+            .iter()
+            .map(|s| age(&a, now, s.updated_at_ms))
+            .collect();
+        let rows: Vec<Row> = a
+            .sessions
+            .iter()
+            .zip(&ages)
+            .map(|(s, when)| {
+                let title = if s.title.is_empty() {
+                    untitled.as_str()
+                } else {
+                    s.title.as_str()
+                };
+                if a.store.waiting.iter().any(|w| w.session_key == s.key) {
+                    Row::tag(title, &waiting, Tone::Warning)
+                } else {
+                    Row::info(title, when)
+                }
+            })
+            .collect();
+        ui.list(&self.list, &rows);
+    }
+}
+
+/// How long ago, in the largest unit that fits.
+fn age(a: &App, now: u64, then: u64) -> String {
+    let minutes = now.saturating_sub(then) / 60_000;
+    let (key, count) = match minutes {
+        0 => return a.tr(k::time::NOW),
+        m if m < 60 => (k::time::MINUTES, m),
+        m if m < 60 * 24 => (k::time::HOURS, m / 60),
+        m => (k::time::DAYS, m / (60 * 24)),
+    };
+    a.tr_with(
+        key,
+        darkwire_i18n::args!["count" => i64::try_from(count).unwrap_or(i64::MAX)],
+    )
+}
+
+/// The app with its first page, as `main` runs it.
+pub fn root(vault: Box<dyn app::Vault>) -> Sessions {
+    Sessions::new(App::new(vault).shared())
+}

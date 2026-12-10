@@ -1,0 +1,22 @@
+//! Every test, in one binary.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::cast_possible_truncation,
+    clippy::needless_pass_by_value,
+    reason = "a fixture that does not hold is a failing test either way, and test frames are small"
+)]
+
+mod live;
+mod net_conn;
+mod net_fetch;
+mod net_http;
+mod net_sock;
+mod net_ws;
+mod pages;
+mod render_markdown;
+mod render_wrap;
+mod store;
+mod widgets_editor;

@@ -12,6 +12,7 @@
 )]
 
 mod bundle;
+mod device_keys;
 mod format;
 mod keys;
 mod locale;

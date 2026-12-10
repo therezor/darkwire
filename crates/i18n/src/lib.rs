@@ -1,9 +1,9 @@
 //! The translation layer, mirrored from `packages/i18n`.
 //!
 //! The JSON bundles under `packages/i18n/locales` stay where the web build reads
-//! them; this crate embeds the CLI bundle at build time and implements the
-//! i18next subset it uses: `{{var}}` interpolation, `_one`/`_other` plurals, and
-//! locale negotiation. Keys are generated constants, so a misspelled key is a
+//! them; this crate embeds the CLI and device bundles at build time and
+//! implements the i18next subset they use: `{{var}}` interpolation,
+//! `_one`/`_other` plurals, and locale negotiation. Keys are generated constants, so a misspelled key is a
 //! compile error, which is the `ResourceKeys<T>` guarantee restated.
 //!
 //! Beside the lookup sit the two things every surface needs and no surface
@@ -27,7 +27,12 @@ pub mod keys {
     include!(concat!(env!("OUT_DIR"), "/keys.rs"));
 }
 
-pub use bundle::{Bundle, BundleError, CLI_NAMESPACE, cli_bundle};
+/// The CardputerZero app's keys, as [`keys`] are the terminal's.
+pub mod device_keys {
+    include!(concat!(env!("OUT_DIR"), "/device_keys.rs"));
+}
+
+pub use bundle::{Bundle, BundleError, CLI_NAMESPACE, DEVICE_NAMESPACE, cli_bundle, device_bundle};
 pub use format::{
     DurationParts, DurationUnit, PluralCategory, RelativeSpan, SpanUnit, duration_parts,
     format_number, format_token_count, format_window_share, plural_category, relative_span,

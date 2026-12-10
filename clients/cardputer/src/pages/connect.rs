@@ -1,0 +1,121 @@
+//! Which server: this device's, or another computer's by address.
+
+use darkwire_i18n::device_keys as k;
+use gh0st_app::prelude::*;
+
+use crate::app::{Load, Shared, Status, keys};
+use crate::net::conn::Conn;
+use crate::net::sock::Target;
+
+const ADDRESS: u32 = 1;
+
+/// The server page.
+pub struct Connect {
+    app: Shared,
+    title: String,
+    list: List,
+}
+
+impl Connect {
+    /// The page over `app`.
+    pub fn new(app: Shared) -> Self {
+        let title = app.borrow().tr(k::connect::TITLE);
+        Self {
+            app,
+            title,
+            list: List::new(),
+        }
+    }
+
+    fn ask(&self, cx: &mut Cx, value: &str, error: Option<&str>) {
+        let a = self.app.borrow();
+        let mut dialog = Dialog::text(&a.tr(k::connect::ADDRESS), "http://192.168.1.2:3000")
+            .value(value)
+            .line(&a.tr(k::connect::ADDRESS_NOTE))
+            .yes(&a.tr(k::connect::SAVE));
+        if let Some(why) = error {
+            dialog = dialog.error(why);
+        }
+        drop(a);
+        cx.ask(ADDRESS, dialog);
+    }
+}
+
+impl Page for Connect {
+    fn title(&self) -> &str {
+        &self.title
+    }
+
+    fn start(&mut self, _: &mut Cx) {
+        self.app.borrow_mut().depth += 1;
+    }
+
+    fn stop(&mut self, _: &mut Cx) {
+        self.app.borrow_mut().depth -= 1;
+    }
+
+    fn answer(&mut self, id: u32, answer: Answer, cx: &mut Cx) {
+        let (ADDRESS, Answer::Yes(text)) = (id, answer) else {
+            return;
+        };
+        let Some(target) = Target::parse(text.trim()) else {
+            let why = self.app.borrow().tr(k::connect::BAD_ADDRESS);
+            self.ask(cx, &text, Some(&why));
+            return;
+        };
+        cx.settings().set_str(keys::SERVER, &target.to_string());
+        let link = {
+            let mut a = self.app.borrow_mut();
+            // Nothing of the old server's carries over: not its session,
+            // its cursor, nor a message it never acked.
+            a.conn = Conn::new();
+            a.sessions_load = Load::Idle;
+            a.background = false;
+            a.server = Some(target);
+            a.addr = None;
+            a.token = None;
+            a.status = Status::Connecting;
+            a.sessions.clear();
+            a.sessions_more = None;
+            a.store = crate::store::Store::default();
+            a.link.take()
+        };
+        if let Some(link) = link {
+            link.close(cx);
+        }
+        cx.back();
+    }
+
+    fn key(&mut self, key: Key, cx: &mut Cx) {
+        self.list.set_len(2);
+        if let Some(Action::Open(1)) = self.list.key(key) {
+            let current = self
+                .app
+                .borrow()
+                .server
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default();
+            self.ask(cx, &current, None);
+        }
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        let a = self.app.borrow();
+        let later = a.tr(k::connect::THIS_DEVICE_LATER);
+        let current = a
+            .server
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        let this_device = a.tr(k::connect::THIS_DEVICE);
+        let remote = a.tr(k::connect::REMOTE);
+        ui.list(
+            &self.list,
+            &[
+                Row::text(&this_device).icon("cpu").disabled(&later),
+                Row::link(&remote).value(&current).icon("globe"),
+            ],
+        );
+    }
+}

@@ -1,0 +1,10 @@
+# This client's own, since clippy reads the nearest file. Tests may unwrap, as
+# in the root workspace.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+
+doc-valid-idents = [
+  "..",
+  "DarkWire", "CardputerZero", "Gh0st", "WebSocket", "IPv4", "IPv6", "macOS",
+  "UUIDv7",
+]

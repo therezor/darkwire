@@ -22,6 +22,9 @@ use crate::locale::{DEFAULT_LOCALE, Locale};
 /// The namespace the terminal's strings live under.
 pub const CLI_NAMESPACE: &str = "cli";
 
+/// The namespace the CardputerZero app's strings live under.
+pub const DEVICE_NAMESPACE: &str = "device";
+
 /// The CLI bundle per locale, as JSON text. The order is the fallback order.
 const CLI_SOURCES: &[(Locale, &str)] = &[(
     DEFAULT_LOCALE,
@@ -44,6 +47,29 @@ static CLI_BUNDLES: LazyLock<Vec<(Locale, Bundle)>> = LazyLock::new(|| {
 #[must_use]
 pub fn cli_bundle(locale: Locale) -> Option<&'static Bundle> {
     CLI_BUNDLES
+        .iter()
+        .find(|(tag, _)| *tag == locale)
+        .map(|(_, bundle)| bundle)
+}
+
+/// The CardputerZero app's bundle per locale, as JSON text.
+const DEVICE_SOURCES: &[(Locale, &str)] = &[(
+    DEFAULT_LOCALE,
+    include_str!("../../../packages/i18n/locales/en/device.json"),
+)];
+
+static DEVICE_BUNDLES: LazyLock<Vec<(Locale, Bundle)>> = LazyLock::new(|| {
+    DEVICE_SOURCES
+        .iter()
+        .map(|(locale, source)| (*locale, Bundle::from_json(source).unwrap_or_default()))
+        .collect()
+});
+
+/// The CardputerZero app's bundle for a locale, as [`cli_bundle`] is the
+/// terminal's.
+#[must_use]
+pub fn device_bundle(locale: Locale) -> Option<&'static Bundle> {
+    DEVICE_BUNDLES
         .iter()
         .find(|(tag, _)| *tag == locale)
         .map(|(_, bundle)| bundle)

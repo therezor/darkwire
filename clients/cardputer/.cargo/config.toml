@@ -1,0 +1,6 @@
+# A static musl binary for the CardputerZero, linked by the rust-lld that ships
+# with rustup. The device's Cortex-A53 has no crypto extension: code built with
+# AES or SHA-2 instructions dies there with SIGILL.
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-C", "target-cpu=cortex-a53", "-C", "target-feature=-aes,-sha2"]

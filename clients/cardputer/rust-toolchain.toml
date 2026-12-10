@@ -1,0 +1,7 @@
+# The Gh0st SDK's floor is 1.98, above the root workspace's pin. This client is
+# a workspace of its own, so it carries its own pin.
+[toolchain]
+channel = "1.98.1"
+components = ["rustfmt", "clippy"]
+targets = ["aarch64-unknown-linux-musl"]
+profile = "minimal"

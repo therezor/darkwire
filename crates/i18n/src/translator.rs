@@ -28,7 +28,7 @@ use std::fmt;
 
 use icu_plurals::{PluralCategory, PluralOperands, PluralRules};
 
-use crate::bundle::{Bundle, CLI_NAMESPACE, cli_bundle};
+use crate::bundle::{Bundle, CLI_NAMESPACE, DEVICE_NAMESPACE, cli_bundle, device_bundle};
 use crate::format::plural_rules;
 use crate::locale::{DEFAULT_LOCALE, Locale};
 
@@ -160,6 +160,18 @@ impl Translator<'static> {
             chain.extend(cli_bundle(DEFAULT_LOCALE));
         }
         Self::new(locale, CLI_NAMESPACE, chain)
+    }
+
+    /// The CardputerZero app's translator: the `device` bundle for
+    /// `locale`, then English.
+    #[must_use]
+    pub fn device(locale: Locale) -> Self {
+        let mut chain = Vec::with_capacity(2);
+        chain.extend(device_bundle(locale));
+        if locale != DEFAULT_LOCALE {
+            chain.extend(device_bundle(DEFAULT_LOCALE));
+        }
+        Self::new(locale, DEVICE_NAMESPACE, chain)
     }
 }
 

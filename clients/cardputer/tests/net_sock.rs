@@ -1,0 +1,81 @@
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+use darkwire_cardputer::net::sock::{DEFAULT_PORT, Target};
+
+fn tcp(host: &str, port: u16) -> Target {
+    Target::Tcp {
+        host: host.into(),
+        port,
+    }
+}
+
+#[test]
+fn an_address_is_a_url_a_host_and_port_or_a_path() {
+    assert_eq!(
+        Target::parse("http://10.0.0.2:4000/"),
+        Some(tcp("10.0.0.2", 4000))
+    );
+    assert_eq!(
+        Target::parse(" pi.local "),
+        Some(tcp("pi.local", DEFAULT_PORT))
+    );
+    assert_eq!(Target::parse("[fe80::1]:8080"), Some(tcp("fe80::1", 8080)));
+    assert_eq!(
+        Target::parse("http://[::1]"),
+        Some(tcp("::1", DEFAULT_PORT))
+    );
+    assert_eq!(
+        Target::parse("/run/darkwire/darkwire.sock"),
+        Some(Target::Unix(PathBuf::from("/run/darkwire/darkwire.sock")))
+    );
+}
+
+#[test]
+fn what_the_app_cannot_dial_is_refused() {
+    for text in [
+        "https://example.com",
+        "ws://example.com",
+        "example.com/path",
+        "",
+        "http://",
+        ":3000",
+        "host:port",
+        "host:70000",
+        "::1",
+        "[::1",
+        "[::1]x",
+    ] {
+        assert_eq!(Target::parse(text), None, "{text:?}");
+    }
+}
+
+#[test]
+fn a_literal_needs_no_lookup_and_a_name_does() {
+    let at = |s: &str| Target::parse(s).unwrap().literal();
+    assert_eq!(
+        at("127.0.0.1:9"),
+        Some("127.0.0.1:9".parse::<SocketAddr>().unwrap())
+    );
+    assert_eq!(
+        at("[::1]:9"),
+        Some("[::1]:9".parse::<SocketAddr>().unwrap())
+    );
+    assert_eq!(
+        at("LocalHost:9"),
+        Some("127.0.0.1:9".parse::<SocketAddr>().unwrap())
+    );
+    assert_eq!(at("pi.local"), None);
+    assert_eq!(at("/tmp/x.sock"), None);
+}
+
+#[test]
+fn it_reads_back_as_typed_and_names_its_host() {
+    let v6 = Target::parse("[::1]:9").unwrap();
+    assert_eq!(v6.host_header(), "[::1]:9");
+    assert_eq!(v6.to_string(), "http://[::1]:9");
+    assert_eq!(Target::parse("pi:1").unwrap().to_string(), "http://pi:1");
+    let unix = Target::parse("/tmp/x.sock").unwrap();
+    assert_eq!(unix.host_header(), "localhost");
+    assert_eq!(unix.to_string(), "/tmp/x.sock");
+}
