@@ -599,6 +599,19 @@ impl App {
         self.deliver(cx, actions);
     }
 
+    /// Stops the open chat's turn. The turn is named when known, so a
+    /// second press that lands after it ends cannot stop the next.
+    pub fn stop_turn(&mut self, cx: &mut Cx) {
+        let Some(t) = self.store.transcript.as_ref() else {
+            return;
+        };
+        let mut frame = serde_json::json!({"type": "turn.stop", "sessionKey": t.key});
+        if let Some(turn) = &t.turn {
+            frame["turnId"] = turn.as_str().into();
+        }
+        self.send(cx, frame.to_string());
+    }
+
     /// Sends what the person wrote to the open conversation: a message, or
     /// words for the running turn. False when it is too long to send.
     pub fn send_message(&mut self, cx: &mut Cx, text: &str) -> bool {

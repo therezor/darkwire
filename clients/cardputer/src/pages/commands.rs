@@ -441,10 +441,7 @@ impl Slash {
             }
             Builtin::Stop => {
                 let mut a = self.app.borrow_mut();
-                a.send(
-                    cx,
-                    json!({"type": "turn.stop", "sessionKey": key}).to_string(),
-                );
+                a.stop_turn(cx);
                 let note = a.tr(k::commands::notes::STOPPING);
                 drop(a);
                 finish(cx, Ok(note));

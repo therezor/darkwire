@@ -1104,3 +1104,34 @@ fn esc_while_a_command_changes_the_chat_waits_for_its_answer() {
     assert_eq!(d.toast(), Some(renamed.as_str()));
     assert_eq!(d.depth(), 2, "back on the chat");
 }
+
+#[test]
+fn stop_names_the_turn_it_stops() {
+    let fake = server();
+    let (mut d, app) = signed_in(&fake);
+    opened(&mut d, &app);
+    fake.send(&json!({"type": "turn.start", "seq": 9, "sessionKey": "s1", "turnId": "t9", "agentId": "a", "model": "m", "provider": "p"}).to_string());
+    wait(&mut d, &app, "the turn", |a| a.store.busy);
+    let stops = |fake: &Fake| {
+        fake.heard()
+            .iter()
+            .filter(|f| f.contains(r#""type":"turn.stop""#))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let named = |frames: &[String]| frames.iter().all(|f| f.contains(r#""turnId":"t9""#));
+    d.keys("ctrl+c");
+    let until = Instant::now() + Duration::from_secs(10);
+    while stops(&fake).is_empty() {
+        assert!(Instant::now() < until, "{:?}", fake.heard());
+        d.pump(10);
+    }
+    assert!(named(&stops(&fake)), "{:?}", stops(&fake));
+    // And as a command.
+    d.keys("enter\ntype /stop\nenter");
+    while stops(&fake).len() < 2 {
+        assert!(Instant::now() < until, "{:?}", fake.heard());
+        d.pump(10);
+    }
+    assert!(named(&stops(&fake)), "{:?}", stops(&fake));
+}

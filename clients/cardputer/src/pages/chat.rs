@@ -238,17 +238,6 @@ impl Chat {
         }
     }
 
-    fn stop_turn(&self, cx: &mut Cx) {
-        let mut a = self.app.borrow_mut();
-        let Some(key) = a.store.transcript.as_ref().map(|t| t.key.clone()) else {
-            return;
-        };
-        a.send(
-            cx,
-            serde_json::json!({"type": "turn.stop", "sessionKey": key}).to_string(),
-        );
-    }
-
     fn scroll(&mut self, cx: &mut Cx, by: isize) {
         let up = self.up.get().saturating_add_signed(by);
         self.up.set(up);
@@ -1334,7 +1323,7 @@ impl Page for Chat {
 
     fn command(&mut self, id: u32, _: Step, cx: &mut Cx) {
         match id {
-            STOP => self.stop_turn(cx),
+            STOP => self.app.borrow_mut().stop_turn(cx),
             WRITE => self.set_typing(cx, true),
             REVIEW => {
                 if !self.app.borrow().approval_open {
