@@ -704,7 +704,7 @@ pub struct McpServerConfig {
     pub args: Vec<String>,
     /// Its environment.
     #[serde(default)]
-    #[schemars(extend("x-darkwire-label" = "settings.mcp.env", "x-darkwire-help" = "settings.mcp.envHint"))]
+    #[schemars(extend("x-darkwire-label" = "settings.mcp.env", "x-darkwire-help" = "settings.mcp.envHint", "x-darkwire-patch" = "replace"))]
     pub env: IndexMap<String, String>,
     /// The endpoint, for `sse` and `streamableHttp`.
     #[serde(default)]
@@ -712,7 +712,7 @@ pub struct McpServerConfig {
     pub url: String,
     /// Headers sent with every request.
     #[serde(default)]
-    #[schemars(extend("x-darkwire-label" = "settings.mcp.headers", "x-darkwire-help" = "settings.mcp.headersHint"))]
+    #[schemars(extend("x-darkwire-label" = "settings.mcp.headers", "x-darkwire-help" = "settings.mcp.headersHint", "x-darkwire-patch" = "replace"))]
     pub headers: IndexMap<String, String>,
     /// OAuth, when the server needs it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

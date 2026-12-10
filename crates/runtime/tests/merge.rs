@@ -409,3 +409,77 @@ fn a_patch_that_is_not_an_object_is_refused_rather_than_read_positionally() {
         error.message
     );
 }
+
+/// Every node the schema marks, as a dotted path with `*` for a map entry.
+fn marked(root: &Value, node: &Value, at: &str, mark: &str, out: &mut Vec<String>) {
+    if let Some(name) = node
+        .get("$ref")
+        .and_then(Value::as_str)
+        .and_then(|r| r.strip_prefix("#/$defs/"))
+    {
+        marked(root, &root["$defs"][name], at, mark, out);
+    }
+    if node
+        .get(mark)
+        .is_some_and(|v| *v == json!(true) || *v == json!("replace"))
+    {
+        out.push(at.to_owned());
+    }
+    let join = |key: &str| {
+        if at.is_empty() {
+            key.to_owned()
+        } else {
+            format!("{at}.{key}")
+        }
+    };
+    if let Some(properties) = node.get("properties").and_then(Value::as_object) {
+        for (key, child) in properties {
+            marked(root, child, &join(key), mark, out);
+        }
+    }
+    if let Some(values) = node.get("additionalProperties").filter(|v| v.is_object()) {
+        marked(root, values, &join("*"), mark, out);
+    }
+    for key in ["anyOf", "oneOf", "allOf"] {
+        for member in node
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            marked(root, member, at, mark, out);
+        }
+    }
+}
+
+#[test]
+fn the_schema_marks_the_nodes_the_merge_treats_apart() {
+    let whole = darkwire_protocol::registered("Config")
+        .unwrap()
+        .generate()
+        .to_value();
+    // Each extension's block is its own and opaque here, and `oauth` is the
+    // one leaf `null` deletes: a form reads it as a field that may go.
+    let unmarked = ["extensions.settings.*", "tools.mcpServers.*.oauth"];
+    let expected = |paths: &[&str]| {
+        let mut paths: Vec<String> = paths
+            .iter()
+            .filter(|p| !unmarked.contains(p))
+            .map(|p| (*p).to_owned())
+            .collect();
+        paths.sort();
+        paths
+    };
+    let mut replaced = Vec::new();
+    marked(&whole, &whole, "", "x-darkwire-patch", &mut replaced);
+    replaced.sort();
+    replaced.dedup();
+    assert_eq!(replaced, expected(REPLACE_WHOLESALE));
+    // The note is on the map, and `null` deletes its entries.
+    let mut deleting = Vec::new();
+    marked(&whole, &whole, "", "x-darkwire-null-deletes", &mut deleting);
+    let mut deleting: Vec<String> = deleting.into_iter().map(|p| format!("{p}.*")).collect();
+    deleting.sort();
+    deleting.dedup();
+    assert_eq!(deleting, expected(DELETE_BY_NULL));
+}
