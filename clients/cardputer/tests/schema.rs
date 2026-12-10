@@ -179,3 +179,31 @@ fn every_setting_a_section_holds_is_one_the_form_edits() {
         .collect();
     assert_eq!(other, Vec::<&String>::new());
 }
+
+#[test]
+fn every_setting_is_in_a_section_or_left_to_the_web_by_name() {
+    use darkwire_cardputer::pages::settings::{ON_THE_WEB, SECTIONS};
+    let whole = darkwire_protocol::registered("Config")
+        .unwrap()
+        .generate()
+        .to_value();
+    // Agents and tools are split into sections one level down.
+    let mut settings = Vec::new();
+    for (top, node) in schema::fields(&whole) {
+        if matches!(top, "agents" | "tools") {
+            for (sub, _) in schema::fields(node) {
+                settings.push(format!("/{top}/{sub}"));
+            }
+        } else {
+            settings.push(format!("/{top}"));
+        }
+    }
+    let mut placed: Vec<String> = SECTIONS
+        .iter()
+        .map(|(_, root)| (*root).to_owned())
+        .chain(ON_THE_WEB.iter().map(|p| (*p).to_owned()))
+        .collect();
+    settings.sort();
+    placed.sort();
+    assert_eq!(settings, placed);
+}

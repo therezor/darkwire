@@ -462,6 +462,12 @@ fn a_number_must_be_whole_and_within_its_bounds() {
         refused_value(&mut d, rows, "1.5"),
         Some(tr("settings.notWhole"))
     );
+    // Asked again and sent unchanged, it is still refused.
+    down(&mut d, rows);
+    d.keys("enter\ntype x\nenter\nenter");
+    let why = d.dialog().and_then(|(_, why)| why).map(str::to_owned);
+    assert_eq!(why, Some(tr("settings.notNumber")));
+    d.keys("esc");
     d.keys("esc\nesc");
     section(&fake, &mut d, 6);
     down(&mut d, row_of("/server", "hub"));
@@ -853,5 +859,91 @@ fn a_row_does_not_change_while_its_save_is_out() {
         d.frame().pixels(),
         before.as_slice(),
         "the answer would undo it"
+    );
+}
+
+#[test]
+fn a_field_handed_back_as_it_was_changes_nothing() {
+    let fake = server_with(Opts {
+        seed: Some(|config| {
+            config["agents"]["list"]["default"]["systemPrompt"] = json!("  a\n");
+        }),
+        ..Opts::default()
+    });
+    let (mut d, _app) = signed_in(&fake);
+    section(&fake, &mut d, 0);
+    d.keys("enter");
+    // A prompt with spaces and a line end, and an empty one, in the editor.
+    for field in ["systemPrompt", "livePrompt"] {
+        down(&mut d, row_of("/agents/list/x", field));
+        d.keys("enter\nesc\nesc");
+        for _ in 0..row_of("/agents/list/x", field) {
+            d.keys("up");
+        }
+    }
+    // An empty label in a dialog.
+    down(&mut d, row_of("/agents/list/x", "label"));
+    d.keys("enter\nenter");
+    d.keys("ctrl+s");
+    d.pump(200);
+    assert!(!sent(&fake), "nothing changed");
+    d.keys("esc\nesc");
+    assert_eq!(d.depth(), 2, "and nothing asks to be dropped");
+}
+
+#[test]
+fn typed_text_keeps_its_spaces() {
+    let fake = server(false);
+    let (mut d, _app) = signed_in(&fake);
+    section(&fake, &mut d, 0);
+    d.keys("enter");
+    down(&mut d, row_of("/agents/list/x", "wrapUpPrompt"));
+    d.keys("enter\ntype  Wrap up.\nenter\nesc\nesc");
+    let body = saved(&fake, &mut d);
+    assert_eq!(
+        body["agents"]["list"]["default"]["wrapUpPrompt"],
+        " Wrap up.\n"
+    );
+}
+
+#[test]
+fn an_entry_that_cannot_be_deleted_cannot_be_renamed() {
+    let fake = server_with(Opts {
+        schema_seed: Some(|schema| {
+            let servers = &mut schema["properties"]["tools"]["properties"]["mcpServers"];
+            servers
+                .as_object_mut()
+                .unwrap()
+                .remove("x-darkwire-null-deletes");
+        }),
+        ..Opts::default()
+    });
+    let (mut d, _app) = signed_in(&fake);
+    section(&fake, &mut d, 2);
+    d.keys("n\ntype files\nenter\nesc\nr");
+    assert!(d.dialog().is_none());
+}
+
+#[test]
+fn an_agent_saved_is_offered_where_agents_are_picked() {
+    let fake = server(false);
+    let (mut d, _app) = signed_in(&fake);
+    section(&fake, &mut d, 0);
+    // The default's first subagent, made before there is a second agent.
+    d.keys("enter");
+    down(&mut d, row_of("/agents/list/x", "subagents"));
+    d.keys("enter\nn\nesc\nesc\nesc");
+    d.keys("n\ntype helper\nenter\nesc");
+    saved(&fake, &mut d);
+    d.keys("up\nenter");
+    down(&mut d, row_of("/agents/list/x", "subagents"));
+    d.keys("enter\nenter");
+    down(&mut d, row_of("/agents/list/x/subagents/0", "id"));
+    // Default (the field may go), default, helper.
+    d.keys("enter\ndown\ndown\nenter");
+    let body = saved(&fake, &mut d);
+    assert_eq!(
+        body["agents"]["list"]["default"]["subagents"][0]["id"],
+        "helper"
     );
 }

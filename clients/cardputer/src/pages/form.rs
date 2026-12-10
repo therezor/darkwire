@@ -88,6 +88,9 @@ impl Draft {
         self.config = config;
         self.renames.clear();
         self.errors.clear();
+        // Read from the settings, so they are read again from these.
+        self.options.remove("agents");
+        self.options.remove("providers");
         if let Some(present) = body.get("credentialsPresent").and_then(Value::as_object) {
             self.present = present
                 .iter()
@@ -159,6 +162,9 @@ pub struct Form {
     /// An entry just made whose value is being asked: a dialog or a pick
     /// cancelled takes it away again.
     fresh: Option<String>,
+    /// The text a dialog or the editor opened with: handed back as it was,
+    /// it changes nothing.
+    opened: Option<String>,
 }
 
 impl Form {
@@ -185,6 +191,7 @@ impl Form {
             load_error: None,
             prose: Rc::new(RefCell::new(None)),
             fresh: None,
+            opened: None,
         }
     }
 
@@ -580,6 +587,7 @@ impl Form {
                     return cx.toast(&note);
                 }
                 *self.prose.borrow_mut() = None;
+                self.opened = Some(text.clone());
                 self.target = Some(Target::Edit(field.clone()));
                 cx.push(Prose::new(
                     self.app.clone(),
@@ -696,6 +704,10 @@ impl Form {
             dialog = dialog.error(why);
         }
         drop(a);
+        // Asked again after a refusal, it still compares with the first.
+        if error.is_none() {
+            self.opened = Some(value.to_owned());
+        }
         self.target = Some(Target::Edit(field.clone()));
         cx.ask(EDIT, dialog);
     }
@@ -703,15 +715,16 @@ impl Form {
     /// The value typed for `field`, or why it is not one.
     fn parse(&self, field: &Field, typed: &str) -> Result<Option<Value>, String> {
         let a = self.app.borrow();
-        let typed = typed.trim();
-        if typed.is_empty() && field.clears {
+        if typed.trim().is_empty() && field.clears {
             return Ok(None);
         }
         let (min, max, whole) = match field.kind {
             Kind::Integer { min, max } => (min, max, true),
             Kind::Number { min, max } => (min, max, false),
+            // Text keeps its spaces and line ends.
             _ => return Ok(Some(Value::String(typed.to_owned()))),
         };
+        let typed = typed.trim();
         let Ok(number) = typed.parse::<f64>() else {
             return Err(a.tr(k::settings::NOT_NUMBER));
         };
@@ -896,9 +909,13 @@ impl Form {
         }
     }
 
-    /// A map entry may be renamed unless it stands for a stored key: the
-    /// key stays under the old name.
+    /// A map entry may be renamed where it may be deleted, since a rename
+    /// deletes the old key, and unless it stands for a stored key: the key
+    /// stays under the old name.
     fn renamable(&self) -> bool {
+        if !self.deletable() {
+            return false;
+        }
         let d = self.draft.borrow();
         self.node(&d).is_some_and(|(node, _)| {
             schema::kind(&node) == Kind::Map
@@ -1127,7 +1144,9 @@ impl Page for Form {
         match (self.target.take(), picked, text) {
             (Some(Target::Edit(field)), Some(value), _) => self.set(cx, &field.pointer, value),
             (Some(Target::Edit(field)), None, Some(text)) => {
-                if let Ok(value) = self.parse(&field, &text) {
+                if self.opened.take().as_ref() != Some(&text)
+                    && let Ok(value) = self.parse(&field, &text)
+                {
                     let current = self.draft.borrow().after.pointer(&field.pointer).cloned();
                     if value != current {
                         self.set(cx, &field.pointer, value);
@@ -1256,6 +1275,9 @@ impl Page for Form {
         match (id, target) {
             (DISCARD, _) => cx.back(),
             (KEY, _) => self.send_key(cx, &text),
+            (EDIT, Some(Target::Edit(_))) if self.opened.as_ref() == Some(&text) => {
+                self.opened = None;
+            }
             (EDIT, Some(Target::Edit(field))) => match self.parse(&field, &text) {
                 Ok(value) => self.set(cx, &field.pointer, value),
                 Err(why) => {

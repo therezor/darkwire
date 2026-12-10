@@ -1,5 +1,4 @@
 //! Settings: the sections a form edits, each read from the server's schema.
-//! Extensions, channels and environments are left to the web for now.
 
 use darkwire_i18n::device_keys as k;
 use gh0st_app::prelude::*;
@@ -8,8 +7,13 @@ use crate::app::Shared;
 use crate::pages::form::Form;
 use crate::pages::{status_word, unwinding};
 
+/// The settings left to the web: the workspaces folder is the server's
+/// own, and channels and extensions need flows a form cannot hold (a bot
+/// token's test, an extension's approval). Environments are not settings.
+pub const ON_THE_WEB: &[&str] = &["/workspaces", "/channels", "/extensions"];
+
 /// Each section: its name and where it is in the settings.
-const SECTIONS: &[(&str, &str)] = &[
+pub const SECTIONS: &[(&str, &str)] = &[
     (k::settings::AGENTS, "/agents/list"),
     (k::settings::PROVIDERS, "/providers"),
     (k::settings::MCP, "/tools/mcpServers"),
