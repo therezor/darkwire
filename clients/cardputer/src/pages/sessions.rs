@@ -348,7 +348,7 @@ impl Sessions {
         if above == 0 && cx.asking() {
             // The list's own question would stay up over Login; this one
             // takes its place, and its answer opens Login.
-            self.fetches.cancel_where(cx, |req| *req != Req::Logout);
+            self.drop_requests(cx);
             self.target = None;
             let a = self.app.borrow();
             let dialog = Dialog::confirm(&a.tr(k::status::SIGNED_OUT), &a.tr(k::login::AGAIN))
@@ -363,11 +363,22 @@ impl Sessions {
     /// Signed out, with nothing above the list.
     fn ask_again(&mut self, cx: &mut Cx) {
         self.stop_finding(cx);
-        self.fetches.cancel_where(cx, |req| *req != Req::Logout);
+        self.drop_requests(cx);
         self.rewound = None;
         self.target = None;
         self.arm(cx);
         cx.push(Login::new(self.app.clone()));
+    }
+
+    /// Every request but a sign-out's.
+    fn drop_requests(&mut self, cx: &mut Cx) {
+        self.fetches.cancel_where(cx, |req| *req != Req::Logout);
+        // Left at Loading, the list would not be read after the next
+        // sign-in.
+        let mut a = self.app.borrow_mut();
+        if a.sessions_load == Load::Loading {
+            a.sessions_load = Load::Idle;
+        }
     }
 
     /// One timer, for the connection's next deadline. None while it is

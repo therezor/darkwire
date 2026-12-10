@@ -1,7 +1,7 @@
 //! The chat list's search, and its check on the workspace new chats start in.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use darkwire_cardputer::app::Status;
@@ -10,6 +10,7 @@ use serde_json::json;
 
 use crate::fake::{Fake, Reply};
 use crate::flows::{UNAUTHORIZED, at_login, signed_in, signed_in_at, wait};
+use crate::pages_notifications::answered as replied;
 
 fn chats(keys: &[&str], next: Option<&str>) -> String {
     let rows: Vec<_> = keys
@@ -238,4 +239,63 @@ fn coming_back_to_a_shorter_search_keeps_the_selection_on_a_row() {
     assert_eq!(d.lint(), Vec::<String>::new());
     d.keys("enter");
     assert_eq!(app.borrow().store.transcript.as_ref().unwrap().key, "p1");
+}
+
+fn list_reads(fake: &Fake) -> usize {
+    fake.requests()
+        .iter()
+        .filter(|r| r.starts_with("GET /api/sessions?"))
+        .count()
+}
+
+#[test]
+fn a_list_read_cut_off_by_a_sign_out_is_made_again_after_signing_in() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let fake = Fake::start(move |method, path| match (method, path) {
+        ("GET", p) if p.starts_with("/ws") => Reply::Socket,
+        ("GET", p) if p.starts_with("/api/sessions?") => {
+            if reads.fetch_add(1, Ordering::SeqCst) == 1 {
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            Reply::Http(200, chats(&["s1"], None))
+        }
+        ("GET", "/api/setup") => Reply::Http(200, json!({"required": false}).to_string()),
+        ("POST", "/api/auth/login") => Reply::Session("again"),
+        ("GET", "/api/status") => Reply::Http(200, json!({"configured": true}).to_string()),
+        _ => Reply::Http(404, "{}".to_owned()),
+    });
+    let (mut d, app) = signed_in(&fake);
+    d.keys("g");
+    let until = Instant::now() + Duration::from_secs(10);
+    while list_reads(&fake) < 2 {
+        assert!(Instant::now() < until, "{:?}", fake.requests());
+        d.pump(10);
+    }
+    fake.close(4401);
+    wait(&mut d, &app, "the close", |a| a.status == Status::SignedOut);
+    at_login(&mut d, &app);
+    replied(&fake, &mut d, "GET /api/setup");
+    d.keys("enter\ntype ops\nenter\ntype a-long-enough-password\nenter");
+    // The closed socket's thread would take a greeting queued sooner.
+    while fake
+        .requests()
+        .iter()
+        .filter(|r| r.starts_with("GET /ws"))
+        .count()
+        < 2
+    {
+        assert!(Instant::now() < until, "{:?}", fake.requests());
+        d.pump(10);
+    }
+    fake.send(
+        &json!({
+            "type": "connected", "protocolVersion": 2, "sessionKey": "main",
+            "serverTimeMs": 1, "lastSeq": 0, "epoch": "e",
+        })
+        .to_string(),
+    );
+    while list_reads(&fake) < 3 {
+        assert!(Instant::now() < until, "{:?}", fake.requests());
+        d.pump(10);
+    }
 }

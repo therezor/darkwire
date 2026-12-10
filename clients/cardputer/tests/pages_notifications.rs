@@ -125,6 +125,20 @@ pub(crate) fn heard(fake: &Fake, d: &mut Driver, line: &str) {
     }
 }
 
+/// Pumps until every request `line` asked has been answered and taken in.
+/// Pages ignore keys while a request is out, and the busy card cannot say
+/// so: it shows only after 300 ms.
+pub(crate) fn answered(fake: &Fake, d: &mut Driver, line: &str) {
+    heard(fake, d, line);
+    let asked = || fake.requests().iter().filter(|r| *r == line).count();
+    let until = Instant::now() + Duration::from_secs(10);
+    while fake.answered(line) < asked() {
+        assert!(Instant::now() < until, "{line} was never answered");
+        d.pump(10);
+    }
+    d.pump(50);
+}
+
 /// Pumps until the toast says `text`. An earlier one may still be up.
 pub(crate) fn toasted(d: &mut Driver, text: &str) {
     let until = Instant::now() + Duration::from_secs(10);

@@ -29,6 +29,8 @@ struct Shared {
     heard: Vec<String>,
     /// Request lines, as `GET /path`.
     requests: Vec<String>,
+    /// Request lines whose whole answer has been written.
+    answered: Vec<String>,
     /// Their bodies, in the same order.
     bodies: Vec<String>,
     /// Request lines that were not this fake's: another socket's bytes.
@@ -85,6 +87,17 @@ impl Fake {
     /// The requests made, as `GET /path`.
     pub fn requests(&self) -> Vec<String> {
         self.shared.lock().unwrap().requests.clone()
+    }
+
+    /// How many requests `line` have had their whole answer written.
+    pub fn answered(&self, line: &str) -> usize {
+        self.shared
+            .lock()
+            .unwrap()
+            .answered
+            .iter()
+            .filter(|r| *r == line)
+            .count()
     }
 
     /// The body sent with the first request whose line starts `line`.
@@ -161,12 +174,22 @@ fn serve(mut stream: TcpStream, port: u16, route: &Route, shared: &Mutex<Shared>
                 body.len()
             );
             let _ = stream.write_all(reply.as_bytes());
+            shared
+                .lock()
+                .unwrap()
+                .answered
+                .push(format!("{method} {path}"));
         }
         Reply::Session(token) => {
             let reply = format!(
                 "HTTP/1.1 200 OK\r\nSet-Cookie: darkwire_session={token}; Path=/; HttpOnly\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
             );
             let _ = stream.write_all(reply.as_bytes());
+            shared
+                .lock()
+                .unwrap()
+                .answered
+                .push(format!("{method} {path}"));
         }
         Reply::Socket => {
             let key = header(&head, "sec-websocket-key").unwrap_or_default();
