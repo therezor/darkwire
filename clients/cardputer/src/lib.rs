@@ -5,6 +5,7 @@
 
 pub mod app;
 pub mod copies;
+pub mod job;
 pub mod net;
 pub mod pages;
 pub mod render;

@@ -1637,3 +1637,108 @@ fn settings_save_an_agent_whole_and_rename_one_and_say_why_one_is_refused() {
         "the default kept its name"
     );
 }
+
+/// Pumps until the screen holds still for half a second.
+fn steady(d: &mut Driver) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut last = d.frame().pixels().to_vec();
+    loop {
+        d.pump(500);
+        let now = d.frame().pixels().to_vec();
+        if now == last {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the screen never settled");
+        last = now;
+    }
+}
+
+/// Pumps until the jobs the server keeps pass `check`, and returns them.
+fn jobs_settled(
+    d: &mut Driver,
+    port: u16,
+    token: &str,
+    what: &str,
+    check: impl Fn(&[Value]) -> bool,
+) -> Vec<Value> {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let (_, body) = get(port, token, "/api/automation/jobs");
+        let jobs = serde_json::from_str::<Value>(&body).unwrap()["jobs"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if check(&jobs) {
+            return jobs;
+        }
+        assert!(Instant::now() < deadline, "{what}: {jobs:?}");
+        d.pump(50);
+    }
+}
+
+#[test]
+fn a_job_is_made_reshaped_and_duplicated_on_the_device() {
+    let Some(bin) = bin() else {
+        eprintln!("skipped: no darkwire binary; set DARKWIRE_BIN or build the release");
+        return;
+    };
+    let server = Server::start(&bin);
+    let (mut d, app) = signed_in(&server, 320, 170);
+    let token = app.borrow().token.clone().unwrap();
+    let (_, schema) = get(server.port, &token, "/api/settings/schema?of=automationJob");
+    let schema: Value = serde_json::from_str(&schema).unwrap();
+    let payload = darkwire_cardputer::schema::at(&schema["schema"], "/payload").unwrap();
+    let mut names: Vec<&str> = darkwire_cardputer::schema::fields(
+        darkwire_cardputer::schema::member(payload, "scheduled").unwrap(),
+    )
+    .into_iter()
+    .map(|(name, _)| name)
+    .collect();
+    names.sort_by_key(|name| *name != "kind");
+    let message = names.iter().position(|n| *n == "message").unwrap();
+
+    shown(&mut d, "a");
+    shown(&mut d, "n");
+    steady(&mut d);
+    d.keys("enter\ntype Daily\nenter\ndown\ndown\nenter");
+    steady(&mut d);
+    for _ in 0..message {
+        press(&mut d, "down");
+    }
+    d.keys("enter\ntype hello\nesc\nesc\nesc\nctrl+s");
+    let jobs = jobs_settled(&mut d, server.port, &token, "the new job", |j| j.len() == 1);
+    let job = &jobs[0];
+    assert_eq!(job["name"], "Daily");
+    assert_eq!(
+        job["schedule"],
+        json!({"kind": "cron", "expr": "0 9 * * *"})
+    );
+    assert_eq!(job["payload"]["message"], "hello");
+    assert!(job["state"]["nextRunAtMs"].as_u64().unwrap() > 0, "{job}");
+    toast_is(&mut d, &app.borrow().tr("settings.saved"));
+
+    // Made, a change edits it rather than making a second.
+    d.keys("up\nenter\nleft\nesc\nctrl+s");
+    let jobs = jobs_settled(&mut d, server.port, &token, "the interval", |j| {
+        j.iter().any(|job| job["schedule"]["kind"] == "every")
+    });
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(
+        jobs[0]["schedule"],
+        json!({"kind": "every", "everyMs": 3_600_000})
+    );
+    assert_eq!(jobs[0]["payload"]["message"], "hello", "the task is kept");
+    // The server has it; the device takes the answer before Esc, or Esc
+    // waits on the save.
+    steady(&mut d);
+
+    d.keys("esc");
+    steady(&mut d);
+    assert_eq!(d.depth(), 2, "saved, it closes without asking");
+    d.keys("y");
+    let jobs = jobs_settled(&mut d, server.port, &token, "the copy", |j| j.len() == 2);
+    let copy = jobs.iter().find(|j| j["name"] == "Daily copy").unwrap();
+    assert_eq!(copy["enabled"], false);
+    assert_eq!(copy["schedule"], jobs[0]["schedule"]);
+    assert_eq!(copy["payload"]["message"], "hello");
+}

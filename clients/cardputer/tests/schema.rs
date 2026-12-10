@@ -148,6 +148,14 @@ fn walk(node: &Value, at: &str, out: &mut Vec<(String, schema::Kind)>) {
                 walk(sub, &schema::join(at, "0"), out);
             }
         }
+        schema::Kind::Union(tags) => {
+            for tag in tags {
+                let shape = schema::member(node, &tag).unwrap();
+                for (name, sub) in schema::fields(shape) {
+                    walk(sub, &schema::join(at, name), out);
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -206,4 +214,56 @@ fn every_setting_is_in_a_section_or_left_to_the_web_by_name() {
     settings.sort();
     placed.sort();
     assert_eq!(settings, placed);
+}
+
+#[test]
+fn a_union_is_one_only_when_every_member_names_its_tag() {
+    let tagged = json!({"anyOf": [
+        {"type": "object", "properties": {"kind": {"const": "a"}, "x": {"type": "string"}}},
+        {"type": "object", "properties": {"kind": {"const": "b"}}},
+    ]});
+    assert_eq!(
+        schema::kind(&tagged),
+        schema::Kind::Union(vec!["a".into(), "b".into()])
+    );
+    assert_eq!(schema::tag_field(&tagged), Some("kind"));
+    assert!(schema::member(&tagged, "b").is_some());
+    let loose = json!({"anyOf": [
+        {"type": "object", "properties": {"kind": {"const": "a"}}},
+        {"type": "object", "properties": {"other": {"type": "string"}}},
+    ]});
+    assert_eq!(schema::tag_field(&loose), None);
+    assert_eq!(schema::kind(&loose), schema::Kind::Other);
+}
+
+#[test]
+fn an_instant_reads_and_types_as_a_date_and_time_in_the_zone() {
+    let ms = 1_798_849_800_000;
+    assert_eq!(schema::instant_text(ms, "Asia/Tokyo"), "2027-01-02 09:30");
+    assert_eq!(
+        schema::instant_from(" 2027-01-02  09:30 ", "Asia/Tokyo"),
+        Some(ms)
+    );
+    assert_eq!(
+        schema::instant_from("2027-01-02T09:30", "Asia/Tokyo"),
+        Some(ms)
+    );
+    assert_eq!(schema::instant_from("tomorrow", "Asia/Tokyo"), None);
+}
+
+#[test]
+fn every_field_of_a_job_is_one_the_form_edits() {
+    let whole = darkwire_protocol::registered("CreateAutomationJob")
+        .unwrap()
+        .generate()
+        .to_value();
+    let mut out = Vec::new();
+    walk(&whole, "", &mut out);
+    assert!(out.len() > 20, "{}", out.len());
+    let other: Vec<&String> = out
+        .iter()
+        .filter(|(_, kind)| *kind == schema::Kind::Other)
+        .map(|(at, _)| at)
+        .collect();
+    assert!(other.is_empty(), "{other:?}");
 }

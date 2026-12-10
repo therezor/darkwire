@@ -1,6 +1,7 @@
 //! Automation: the scheduled jobs, each with when it runs next and how its
-//! last run went. Enter reads its runs. A job is made and edited on the
-//! web for now; the device runs, pauses and deletes.
+//! last run went. Enter reads its runs. A job is made and edited in the
+//! settings form; a duplicate is made at once, switched off, as the web
+//! makes one.
 
 use darkwire_i18n::device_keys as k;
 use darkwire_protocol::{AutomationJob, AutomationJobListResponse, AutomationPayload, RunStatus};
@@ -8,8 +9,10 @@ use gh0st_app::prelude::*;
 use serde_json::json;
 
 use crate::app::{Failure, KEPT, Shared, cut, encode};
+use crate::job;
 use crate::net::fetch::{Fetches, NetError};
 use crate::net::http::Response;
+use crate::pages::form::Form;
 use crate::pages::runs::Runs;
 use crate::pages::{failed, status_word, unwinding};
 
@@ -18,6 +21,9 @@ const RUN_NOW: u32 = 2;
 const TOGGLE: u32 = 3;
 const DELETE: u32 = 4;
 const REFRESH: u32 = 5;
+const NEW: u32 = 6;
+const EDIT: u32 = 7;
+const DUPLICATE: u32 = 8;
 
 /// A read this page started, with the job's name for the note.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +32,11 @@ enum Req {
     Run(String),
     Toggle(String, bool),
     Delete(String),
+    /// The job a duplicate is made from, read whole: the list cuts its
+    /// message.
+    Source,
+    /// The duplicate made, by name.
+    Copy(String),
 }
 
 /// The page.
@@ -132,8 +143,36 @@ impl Automation {
                 cx.toast(&note(k::automation::DELETED, &name));
                 self.load(cx);
             }
+            Req::Source => {
+                let Ok(source) = serde_json::from_slice::<AutomationJob>(&response.body) else {
+                    return;
+                };
+                let name = note(k::automation::COPY_OF, &source.name);
+                let mut copy = job::editable(&source);
+                copy["name"] = json!(name);
+                // Off, whatever the original was: two jobs on one schedule is
+                // rarely what a copy is for.
+                copy["enabled"] = json!(false);
+                let body = copy.to_string();
+                self.send(
+                    cx,
+                    Req::Copy(name),
+                    "POST",
+                    "/api/automation/jobs",
+                    Some(&body),
+                );
+            }
+            Req::Copy(name) => {
+                cx.toast(&note(k::automation::COPIED, &name));
+                self.load(cx);
+            }
         }
         cx.redraw();
+    }
+
+    /// Whether a duplicate is being made: a second press would make two.
+    fn copying(&self) -> bool {
+        self.fetches.pending(&Req::Source) || self.fetches.any_where(|r| matches!(r, Req::Copy(_)))
     }
 
     fn ask_delete(&mut self, cx: &mut Cx) {
@@ -218,8 +257,25 @@ impl Page for Automation {
         c.add(
             Command::action(RUN_NOW, a.tr(k::automation::RUN_NOW))
                 .keys("r")
-                .chip(6, "play", a.words.run)
+                .chip(5, "play", a.words.run)
                 .enabled(picked.is_some()),
+        );
+        c.add(
+            Command::action(NEW, a.tr(k::automation::NEW))
+                .keys("n")
+                .chip(7, "plus", a.words.new)
+                .opens(),
+        );
+        c.add(
+            Command::action(EDIT, a.tr(k::automation::EDIT))
+                .keys("i")
+                .opens()
+                .enabled(picked.is_some()),
+        );
+        c.add(
+            Command::action(DUPLICATE, a.tr(k::automation::DUPLICATE))
+                .keys("y")
+                .enabled(picked.is_some() && !self.copying()),
         );
         let toggle = if picked.as_ref().is_some_and(|j| j.enabled) {
             k::automation::DISABLE
@@ -241,6 +297,10 @@ impl Page for Automation {
     }
 
     fn command(&mut self, id: u32, _: Step, cx: &mut Cx) {
+        if id == NEW {
+            let title = self.app.borrow().tr(k::automation::NEW);
+            return cx.push(Form::job(self.app.clone(), &title, None));
+        }
         let Some(job) = self.selected() else {
             if id == REFRESH {
                 self.load(cx);
@@ -263,6 +323,8 @@ impl Page for Automation {
             }
             REFRESH => self.load(cx),
             DELETE => self.ask_delete(cx),
+            EDIT => cx.push(Form::job(self.app.clone(), &job.name, Some(job.id))),
+            DUPLICATE => self.send(cx, Req::Source, "GET", &path, None),
             _ => {}
         }
     }

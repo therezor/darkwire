@@ -411,7 +411,7 @@
     "loading": "Loading jobs…",
     "failed": "Could not load automation: {{reason}}",
     "empty": "No scheduled jobs yet.",
-    "emptyNote": "Make one on the web, or ask an agent to schedule it.",
+    "emptyNote": "Make one with New, or ask an agent to schedule it.",
     "runs": "Runs",
     "runNow": "Run now",
     "run": "run",
@@ -424,7 +424,12 @@
     "notScheduled": "Not scheduled",
     "deleteTitle": "Delete this job?",
     "deleteLine": "Deletes “{{name}}” and its whole run history. This cannot be undone.",
-    "deleted": "Deleted {{name}}."
+    "deleted": "Deleted {{name}}.",
+    "new": "New job",
+    "edit": "Edit",
+    "duplicate": "Duplicate",
+    "copyOf": "{{name}} copy",
+    "copied": "Made {{name}}, switched off."
   },
   "runs": {
     "loading": "Loading runs…",
@@ -536,6 +541,7 @@
     "notWhole": "Not a whole number",
     "atLeast": "At least {{min}}",
     "atMost": "At most {{max}}",
+    "notTime": "Type a date and time, such as {{example}}.",
     "discardTitle": "Drop your changes?",
     "discardLine": "They were not saved.",
     "discard": "drop",

@@ -1,18 +1,20 @@
-//! One settings section as a form, built from the server's schema of it
-//! (`GET /api/settings/schema`). A field is a row; a nested object, map or
-//! list opens a page of its own over the same draft, and Save sends what
-//! changed in the whole section as one patch.
+//! One settings section, or one automation job, as a form built from the
+//! server's schema of it (`GET /api/settings/schema`). A field is a row; a
+//! nested object, map, list or union opens a page of its own over the same
+//! draft, and Save sends what changed as one request.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use darkwire_i18n::device_keys as k;
+use darkwire_protocol::AutomationJob;
 use gh0st_app::cycle;
 use gh0st_app::prelude::*;
 use serde_json::{Map, Value, json};
 
-use crate::app::{Failure, Shared};
+use crate::app::{Failure, Shared, encode};
+use crate::job;
 use crate::net::fetch::{Fetches, NetError};
 use crate::net::http::Response;
 use crate::pages::pick::{Choice, Pick, Picked};
@@ -35,9 +37,20 @@ const WEB: &str = include_str!(concat!(
     "/../../packages/i18n/locales/en/web.json"
 ));
 
+/// What a form edits.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+enum Source {
+    /// A section of the settings, at `Draft::root` in them.
+    #[default]
+    Settings,
+    /// An automation job: its id once it is made.
+    Job(Option<String>),
+}
+
 /// A section being edited, shared by every page open on it.
 #[derive(Default)]
 struct Draft {
+    source: Source,
     /// The section, a JSON Pointer into the settings.
     root: String,
     schema: Option<Value>,
@@ -79,15 +92,20 @@ impl Draft {
 
     /// The settings read or saved: the section's value starts again.
     fn take(&mut self, body: &Value) {
-        let config = body.get("config").cloned().unwrap_or(Value::Null);
-        self.before = config
+        self.take_config(body);
+        self.before = self
+            .config
             .pointer(&self.root)
             .cloned()
             .unwrap_or_else(|| json!({}));
         self.after = self.before.clone();
-        self.config = config;
         self.renames.clear();
         self.errors.clear();
+    }
+
+    /// The settings read, for the choices and the zone drawn from them.
+    fn take_config(&mut self, body: &Value) {
+        self.config = body.get("config").cloned().unwrap_or(Value::Null);
         // Read from the settings, so they are read again from these.
         self.options.remove("agents");
         self.options.remove("providers");
@@ -98,6 +116,25 @@ impl Draft {
                 .collect();
         }
     }
+
+    /// A job read or saved: its value starts again, under its id.
+    fn take_job(&mut self, body: &[u8]) {
+        let Ok(job) = serde_json::from_slice::<AutomationJob>(body) else {
+            return;
+        };
+        self.source = Source::Job(Some(job.id.clone()));
+        self.before = job::editable(&job);
+        self.after = self.before.clone();
+        self.errors.clear();
+    }
+
+    /// The zone the install reads times in.
+    fn zone(&self) -> &str {
+        self.config
+            .pointer("/ui/timezone")
+            .and_then(Value::as_str)
+            .unwrap_or("UTC")
+    }
 }
 
 /// A request this page started.
@@ -105,6 +142,8 @@ impl Draft {
 enum Req {
     Settings,
     Schema,
+    /// The job being edited.
+    Job,
     Save,
     /// A key stored (true) or removed, for this entry.
     Key(String, bool),
@@ -128,10 +167,23 @@ struct Field {
     options: Option<String>,
     /// It may be left out, so it can go back to its default.
     clears: bool,
-    /// Text that runs to many lines: the editor, not a dialog.
-    multiline: bool,
+    /// How a value is typed.
+    entry: Entry,
     /// An item of a list, named by its own value.
     item: bool,
+    /// The words for a union's tags.
+    names: Vec<(String, String)>,
+}
+
+/// How a field's value is typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Entry {
+    /// One line, in a dialog.
+    Line,
+    /// Text that runs to many lines: the editor.
+    Lines,
+    /// A time in ms, typed as a date and time in the install's zone.
+    Instant,
 }
 
 /// What a dialog or a pick was opened for.
@@ -177,6 +229,18 @@ impl Form {
         Self::over(app, title, Rc::new(RefCell::new(draft)), String::new())
     }
 
+    /// The job `id`, or a new one.
+    pub fn job(app: Shared, title: &str, id: Option<String>) -> Self {
+        let made = id.is_none();
+        let draft = Draft {
+            source: Source::Job(id),
+            before: if made { job::new_job() } else { Value::Null },
+            after: if made { job::new_job() } else { Value::Null },
+            ..Draft::default()
+        };
+        Self::over(app, title, Rc::new(RefCell::new(draft)), String::new())
+    }
+
     fn over(app: Shared, title: &str, draft: Rc<RefCell<Draft>>, at: String) -> Self {
         Self {
             app,
@@ -213,15 +277,30 @@ impl Form {
     }
 
     fn load(&mut self, cx: &mut Cx) {
-        let root = self.draft.borrow().root.clone();
-        let path = format!("/api/settings/schema?path={}", crate::app::encode(&root));
+        let (source, root) = {
+            let d = self.draft.borrow();
+            (d.source.clone(), d.root.clone())
+        };
         self.send(cx, Req::Settings, "GET", "/api/settings", None);
-        self.send(cx, Req::Schema, "GET", &path, None);
+        match source {
+            Source::Settings => {
+                let path = format!("/api/settings/schema?path={}", encode(&root));
+                self.send(cx, Req::Schema, "GET", &path, None);
+            }
+            Source::Job(id) => {
+                let path = "/api/settings/schema?of=automationJob";
+                self.send(cx, Req::Schema, "GET", path, None);
+                if let Some(id) = id {
+                    let path = format!("/api/automation/jobs/{}", encode(&id));
+                    self.send(cx, Req::Job, "GET", &path, None);
+                }
+            }
+        }
     }
 
     fn ready_to_show(&self) -> bool {
         let d = self.draft.borrow();
-        d.schema.is_some() && !d.config.is_null()
+        d.schema.is_some() && !d.config.is_null() && !d.before.is_null()
     }
 
     /// The node this page shows, and whether a patch sends it, or a node
@@ -235,7 +314,9 @@ impl Form {
             if !segment.is_empty() {
                 prefix = format!("{prefix}/{segment}");
             }
-            replaced |= schema::at(whole, &prefix).is_some_and(schema::replaced);
+            // A union goes whole: its members take no stray field.
+            replaced |= schema::at(whole, &prefix)
+                .is_some_and(|n| schema::replaced(n) || matches!(schema::kind(n), Kind::Union(_)));
         }
         Some((node, replaced))
     }
@@ -261,14 +342,23 @@ impl Form {
             return Vec::new();
         };
         let value = d.after.pointer(&self.at).cloned().unwrap_or(Value::Null);
-        let required: Vec<&str> = schema::unwrap(&node)
-            .get("required")
-            .and_then(Value::as_array)
-            .map(|r| r.iter().filter_map(Value::as_str).collect())
-            .unwrap_or_default();
+        // A union shows the member its tag names: the tag, then its fields.
+        let tag = schema::tag_field(&node);
+        let shape = tag
+            .and_then(|t| value.get(t))
+            .and_then(Value::as_str)
+            .and_then(|t| schema::member(&node, t))
+            .or_else(|| tag.and_then(|_| schema::member_first(&node)))
+            .unwrap_or(&node);
+        let required = schema::required(shape);
+        let names = tag_words(&d, &node);
+        let zone = d.zone();
         let inherited = schema::note(&node, "x-darkwire-options");
         let field = |pointer: String, name: &str, label: String, sub: &Value, clears: bool| {
-            let help = d.word(schema::note(sub, "x-darkwire-help"));
+            let help = d
+                .word(schema::note(sub, "x-darkwire-help"))
+                .map(|h| h.replace("{{zone}}", zone));
+            let is_tag = Some(name) == tag;
             let own = schema::note(sub, "x-darkwire-options");
             let options = match schema::kind(&node) {
                 Kind::Map | Kind::List => own.or(inherited),
@@ -279,30 +369,36 @@ impl Form {
                 name: name.to_owned(),
                 label,
                 help,
-                kind: schema::kind(sub),
+                kind: match schema::kind(&node) {
+                    Kind::Union(tags) if is_tag => Kind::Choice(tags),
+                    _ => schema::kind(sub),
+                },
                 scale: schema::unwrap(sub)
                     .get("x-darkwire-scale")
                     .and_then(Value::as_f64),
                 options: options.map(str::to_owned),
                 clears,
-                multiline: schema::unwrap(sub)
-                    .get("x-darkwire-multiline")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
+                entry: entry(sub),
                 item: schema::kind(&node) == Kind::List,
+                names: if is_tag { names.clone() } else { Vec::new() },
             }
         };
         match schema::kind(&node) {
-            Kind::Object => schema::fields(&node)
-                .into_iter()
-                .map(|(name, sub)| {
-                    let label = d
-                        .word(schema::note(sub, "x-darkwire-label"))
-                        .unwrap_or_else(|| schema::readable(name));
-                    let clears = replaced && !required.contains(&name);
-                    field(schema::join(&self.at, name), name, label, sub, clears)
-                })
-                .collect(),
+            Kind::Object | Kind::Union(_) => {
+                let mut order = schema::fields(shape);
+                // The tag first: it says what the rest are.
+                order.sort_by_key(|(name, _)| Some(*name) != tag);
+                order
+                    .into_iter()
+                    .map(|(name, sub)| {
+                        let label = d
+                            .word(schema::note(sub, "x-darkwire-label"))
+                            .unwrap_or_else(|| schema::readable(name));
+                        let clears = replaced && !required.contains(&name);
+                        field(schema::join(&self.at, name), name, label, sub, clears)
+                    })
+                    .collect()
+            }
             Kind::Map => {
                 let empty = Map::new();
                 let entries = value.as_object().unwrap_or(&empty);
@@ -422,6 +518,7 @@ impl Form {
                 "models" => "/api/models",
                 "tools" => "/api/tools",
                 "environments" => "/api/environments",
+                "workspaces" => "/api/workspaces",
                 _ => continue,
             };
             if !self.fetches.pending(&Req::Options(source.clone())) {
@@ -444,8 +541,10 @@ impl Form {
         // A refused save names its fields.
         if req == Req::Save {
             cx.idle();
+            // A job's save names a workspace that went, or the job itself.
+            let job = matches!(self.draft.borrow().source, Source::Job(_));
             if let Ok(r) = &result
-                && matches!(r.head.status, 400 | 422)
+                && (matches!(r.head.status, 400 | 422) || (job && r.head.status == 404))
             {
                 return self.refused(cx, &r.body);
             }
@@ -453,7 +552,7 @@ impl Form {
         let answer = self.app.borrow().answer(result);
         let response = match answer {
             Ok(response) => response,
-            Err(Failure::Why(why)) if matches!(req, Req::Settings | Req::Schema) => {
+            Err(Failure::Why(why)) if matches!(req, Req::Settings | Req::Schema | Req::Job) => {
                 self.load_error = Some(why);
                 return cx.redraw();
             }
@@ -462,8 +561,11 @@ impl Form {
             Err(failure) => return failed(&self.app, cx, failure),
         };
         let body: Value = serde_json::from_slice(&response.body).unwrap_or(Value::Null);
+        let settings = self.draft.borrow().source == Source::Settings;
         match req {
-            Req::Settings => self.draft.borrow_mut().take(&body),
+            Req::Settings if settings => self.draft.borrow_mut().take(&body),
+            Req::Settings => self.draft.borrow_mut().take_config(&body),
+            Req::Job => self.draft.borrow_mut().take_job(&response.body),
             Req::Schema => {
                 let schema = body.get("schema").cloned().unwrap_or(Value::Null);
                 let words = words_for(&schema);
@@ -472,7 +574,11 @@ impl Form {
                 d.words = words;
             }
             Req::Save => {
-                self.draft.borrow_mut().take(&body);
+                if settings {
+                    self.draft.borrow_mut().take(&body);
+                } else {
+                    self.draft.borrow_mut().take_job(&response.body);
+                }
                 let note = self.app.borrow().tr(k::settings::SAVED);
                 cx.toast(&note);
             }
@@ -520,9 +626,23 @@ impl Form {
     }
 
     fn save(&mut self, cx: &mut Cx) {
-        let body = {
+        let (method, path, body) = {
             let d = self.draft.borrow();
             let Some(change) = d.changed() else { return };
+            match &d.source {
+                Source::Settings => {}
+                Source::Job(None) => {
+                    let body = d.after.to_string();
+                    drop(d);
+                    return self.send_save(cx, "POST", "/api/automation/jobs", &body);
+                }
+                Source::Job(Some(id)) => {
+                    let path = format!("/api/automation/jobs/{}", encode(id));
+                    let body = change.to_string();
+                    drop(d);
+                    return self.send_save(cx, "PATCH", &path, &body);
+                }
+            }
             let mut body = schema::at_path(&d.root, change);
             if !d.renames.is_empty()
                 && let Value::Object(map) = &mut body
@@ -534,13 +654,22 @@ impl Form {
                     .collect();
                 map.insert("renameAgents".into(), Value::Array(renames));
             }
-            body.to_string()
+            ("PATCH", "/api/settings", body.to_string())
         };
+        self.send_save(cx, method, path, &body);
+    }
+
+    fn send_save(&mut self, cx: &mut Cx, method: &str, path: &str, body: &str) {
         cx.busy(&self.app.borrow().tr(k::settings::SAVING));
-        self.send(cx, Req::Save, "PATCH", "/api/settings", Some(&body));
+        self.send(cx, Req::Save, method, path, Some(body));
     }
 
     fn set(&mut self, cx: &mut Cx, pointer: &str, value: Option<Value>) {
+        if let Some(Value::String(tag)) = &value
+            && let Some((at, shape)) = self.retag(pointer, tag)
+        {
+            return self.set(cx, &at, Some(shape));
+        }
         let mut d = self.draft.borrow_mut();
         match value {
             Some(value) => schema::put(&mut d.after, pointer, value),
@@ -551,6 +680,53 @@ impl Form {
         drop(d);
         self.list.set_len(self.rows_len());
         cx.redraw();
+    }
+
+    /// A union's tag set to `tag`: the union as that member starts, keeping
+    /// the fields it shares with the one before, so the same tag changes
+    /// nothing. `None` when `pointer` is not a tag.
+    fn retag(&self, pointer: &str, tag: &str) -> Option<(String, Value)> {
+        let (at, name) = pointer.rsplit_once('/')?;
+        let d = self.draft.borrow();
+        let node = schema::at(d.schema.as_ref()?, at)?;
+        let field = schema::tag_field(node)?;
+        if name != field {
+            return None;
+        }
+        let old = d.after.pointer(at).cloned().unwrap_or(Value::Null);
+        let shape = schema::member(node, tag)?;
+        let mut start = match d.source {
+            Source::Job(_) => job::start(tag, self.server_ms()),
+            Source::Settings => None,
+        }
+        .unwrap_or_else(|| json!({ field: tag }));
+        if let Value::Object(map) = &mut start {
+            for (key, _) in schema::fields(shape) {
+                if key != field
+                    && let Some(kept) = old.get(key)
+                {
+                    map.insert(key.to_owned(), kept.clone());
+                }
+            }
+        }
+        Some((at.to_owned(), start))
+    }
+
+    fn server_ms(&self) -> i64 {
+        i64::try_from(self.app.borrow().server_ms()).unwrap_or(0)
+    }
+
+    /// A value as `field`'s row and dialog show it.
+    fn text_of(&self, field: &Field, value: &Value) -> String {
+        if field.entry == Entry::Instant
+            && let Some(ms) = value.as_i64()
+        {
+            return schema::instant_text(ms, self.draft.borrow().zone());
+        }
+        if let Some((_, word)) = field.names.iter().find(|(t, _)| value.as_str() == Some(t)) {
+            return word.clone();
+        }
+        shown(value, field.scale)
     }
 
     fn edit(&mut self, cx: &mut Cx) {
@@ -564,7 +740,7 @@ impl Form {
                 let on = current.and_then(|v| v.as_bool()).unwrap_or(false);
                 self.set(cx, &field.pointer, Some(Value::Bool(!on)));
             }
-            Kind::Object | Kind::Map | Kind::List => {
+            Kind::Object | Kind::Map | Kind::List | Kind::Union(_) => {
                 let page = Form::over(
                     self.app.clone(),
                     &field.label,
@@ -580,7 +756,7 @@ impl Form {
                     .collect();
                 self.pick(cx, field.clone(), picks, current.as_ref());
             }
-            Kind::Text if field.multiline || current.as_ref().is_some_and(long) => {
+            Kind::Text if field.entry == Entry::Lines || current.as_ref().is_some_and(long) => {
                 let text = current.as_ref().map(|v| shown(v, None)).unwrap_or_default();
                 if text.len() > prose::LIMIT {
                     let note = self.app.borrow().tr(k::settings::READ_ONLY);
@@ -604,7 +780,7 @@ impl Form {
             Kind::Text | Kind::Integer { .. } | Kind::Number { .. } => {
                 let shown = current
                     .as_ref()
-                    .map(|v| shown(v, field.scale))
+                    .map(|v| self.text_of(&field, v))
                     .unwrap_or_default();
                 self.ask_value(cx, &field, &shown, None);
             }
@@ -626,7 +802,9 @@ impl Form {
                 return self.set(cx, &field.pointer, Some(Value::Bool(!on)));
             }
             Kind::Choice(words) => words.clone(),
-            Kind::Text if !field.multiline => self.options_of(&field).unwrap_or_default(),
+            Kind::Text if field.entry != Entry::Lines => {
+                self.options_of(&field).unwrap_or_default()
+            }
             _ => Vec::new(),
         };
         if words.is_empty() {
@@ -666,7 +844,9 @@ impl Form {
         let choices: Vec<Choice> = picks
             .iter()
             .map(|p| match p {
-                Some(value) => Choice::new(shown(value, None)).current(Some(value) == current),
+                Some(value) => {
+                    Choice::new(self.text_of(&field, value)).current(Some(value) == current)
+                }
                 None => Choice::new(a.tr(k::settings::DEFAULT)).current(current.is_none()),
             })
             .collect();
@@ -717,6 +897,17 @@ impl Form {
         let a = self.app.borrow();
         if typed.trim().is_empty() && field.clears {
             return Ok(None);
+        }
+        if field.entry == Entry::Instant {
+            let zone = self.draft.borrow().zone().to_owned();
+            let Some(ms) = schema::instant_from(typed, &zone) else {
+                let example = schema::instant_text(self.server_ms(), &zone);
+                return Err(a.tr_with(
+                    k::settings::NOT_TIME,
+                    darkwire_i18n::args!["example" => example.as_str()],
+                ));
+            };
+            return Ok(Some(json!(ms)));
         }
         let (min, max, whole) = match field.kind {
             Kind::Integer { min, max } => (min, max, true),
@@ -877,6 +1068,10 @@ impl Form {
                 number_value(min.unwrap_or(0.0), true)
             }
             Kind::Choice(words) => words.first().map_or(Value::Null, |w| json!(w)),
+            Kind::Union(tags) => {
+                let field = schema::tag_field(&sub).unwrap_or("kind");
+                json!({ field: tags.first() })
+            }
             Kind::Text | Kind::Other => json!(""),
         };
         if self.draft.borrow().after.pointer(&self.at).is_none() {
@@ -892,7 +1087,7 @@ impl Form {
         if let Some(i) = fields.iter().position(|f| f.pointer == pointer) {
             self.list.select(i + usize::from(self.keyed()));
         }
-        if matches!(kind, Kind::Object | Kind::Map | Kind::List) {
+        if matches!(kind, Kind::Object | Kind::Map | Kind::List | Kind::Union(_)) {
             let title = fields
                 .iter()
                 .find(|f| f.pointer == pointer)
@@ -993,6 +1188,53 @@ impl Form {
     }
 }
 
+/// How a field is typed, by its notes.
+fn entry(sub: &Value) -> Entry {
+    let marked = |key: &str| {
+        schema::unwrap(sub)
+            .get(key)
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    };
+    if marked("x-darkwire-instant") {
+        Entry::Instant
+    } else if marked("x-darkwire-multiline") {
+        Entry::Lines
+    } else {
+        Entry::Line
+    }
+}
+
+/// A union's tags and the words for them.
+fn tag_words(d: &Draft, node: &Value) -> Vec<(String, String)> {
+    let Kind::Union(tags) = schema::kind(node) else {
+        return Vec::new();
+    };
+    tags.into_iter()
+        .map(|t| {
+            let word = schema::member(node, &t)
+                .and_then(|m| d.word(schema::note(m, "x-darkwire-label")))
+                .unwrap_or_else(|| t.clone());
+            (t, word)
+        })
+        .collect()
+}
+
+/// The word for the shape a union at `pointer` holds.
+fn union_word(d: &Draft, pointer: &str, value: &Value) -> String {
+    let at = d
+        .schema
+        .as_ref()
+        .and_then(|whole| schema::at(whole, pointer));
+    let tag = at.and_then(schema::tag_field);
+    let chosen = tag.and_then(|t| value.get(t)).and_then(Value::as_str);
+    tag_words(d, at.unwrap_or(&Value::Null))
+        .into_iter()
+        .find(|(t, _)| Some(t.as_str()) == chosen)
+        .map(|(_, word)| word)
+        .unwrap_or_default()
+}
+
 /// Text a one-line dialog would cut: past its 255 bytes, or many lines.
 fn long(value: &Value) -> bool {
     value
@@ -1091,7 +1333,9 @@ fn option_names(source: &str, body: &Value) -> Vec<String> {
     let (list, field) = match source {
         "models" => ("models", "id"),
         "tools" => ("tools", "name"),
-        _ => ("environments", "name"),
+        "environments" => ("environments", "name"),
+        "workspaces" => ("workspaces", "id"),
+        _ => return Vec::new(),
     };
     let mut names: Vec<String> = body[list]
         .as_array()
@@ -1396,13 +1640,14 @@ impl Page for Form {
                             darkwire_i18n::args!["count" => i64::try_from(count).unwrap_or(i64::MAX)],
                         )
                     }
-                    (_, Some(v)) => shown(v, f.scale).lines().next().unwrap_or_default().to_owned(),
+                    (Kind::Union(_), Some(v)) => union_word(&d, &f.pointer, v),
+                    (_, Some(v)) => self.text_of(f, v).lines().next().unwrap_or_default().to_owned(),
                     (_, None) => a.tr(k::settings::DEFAULT),
                 };
                 let full = format!("{}{}", d.root, f.pointer);
                 // A link row carries what is wrong anywhere under it.
                 let under = format!("{full}/");
-                let link = matches!(f.kind, Kind::Object | Kind::Map | Kind::List);
+                let link = matches!(f.kind, Kind::Object | Kind::Map | Kind::List | Kind::Union(_));
                 let error = d
                     .errors
                     .iter()
@@ -1421,7 +1666,9 @@ impl Page for Form {
                 Kind::Bool => {
                     Row::toggle(&f.label, value.and_then(Value::as_bool).unwrap_or(false))
                 }
-                Kind::Object | Kind::Map | Kind::List => Row::link(&f.label).value(text),
+                Kind::Object | Kind::Map | Kind::List | Kind::Union(_) => {
+                    Row::link(&f.label).value(text)
+                }
                 // Its label is its value.
                 _ if f.item => Row::link(&f.label),
                 Kind::Choice(_) => Row::choice(&f.label, text),

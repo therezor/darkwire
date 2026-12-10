@@ -36,6 +36,9 @@ pub enum Kind {
     },
     /// Text.
     Text,
+    /// One of several shapes, each naming itself in a tag field: these
+    /// tags, in the schema's order.
+    Union(Vec<String>),
     /// Anything else: shown, not edited here.
     Other,
 }
@@ -60,6 +63,9 @@ fn is_null(schema: &Value) -> bool {
 /// What kind of field `schema` is.
 pub fn kind(schema: &Value) -> Kind {
     let node = unwrap(schema);
+    if let Some(tags) = tags(node) {
+        return Kind::Union(tags);
+    }
     if let Some(words) = choices(node) {
         return Kind::Choice(words);
     }
@@ -107,6 +113,76 @@ fn choices(node: &Value) -> Option<Vec<String>> {
         .iter()
         .map(|m| m.get("const").and_then(Value::as_str).map(str::to_owned))
         .collect()
+}
+
+fn members(node: &Value) -> Option<&Vec<Value>> {
+    node.get("oneOf").or_else(|| node.get("anyOf"))?.as_array()
+}
+
+fn tag_of<'a>(member: &'a Value, field: &str) -> Option<&'a str> {
+    member.get("properties")?.get(field)?.get("const")?.as_str()
+}
+
+/// The field a union's members are told apart by: one every member fixes
+/// to a constant of its own.
+pub fn tag_field(schema: &Value) -> Option<&str> {
+    let members = members(unwrap(schema))?;
+    let (field, _) = members
+        .first()?
+        .get("properties")?
+        .as_object()?
+        .iter()
+        .find(|(_, p)| p.get("const").is_some_and(Value::is_string))?;
+    members
+        .iter()
+        .all(|m| tag_of(m, field).is_some())
+        .then_some(field.as_str())
+}
+
+fn tags(node: &Value) -> Option<Vec<String>> {
+    let field = tag_field(node)?;
+    members(node)?
+        .iter()
+        .map(|m| tag_of(m, field).map(str::to_owned))
+        .collect()
+}
+
+/// The member of a union whose tag is `tag`.
+pub fn member<'a>(schema: &'a Value, tag: &str) -> Option<&'a Value> {
+    let field = tag_field(schema)?;
+    members(unwrap(schema))?
+        .iter()
+        .find(|m| tag_of(m, field) == Some(tag))
+}
+
+/// A union's first member.
+pub fn member_first(schema: &Value) -> Option<&Value> {
+    members(unwrap(schema))?.first()
+}
+
+/// The fields an object node requires.
+pub fn required(schema: &Value) -> Vec<&str> {
+    unwrap(schema)
+        .get("required")
+        .and_then(Value::as_array)
+        .map(|r| r.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
+/// An instant as it is shown and typed: `2026-12-24 09:00` in `zone`.
+pub fn instant_text(ms: i64, zone: &str) -> String {
+    darkwire_i18n::zoned_input_value(ms, zone).replacen('T', " ", 1)
+}
+
+/// A date and time typed in `zone`, as an instant in ms. `None` when it is
+/// not one, or names a time the zone skipped.
+pub fn instant_from(text: &str, zone: &str) -> Option<i64> {
+    let text = text.trim();
+    let text = match text.as_bytes().get(10) {
+        Some(b' ') => format!("{}T{}", &text[..10], text[11..].trim_start()),
+        _ => text.to_owned(),
+    };
+    darkwire_i18n::instant_from_zoned_input(&text, zone)
 }
 
 /// The schema of `field` inside an object or map node.
