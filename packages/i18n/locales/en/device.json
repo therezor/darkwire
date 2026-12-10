@@ -76,7 +76,8 @@
     "searching": "Chats with “{{query}}”",
     "noMatch": "No chat title holds “{{query}}”.",
     "notifications": "Notifications",
-    "automation": "Automation"
+    "automation": "Automation",
+    "files": "Files"
   },
   "time": {
     "now": "now",
@@ -316,6 +317,31 @@
     "deleteMoving_one": "Its {{count}} chat moves to Default first. Its files stay on disk.",
     "deleteMoving_other": "Its {{count}} chats move to Default first. Its files stay on disk.",
     "deleted": "Workspace deleted"
+  },
+  "files": {
+    "title": "Files",
+    "loading": "Loading files…",
+    "failed": "Couldn't load files: {{reason}}",
+    "empty": "This folder is empty.",
+    "more_one": "{{count}} more not shown",
+    "more_other": "{{count}} more not shown",
+    "newFolder": "New folder",
+    "name": "Name",
+    "create": "create",
+    "created": "Made {{name}}",
+    "badName": "One name: no slash, and not . or ..",
+    "rename": "Rename",
+    "renamed": "Renamed to {{name}}",
+    "move": "Move",
+    "moveTitle": "Move {{name}} to",
+    "up": "Up one level",
+    "moved": "Moved {{name}}",
+    "deleteTitle": "Delete {{name}}?",
+    "deleteLine": "There is no undo.",
+    "fullTitle": "{{name}} is not empty",
+    "fullLine_one": "Its {{count}} item goes too, with anything inside it. There is no undo.",
+    "fullLine_other": "Its {{count}} items go too, with anything inside them. There is no undo.",
+    "deleted": "Deleted {{name}}"
   },
   "notifications": {
     "title": "Notifications",

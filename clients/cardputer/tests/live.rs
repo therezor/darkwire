@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
-use darkwire_cardputer::app::{App, Load, Memory, Shared, Status};
+use darkwire_cardputer::app::{App, Load, Memory, Shared, Status, encode};
 use darkwire_cardputer::pages::sessions::Sessions;
 use darkwire_cardputer::store::Item;
 use gh0st_app::testing::Driver;
@@ -1122,4 +1122,132 @@ fn a_first_run_claims_the_server_adds_a_provider_and_gets_an_answer() {
         &json!({"username": "darkwire", "password": NEW}),
     );
     assert_eq!(status, 200, "the first password signs in");
+}
+
+/// The names in one folder of the default workspace, as the server lists it.
+fn names(server: &Server, token: &str, dir: &str) -> Vec<String> {
+    let (status, body) = get(
+        server.port,
+        token,
+        &format!(
+            "/api/files?path={}&workspace=default",
+            encode(if dir.is_empty() { "." } else { dir })
+        ),
+    );
+    assert_eq!(status, 200, "{body}");
+    let listing: Value = serde_json::from_str(&body).unwrap();
+    listing["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// Pumps until the server's folder `dir` lists what `done` wants.
+fn listed(
+    d: &mut Driver,
+    server: &Server,
+    token: &str,
+    dir: &str,
+    done: impl Fn(&[String]) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let now = names(server, token, dir);
+        if done(&now) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{dir}: {now:?}");
+        d.pump(50);
+    }
+}
+
+/// Holds a dialog's red chip on 7 long enough to say yes.
+fn hold_yes(d: &mut Driver) {
+    d.keys("down 7");
+    d.wait(800);
+    d.keys("up 7");
+}
+
+#[test]
+fn files_go_into_an_odd_folder_change_it_and_delete_it_whole() {
+    const ODD: &str = "a b&c#d+e%f ü";
+    let Some(bin) = bin() else {
+        eprintln!("skipped: no darkwire binary; set DARKWIRE_BIN or build the release");
+        return;
+    };
+    let server = Server::start(&bin);
+    let (mut d, app) = signed_in(&server, 320, 170);
+    let token = app.borrow().token.clone().unwrap();
+    let made = send(
+        server.port,
+        &token,
+        "POST",
+        "/api/files/directory",
+        &json!({"path": ODD}),
+    );
+    assert_eq!(made.0, 201, "{}", made.1);
+    let written = send(
+        server.port,
+        &token,
+        "PUT",
+        "/api/files/text",
+        &json!({"path": format!("{ODD}/x.txt"), "content": "hi"}),
+    );
+    assert_eq!(written.0, 200, "{}", written.1);
+    let row = names(&server, &token, "")
+        .iter()
+        .position(|n| n == ODD)
+        .unwrap();
+
+    // Into the odd folder: its name goes out encoded and comes back whole.
+    let title = app.borrow().tr("files.title");
+    shown(&mut d, "o");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while d.title() != ODD {
+        assert!(Instant::now() < deadline, "{}", d.title());
+        if d.title() == title {
+            d.keys(&format!("{}enter", "down\n".repeat(row)));
+        }
+        d.pump(100);
+    }
+
+    let new_folder = app.borrow().tr("files.newFolder");
+    asked_on(&mut d, "n", &new_folder);
+    d.keys("type sub\nenter");
+    listed(&mut d, &server, &token, ODD, |n| {
+        n.iter().any(|n| n == "sub")
+    });
+
+    // Rename asks only once the folder is read again: `sub`, then x.txt.
+    let rename = app.borrow().tr("files.rename");
+    asked_on(&mut d, "r", &rename);
+    d.keys("esc\ndown\nr");
+    d.keys(&"backspace\n".repeat(5));
+    d.keys("type y z.txt\nenter");
+    listed(&mut d, &server, &token, ODD, |n| {
+        n.iter().any(|n| n == "y z.txt") && !n.iter().any(|n| n == "x.txt")
+    });
+
+    // Up a level the odd folder is selected; it holds two things.
+    let delete = app
+        .borrow()
+        .tr_with("files.deleteTitle", darkwire_i18n::args!["name" => ODD]);
+    d.keys("esc");
+    asked_on(&mut d, "d", &delete);
+    hold_yes(&mut d);
+    let full = app
+        .borrow()
+        .tr_with("files.fullTitle", darkwire_i18n::args!["name" => ODD]);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while d.dialog().map(|(t, _)| t.to_owned()) != Some(full.clone()) {
+        assert!(Instant::now() < deadline, "{:?}", d.dialog());
+        d.pump(50);
+    }
+    hold_yes(&mut d);
+    listed(&mut d, &server, &token, "", |n| !n.iter().any(|n| n == ODD));
+    d.pump(300);
+    d.keys("esc");
+    assert_eq!(d.depth(), 1, "Esc at the root closes Files");
 }

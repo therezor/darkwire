@@ -2,7 +2,8 @@
 
 use darkwire_i18n::{
     DurationParts, DurationUnit, PluralCategory, RelativeSpan, SpanUnit, duration_parts,
-    format_number, format_token_count, format_window_share, plural_category, relative_span,
+    format_bytes, format_number, format_token_count, format_window_share, plural_category,
+    relative_span,
 };
 
 #[test]
@@ -51,6 +52,28 @@ fn a_token_count_shortens_to_three_significant_digits() {
     for &(value, en, de) in TOKEN_COUNTS {
         assert_eq!(format_token_count(value, "en"), en, "{value} in en");
         assert_eq!(format_token_count(value, "de"), de, "{value} in de");
+    }
+}
+
+#[test]
+fn a_size_reads_as_the_web_shows_it() {
+    // The web's vectors first, then the edges of the rounding.
+    for (bytes, shown) in [
+        (0, "0 B"),
+        (999, "999 B"),
+        (1000, "1.0 kB"),
+        (1_500_000, "1.5 MB"),
+        (12_000_000, "12 MB"),
+        (5_000_000_000_000_000, "5000 TB"),
+        (1536, "1.5 kB"),
+        (9_949, "9.9 kB"),
+        // The web's floating point says 9.9 here; the exact half rounds up.
+        (9_950, "10.0 kB"),
+        (10_500, "11 kB"),
+        (999_950, "1000 kB"),
+        (u64::MAX, "18446744 TB"),
+    ] {
+        assert_eq!(format_bytes(bytes), shown, "{bytes}");
     }
 }
 

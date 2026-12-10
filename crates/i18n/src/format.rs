@@ -97,6 +97,35 @@ pub fn format_token_count(value: u64, locale: &str) -> String {
     }
 }
 
+/// A file's size: `999 B`, `1.5 kB`, `12 MB`, `5000 TB`.
+///
+/// The rule `formatBytes` in the web uses, and its test vectors pass here:
+/// SI units, one decimal below 10, whole above, halves rounded up. The unit
+/// is picked before rounding, so 999,950 is `1000 kB`, as there. This rounds
+/// the exact size, so where the web's floating point lands a hair under a
+/// half (9,950 bytes, `9.9 kB` there) this reads `10.0 kB`.
+#[must_use]
+pub fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "kB", "MB", "GB", "TB"];
+    if bytes < 1000 {
+        return format!("{bytes} B");
+    }
+    let bytes = u128::from(bytes);
+    let mut unit = 0;
+    let mut scale: u128 = 1;
+    while bytes >= scale * 1000 && unit < UNITS.len() - 1 {
+        scale *= 1000;
+        unit += 1;
+    }
+    let suffix = UNITS[unit];
+    if bytes < scale * 10 {
+        let tenths = (bytes * 20 + scale) / (scale * 2);
+        format!("{}.{} {suffix}", tenths / 10, tenths % 10)
+    } else {
+        format!("{} {suffix}", (bytes * 2 + scale) / (scale * 2))
+    }
+}
+
 /// How much of a context window is used, as a whole percent: `63%`.
 ///
 /// Never `100%` while the request still fits, because a full bar that is not
