@@ -50,7 +50,9 @@ fn refusal(status: u16, message: &str, pointer: &str) -> Reply {
 
 /// A server that keeps its jobs, starting with Nightly. A job named "bad
 /// cron" is refused as the scheduler refuses one, and one named "gone" as
-/// a workspace no longer listed is. Job j9 cannot be read.
+/// a workspace no longer listed is. Job j9 cannot be read. Job "held"
+/// and a copy are answered after 300 ms, so a test can press keys while
+/// they are out.
 fn server() -> Fake {
     server_with(vec![nightly()])
 }
@@ -100,6 +102,9 @@ fn server_with(jobs: Vec<Value>) -> Fake {
                 refusal(404, "No such workspace: gone", "/payload/workspaceId")
             }
             ("POST", "/api/automation/jobs") => {
+                if named(body).is_some_and(|n| n.ends_with(" copy")) {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                }
                 // Read as the server reads it: a stray field is refused.
                 let made: CreateAutomationJob = serde_json::from_slice(body).unwrap();
                 let mut jobs = jobs.lock().unwrap();
@@ -129,6 +134,9 @@ fn server_with(jobs: Vec<Value>) -> Fake {
             ),
             ("GET", p) if p.starts_with("/api/automation/jobs/") => {
                 let id = p.rsplit('/').next().unwrap();
+                if id == "held" {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                }
                 match jobs.lock().unwrap().iter().find(|j| j["id"] == id) {
                     Some(job) => ok(200, job.clone()),
                     None => Reply::Http(404, "{}".to_owned()),
@@ -352,16 +360,21 @@ fn a_time_that_is_not_one_is_refused_in_its_dialog() {
 
 #[test]
 fn a_job_is_read_whole_before_it_is_edited_or_duplicated() {
-    let fake = server();
+    let mut job = nightly();
+    job["id"] = json!("held");
+    let fake = server_with(vec![job]);
     let (mut d, _app) = automation(&fake);
+    // A second press while the job is read, or while its copy is sent,
+    // makes no second copy.
     d.keys("y");
-    heard(&fake, &mut d, "GET /api/automation/jobs/j1");
-    // A second press while the first is out makes no second copy.
+    heard(&fake, &mut d, "GET /api/automation/jobs/held");
+    d.keys("y");
+    heard(&fake, &mut d, POST);
     d.keys("y");
     answered(&fake, &mut d, POST);
     d.pump(200);
     let count = |line: &str| fake.requests().iter().filter(|r| *r == line).count();
-    assert_eq!(count("GET /api/automation/jobs/j1"), 1);
+    assert_eq!(count("GET /api/automation/jobs/held"), 1);
     assert_eq!(count(POST), 1);
     let copy = fake.last_body(POST).unwrap();
     assert_eq!(copy["name"], "Nightly copy");
