@@ -21,6 +21,10 @@ pub enum Reply {
     Bytes(u16, Vec<u8>),
     /// A 200 whose head promises more bytes than follow before the close.
     Short(Vec<u8>, usize),
+    /// A 200 and a JSON body past what the app reads. Answered once the app
+    /// stops taking bytes: a socket it shut down takes none on Linux, and
+    /// is closed only at its next request.
+    Unread(String),
 }
 
 type Route = dyn Fn(&str, &str, &[u8]) -> Reply + Send + Sync;
@@ -228,29 +232,24 @@ fn serve(mut stream: TcpStream, port: u16, route: &Route, shared: &Mutex<Shared>
         shared.raw.push(body.clone());
         shared.heads.push(head.clone());
     }
+    let line = format!("{method} {path}");
+    let written = |stream: &mut TcpStream, reply: &[u8]| {
+        let _ = stream.write_all(reply);
+        shared.lock().unwrap().answered.push(line.clone());
+    };
     match route(method, path, &body) {
         Reply::Http(status, body) => {
             let reply = format!(
                 "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             );
-            let _ = stream.write_all(reply.as_bytes());
-            shared
-                .lock()
-                .unwrap()
-                .answered
-                .push(format!("{method} {path}"));
+            written(&mut stream, reply.as_bytes());
         }
         Reply::Session(token) => {
             let reply = format!(
                 "HTTP/1.1 200 OK\r\nSet-Cookie: darkwire_session={token}; Path=/; HttpOnly\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
             );
-            let _ = stream.write_all(reply.as_bytes());
-            shared
-                .lock()
-                .unwrap()
-                .answered
-                .push(format!("{method} {path}"));
+            written(&mut stream, reply.as_bytes());
         }
         Reply::Bytes(status, body) => {
             let mut reply = format!(
@@ -259,12 +258,7 @@ fn serve(mut stream: TcpStream, port: u16, route: &Route, shared: &Mutex<Shared>
             )
             .into_bytes();
             reply.extend_from_slice(&body);
-            let _ = stream.write_all(&reply);
-            shared
-                .lock()
-                .unwrap()
-                .answered
-                .push(format!("{method} {path}"));
+            written(&mut stream, &reply);
         }
         Reply::Short(body, promised) => {
             let mut reply = format!(
@@ -274,11 +268,15 @@ fn serve(mut stream: TcpStream, port: u16, route: &Route, shared: &Mutex<Shared>
             reply.extend_from_slice(&body);
             let _ = stream.write_all(&reply);
             drop(stream);
-            shared
-                .lock()
-                .unwrap()
-                .answered
-                .push(format!("{method} {path}"));
+            shared.lock().unwrap().answered.push(line);
+        }
+        Reply::Unread(body) => {
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(1)));
+            written(&mut stream, reply.as_bytes());
         }
         Reply::Socket => {
             let key = header(&head, "sec-websocket-key").unwrap_or_default();

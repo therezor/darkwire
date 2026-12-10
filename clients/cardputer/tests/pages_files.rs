@@ -69,7 +69,7 @@ fn server(plan: Plan) -> Fake {
             }
             _ if line == ROOT && plan.root == Root::Huge => {
                 let name = "x".repeat(3 * 1024 * 1024);
-                listing(".", &[entry(&name, false, 1)])
+                Reply::Unread(json!({"path": ".", "entries": [entry(&name, false, 1)]}).to_string())
             }
             _ if line == ROOT && plan.root == Root::Many => {
                 let files: Vec<Value> = (0..600)
