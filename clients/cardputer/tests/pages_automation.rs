@@ -1,7 +1,9 @@
 //! Automation from the list: its jobs, what each command asks the server,
 //! a job's runs, and the chat a run names.
 
-use darkwire_cardputer::app::Status;
+use darkwire_cardputer::app::{KEPT, Status};
+use darkwire_cardputer::pages::runs::{CLIP, keep};
+use darkwire_protocol::AutomationRun;
 use serde_json::json;
 
 use crate::flows::{at_login, signed_in, signed_in_at, wait};
@@ -69,7 +71,7 @@ fn a_run_reads_whole_pages_on_and_opens_its_chat() {
     heard(
         &fake,
         &mut d,
-        "GET /api/automation/jobs/j1/runs?limit=10&clip=4096&cursor=rc2",
+        "GET /api/automation/jobs/j1/runs?limit=10&clip=3968&cursor=rc2",
     );
     d.keys("down\nenter");
     assert_eq!(d.title(), app.borrow().tr("runs.status.skipped"));
@@ -146,4 +148,52 @@ fn a_sign_out_close_over_automation_its_runs_a_run_or_delete_lands_on_login() {
         );
         closed_to_login(&fake, &mut d, &app);
     }
+}
+
+fn short_run(clipped: serde_json::Value) -> AutomationRun {
+    serde_json::from_value(json!({
+        "id": "r1", "jobId": "j1", "startedAtMs": 1, "status": "ok",
+        "output": "All good.", "clipped": clipped,
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_run_the_server_clipped_says_the_rest_is_in_the_chat() {
+    let mut whole = short_run(json!([]));
+    assert!(!keep(&mut whole));
+    let mut clipped = short_run(json!([{"path": "/warnings/0", "chars": 9000}]));
+    assert!(
+        keep(&mut clipped),
+        "a short answer can still have lost a warning"
+    );
+    assert_eq!(clipped.output.as_deref(), Some("All good."));
+}
+
+#[test]
+fn an_answer_clipped_in_ascii_keeps_its_end() {
+    // The server's marker, as `clip_text` writes it, with the most digits a
+    // run's length can have.
+    let half = CLIP / 2;
+    let answer = format!(
+        "{}\n\n\u{2026} [{} characters truncated] \u{2026}\n\n{}",
+        "a".repeat(half),
+        u64::MAX,
+        "z".repeat(CLIP - half),
+    );
+    let mut run = short_run(json!([{"path": "/output", "chars": 1_000_000}]));
+    run.output = Some(answer.clone());
+    assert!(keep(&mut run));
+    assert_eq!(
+        run.output.as_deref(),
+        Some(answer.as_str()),
+        "{} of {KEPT}",
+        answer.len()
+    );
+
+    // Past what the list keeps, the end is cut here.
+    let mut long = short_run(json!([]));
+    long.output = Some("b".repeat(KEPT + 1));
+    assert!(keep(&mut long));
+    assert_eq!(long.output.map(|o| o.len()), Some(KEPT));
 }

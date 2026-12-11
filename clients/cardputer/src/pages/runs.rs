@@ -17,9 +17,22 @@ const READ: u32 = 1;
 const OPEN_CHAT: u32 = 2;
 const REFRESH: u32 = 3;
 
-/// Runs read at a time. The server clips each long answer to what the list
-/// keeps, so ten fit one read.
+/// Runs read at a time. The server clips each long answer, so ten fit one
+/// read.
 const PAGE: u32 = 10;
+
+/// The UTF-16 units the server keeps of a run's text. Below [`KEPT`] by
+/// room for its "characters truncated" marker, so a clipped answer in ASCII
+/// keeps its end here too.
+pub const CLIP: usize = KEPT - 128;
+
+/// Cuts `run`'s answer and error to what the list keeps. True when part of
+/// the run is not here, cut now or clipped by the server.
+pub fn keep(run: &mut AutomationRun) -> bool {
+    let output = run.output.as_mut().is_some_and(|o| cut(o, KEPT));
+    let error = run.error.as_mut().is_some_and(|e| cut(e, KEPT));
+    output || error || !run.clipped.is_empty()
+}
 
 /// A read this page started.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,7 +87,7 @@ impl Runs {
 
     fn send(&mut self, cx: &mut Cx, req: &Req, cursor: Option<&str>) {
         let mut path = format!(
-            "/api/automation/jobs/{}/runs?limit={PAGE}&clip={KEPT}",
+            "/api/automation/jobs/{}/runs?limit={PAGE}&clip={CLIP}",
             encode(&self.job)
         );
         if let Some(cursor) = cursor {
@@ -132,14 +145,9 @@ impl Runs {
         {
             return;
         }
-        let rows = page.runs.into_iter().map(|mut run| {
-            let cut_output = run.output.as_mut().is_some_and(|o| cut(o, KEPT));
-            let cut_error = run.error.as_mut().is_some_and(|e| cut(e, KEPT));
-            let clipped = !run.clipped.is_empty();
-            Kept {
-                run,
-                cut: cut_output || cut_error || clipped,
-            }
+        let rows = page.runs.into_iter().map(|mut run| Kept {
+            cut: keep(&mut run),
+            run,
         });
         match (&mut self.rows, req) {
             (Some(Ok(held)), Req::More(_)) => held.extend(rows),
