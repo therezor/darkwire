@@ -253,16 +253,16 @@ an outbound connection and the machine making it, not anything one agent should 
 differently from another. **What an agent may reach** is still the agent's, in
 [its allow-list](#agentslistidenvironment).
 
-| Key              | Type            | Default   | Notes                                                                                               |
-| ---------------- | --------------- | --------- | --------------------------------------------------------------------------------------------------- |
-| `searchProvider` | `auto\|searxng` | `'auto'`  | What `web_search` asks. Both are keyless.                                                           |
-| `searchUrl`      | string          | `''`      | The SearXNG instance, for `searxng`. Ignored otherwise.                                             |
-| `userAgent`      | string          | `''`      | Empty sends a browser profile. A value is sent verbatim, with no client hints.                      |
-| `timeoutMs`      | number          | `20000`   | Per fetch. Shown in seconds in Settings.                                                            |
-| `readTimeoutMs`  | number          | `15000`   | Per page read inside a search. Shown in seconds in Settings.                                        |
-| `maxBytes`       | number          | `5242880` | Bytes, counted as the body arrives and after decompression. Bounds memory, not what the model sees. |
-| `cacheEntries`   | number          | `64`      | Pages and result sets held in memory. `0` disables.                                                 |
-| `cacheTtlMs`     | number          | `900000`  | How long an entry stays usable. `0` disables. Shown in seconds.                                     |
+| Key                  | Type            | Default   | Notes                                                                                               |
+| -------------------- | --------------- | --------- | --------------------------------------------------------------------------------------------------- |
+| `searchProvider`     | `auto\|searxng` | `'auto'`  | What `web_search` asks. Both are keyless.                                                           |
+| `searchUrl`          | string          | `''`      | The SearXNG instance, for `searxng`. Ignored otherwise.                                             |
+| `userAgent`          | string          | `''`      | Empty sends a browser profile. A value is sent verbatim, with no client hints.                      |
+| `timeoutSeconds`     | number          | `20`      | Per fetch.                                                                                          |
+| `readTimeoutSeconds` | number          | `15`      | Per page read inside a search, so one slow site cannot hold up the rest.                            |
+| `maxBytes`           | number          | `5242880` | Bytes, counted as the body arrives and after decompression. Bounds memory, not what the model sees. |
+| `cacheEntries`       | number          | `64`      | Pages and result sets held in memory. `0` disables.                                                 |
+| `cacheTtlSeconds`    | number          | `900`     | How long an entry stays usable. `0` disables.                                                       |
 
 **There is no API key, deliberately.** Both backends are keyless, because a search tool
 should not require an account with a search company. `auto` scrapes public front doors

@@ -227,6 +227,7 @@ Everything resolves inside the workspace jail.
 | POST   | `/api/notifications/read`     | `required` |
 | POST   | `/api/notifications/:id/read` | `required` |
 | DELETE | `/api/notifications/:id`      | `required` |
+| DELETE | `/api/notifications`          | `required` |
 
 ### Automation
 
@@ -265,20 +266,21 @@ parameters `?session=` and `?agent=`, and the [view](#a-sockets-view) parameters
 
 ### Client → server
 
-| Type               | Does                                                                                                       |
-| ------------------ | ---------------------------------------------------------------------------------------------------------- |
-| `ping`             | Answered with `pong`.                                                                                      |
-| `user.message`     | Starts a turn. Content may be text or parts. `workspaceId` creates a session with no row there.            |
-| `turn.steer`       | Guidance for the running turn. Runs as the next turn if that one never reads it.                           |
-| `turn.stop`        | Aborts. With `turnId`, only that turn, and withdrawn if still queued.                                      |
-| `turn.regenerate`  | Re-runs from `seq`: a question is asked again; an answer is dropped and the turn continues from before it. |
-| `user.edit`        | Rewrites a user message and re-runs from it.                                                               |
-| `session.new`      | Starts a session.                                                                                          |
-| `session.switch`   | Rebinds this socket.                                                                                       |
-| `session.resume`   | `{ lastSeq, epoch? }`: attaches the socket and replays what was missed. The first frame of every socket.   |
-| `tool.approve`     | Answers an approval prompt, with a scope and an optional `exec` rule to save.                              |
-| `session.compact`  | Summarises the session into a new one, with optional `instructions`. Refused while a turn runs.            |
-| `socket.configure` | Changes this socket's [view](#a-sockets-view). Names only the fields it changes.                           |
+| Type               | Does                                                                                                              |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `ping`             | Answered with `pong`.                                                                                             |
+| `user.message`     | Starts a turn. `content` is text; files ride in `attachments`. `workspaceId` creates a session with no row there. |
+| `turn.steer`       | Guidance for the running turn. Runs as the next turn if that one never reads it.                                  |
+| `turn.stop`        | Aborts. With `turnId`, only that turn, and withdrawn if still queued.                                             |
+| `turn.regenerate`  | Re-runs from `seq`: a question is asked again; an answer is dropped and the turn continues from before it.        |
+| `user.edit`        | Rewrites a user message and re-runs from it.                                                                      |
+| `session.new`      | Starts a session.                                                                                                 |
+| `session.switch`   | Rebinds this socket.                                                                                              |
+| `session.resume`   | `{ lastSeq, epoch? }`: attaches the socket and replays what was missed. The first frame of every socket.          |
+| `tool.approve`     | Answers an approval prompt, with a scope and an optional `exec` rule to save.                                     |
+| `session.compact`  | Summarises the session into a new one, with optional `instructions`. Refused while a turn runs.                   |
+| `socket.configure` | Changes this socket's [view](#a-sockets-view). Names only the fields it changes.                                  |
+| `job.stop`         | Stops a background job this session started, by the `id` `session.status` lists.                                  |
 
 ### Server → client
 
