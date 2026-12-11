@@ -65,7 +65,7 @@ names differ from what `device.yaml` expects, "This device" opens Login and asks
 setup code that was never printed. Read the app's cgroup while it is open:
 
 ```bash
-cat /proc/$(pgrep -f APPLaunch/bin/darkwire)/cgroup
+cat /proc/$(pgrep -n -f APPLaunch/bin/darkwire)/cgroup
 ```
 
 Then, with `sudo`, make `server.localTrust` in `/var/lib/darkwire/config.yaml` match it:
