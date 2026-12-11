@@ -145,7 +145,7 @@ impl Sessions {
     fn count_unread(&mut self, cx: &mut Cx, again: bool) {
         let wanted = {
             let a = self.app.borrow();
-            a.token.is_some() && a.unread.is_none()
+            a.signed_in() && a.unread.is_none()
         };
         if wanted && (again || !self.fetches.pending(&Req::Unread)) {
             self.start_fetch(cx, Req::Unread, "GET", "/api/notifications?limit=1", None);
@@ -213,9 +213,9 @@ impl Sessions {
     /// Works out what is missing and goes for it. `first` opens the page
     /// that fills it in; after one closes, the list says what is missing.
     fn settle(&mut self, cx: &mut Cx, first: bool) {
-        let (server, addr, token) = {
+        let (server, addr, signed_in) = {
             let a = self.app.borrow();
-            (a.server.clone(), a.addr.clone(), a.token.is_some())
+            (a.server.clone(), a.addr.clone(), a.signed_in())
         };
         let Some(server) = server else {
             self.app.borrow_mut().status = Status::NoServer;
@@ -228,7 +228,7 @@ impl Sessions {
             self.resolve(cx, &server);
             return;
         }
-        if !token {
+        if !signed_in {
             self.app.borrow_mut().status = Status::SignedOut;
             if first {
                 cx.push(Login::new(self.app.clone()));
@@ -537,7 +537,7 @@ impl Sessions {
     }
 
     fn load_list(&mut self, cx: &mut Cx) {
-        if self.app.borrow().token.is_none() {
+        if !self.app.borrow().signed_in() {
             return;
         }
         let path = format!("/api/sessions?limit={PAGE_ROWS}&excludeOrigin=subagent");
@@ -562,7 +562,7 @@ impl Sessions {
 
     /// Reads the open conversation's newest rows.
     fn fetch_tail(&mut self, cx: &mut Cx) {
-        if self.app.borrow().token.is_none() {
+        if !self.app.borrow().signed_in() {
             return;
         }
         let Some(key) = self
@@ -594,7 +594,7 @@ impl Sessions {
     fn fetch_tasks(&mut self, cx: &mut Cx) {
         let key = {
             let a = self.app.borrow();
-            if a.token.is_none() {
+            if !a.signed_in() {
                 return;
             }
             let Some(t) = &a.store.transcript else { return };
@@ -750,7 +750,7 @@ impl Sessions {
             return;
         };
         // Only over the bare list. Otherwise the next load asks again.
-        if a.depth > 0 || cx.asking() || a.token.is_none() {
+        if a.depth > 0 || cx.asking() || !a.signed_in() {
             a.setup_read = false;
             return;
         }
@@ -880,7 +880,7 @@ impl Sessions {
     }
 
     fn new_chat(&mut self, cx: &mut Cx) {
-        if self.app.borrow().token.is_none() {
+        if !self.app.borrow().signed_in() {
             return;
         }
         self.rewound = None;
@@ -973,7 +973,7 @@ impl Page for Sessions {
 
     fn commands(&self, c: &mut Commands) {
         let a = self.app.borrow();
-        let signed_in = a.token.is_some();
+        let signed_in = a.signed_in();
         let picked = !self.shown(&a).is_empty();
         c.add(
             Command::action(NEW, a.tr(k::sessions::NEW))
@@ -1211,12 +1211,12 @@ impl Page for Sessions {
             return;
         }
         self.settle(cx, false);
-        if self.app.borrow().token.is_some() && self.app.borrow().sessions_load != Load::Loading {
+        if self.app.borrow().signed_in() && self.app.borrow().sessions_load != Load::Loading {
             self.load_list(cx);
         }
         // A chat opened from the results may have been renamed or deleted.
         if let Some(query) = self.search.as_ref().map(|s| s.query.clone())
-            && self.app.borrow().token.is_some()
+            && self.app.borrow().signed_in()
         {
             self.find_page(cx, query, None);
         }
@@ -1321,15 +1321,15 @@ impl Page for Sessions {
         }
         if len == 0 {
             if key == Key::Enter {
-                let (server, addr, token) = {
+                let (server, addr, signed_in) = {
                     let a = self.app.borrow();
-                    (a.server.clone(), a.addr.is_some(), a.token.is_some())
+                    (a.server.clone(), a.addr.is_some(), a.signed_in())
                 };
                 match server {
                     None => cx.push(Connect::new(self.app.clone())),
                     // The name did not resolve: look again.
                     Some(server) if !addr => self.resolve(cx, &server),
-                    Some(_) if !token => cx.push(Login::new(self.app.clone())),
+                    Some(_) if !signed_in => cx.push(Login::new(self.app.clone())),
                     Some(_) => self.new_chat(cx),
                 }
             }

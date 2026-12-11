@@ -61,8 +61,10 @@ serve` listens on those alone: one TCP and one Unix stream socket at most. See
   [Configuration](docs/configuration.md#serverlisten).
 - **A trusted local client.** `server.localTrust` lets one client on the Unix socket in
   with no password: the process run by a named user, in a named cgroup right under its
-  launcher's. `/api/auth/me` answers it `trusted: true`, and it sets the first password
-  without the setup code. Off by default. See
+  launcher's. `/api/auth/me` answers it `trusted: true` and whether a password exists
+  yet, and it sets the first password without the setup code. The CardputerZero app on
+  such a socket skips Login, and its Account sets the first password and has nothing to
+  sign out of. Off by default. See
   [Configuration](docs/configuration.md#serverlocaltrust).
 
 ### Changed

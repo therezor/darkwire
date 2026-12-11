@@ -452,6 +452,7 @@
     "failed": "Could not load your account: {{reason}}",
     "name": "Name",
     "changePassword": "Change password",
+    "setPassword": "Set a password",
     "noPassword": "No sign-in",
     "changing": "Changing the password…",
     "changed": "Password changed. Every other session is signed out.",
@@ -461,7 +462,9 @@
     "noZone": "No timezone holds “{{query}}”.",
     "zoneSet": "Times now read in {{zone}}.",
     "until": "Session ends",
-    "signOut": "Sign out"
+    "noEnd": "Never on this device",
+    "signOut": "Sign out",
+    "trusted": "This device lets the app in"
   },
   "password": {
     "nameTitle": "Name to sign in with",

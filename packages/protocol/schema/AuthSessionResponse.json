@@ -17,6 +17,9 @@
     },
     "trusted": {
       "type": "boolean"
+    },
+    "hasPassword": {
+      "type": "boolean"
     }
   },
   "required": [

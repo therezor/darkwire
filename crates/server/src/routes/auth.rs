@@ -254,6 +254,11 @@ pub async fn me(
             None
         },
         trusted: trusted.then_some(true),
+        has_password: if trusted {
+            Some(on_store(&state, |deps| deps.auth.has_password()).await?)
+        } else {
+            None
+        },
     }))
 }
 

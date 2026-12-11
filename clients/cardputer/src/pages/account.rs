@@ -84,6 +84,17 @@ impl Account {
         matches!(&self.me, Some(Ok(me)) if me.auth_enabled)
     }
 
+    /// The server lets this app in with no token.
+    fn trusted(&self) -> bool {
+        matches!(&self.me, Some(Ok(me)) if me.trusted == Some(true))
+    }
+
+    /// The trusted app before any password exists (the server says so to
+    /// that app only): the first is set with no current one to give.
+    fn first_password(&self) -> bool {
+        matches!(&self.me, Some(Ok(me)) if me.has_password == Some(false))
+    }
+
     fn send(&mut self, cx: &mut Cx, req: Req, method: &str, path: &str, body: Option<&str>) {
         let request = self
             .app
@@ -238,10 +249,12 @@ impl Account {
         match id {
             PASSWORD if self.has_password() => {
                 let known = self.username().to_owned();
-                self.form.open(&self.app.borrow(), cx, &known, true);
+                let rotating = !self.first_password();
+                self.form.open(&self.app.borrow(), cx, &known, rotating);
             }
             TIMEZONE => self.ask_zone(cx, None),
-            SIGN_OUT => {
+            // Signed out, the server would let it straight back in.
+            SIGN_OUT if !self.trusted() => {
                 self.app.borrow_mut().signing_out = true;
                 cx.back();
             }
@@ -299,7 +312,7 @@ impl Page for Account {
                 .opens()
                 .enabled(matches!(self.me, Some(Ok(_)))),
         );
-        c.add(Command::action(SIGN_OUT, a.tr(k::account::SIGN_OUT)));
+        c.add(Command::action(SIGN_OUT, a.tr(k::account::SIGN_OUT)).enabled(!self.trusted()));
     }
 
     fn command(&mut self, id: u32, _: Step, cx: &mut Cx) {
@@ -373,15 +386,25 @@ impl Page for Account {
             Some(Ok(me)) => me,
         };
         let name = a.tr(k::account::NAME);
-        let password = a.tr(k::account::CHANGE_PASSWORD);
+        let password = a.tr(if self.first_password() {
+            k::account::SET_PASSWORD
+        } else {
+            k::account::CHANGE_PASSWORD
+        });
         let no_password = a.tr(k::account::NO_PASSWORD);
         let zone = a.tr(k::account::TIMEZONE);
         let until = a.tr(k::account::UNTIL);
-        let ends = me
-            .expires_at_ms
-            .map(|at| a.until(a.server_ms(), at))
-            .unwrap_or_default();
+        let ends = match me.expires_at_ms {
+            Some(at) => a.until(a.server_ms(), at),
+            None if self.trusted() => a.tr(k::account::NO_END),
+            None => String::new(),
+        };
         let sign_out = a.tr(k::account::SIGN_OUT);
+        let this_device = a.tr(k::account::TRUSTED);
+        let mut leave = Row::text(&sign_out).icon("arrow-right");
+        if self.trusted() {
+            leave = leave.disabled(&this_device);
+        }
         let mut change = Row::link(&password).icon("key-round");
         if !me.auth_enabled {
             change = change.disabled(&no_password);
@@ -393,7 +416,7 @@ impl Page for Account {
                 .value(self.zone.as_deref().unwrap_or(""))
                 .icon("globe"),
             Row::info(&until, &ends).icon("clock"),
-            Row::text(&sign_out).icon("arrow-right"),
+            leave,
         ];
         ui.list(&self.list, &rows);
     }

@@ -54,7 +54,7 @@ Listing endpoints use cursor pagination, never offset.
 | ------ | --------------------- | ---------- | ------------------------------------------------------------------- |
 | POST   | `/api/auth/login`     | `public`   | Rate limited, and throttled in two scopes.                          |
 | POST   | `/api/auth/logout`    | `required` |                                                                     |
-| GET    | `/api/auth/me`        | `required` | `trusted: true` for the trusted local client.                       |
+| GET    | `/api/auth/me`        | `required` | `trusted: true` and `hasPassword` for the trusted local client.     |
 | GET    | `/api/setup`          | `public`   | Whether the install is claimed. Never for the trusted local client. |
 | POST   | `/api/setup/claim`    | `public`   | Takes the one-time console code.                                    |
 | POST   | `/api/setup/password` | `required` | The wizard's first password and every later rotation.               |

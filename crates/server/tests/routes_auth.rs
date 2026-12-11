@@ -1043,6 +1043,7 @@ async fn the_trusted_local_client_is_signed_in_with_no_session_and_no_expiry() {
     let body = me.json();
     assert_eq!(body["authenticated"], json!(true));
     assert_eq!(body["trusted"], json!(true));
+    assert_eq!(body["hasPassword"], json!(true));
     assert!(body.get("expiresAtMs").is_none(), "{body}");
     assert!(body["username"].is_string(), "{body}");
     // A signed-in browser is not told it is trusted.
@@ -1051,12 +1052,16 @@ async fn the_trusted_local_client_is_signed_in_with_no_session_and_no_expiry() {
         with_bearer(get("/api/auth/me"), &server.token),
     )
     .await;
-    assert!(browser.json().get("trusted").is_none(), "{}", browser.body);
+    let browser = browser.json();
+    assert!(browser.get("trusted").is_none(), "{browser}");
+    assert!(browser.get("hasPassword").is_none(), "{browser}");
 }
 
 #[tokio::test]
 async fn the_trusted_local_client_sets_the_first_password_and_then_needs_it() {
     let server = unclaimed(Config::default());
+    let me = send(&server.router, on_the_socket(get("/api/auth/me"), true)).await;
+    assert_eq!(me.json()["hasPassword"], json!(false));
 
     let set = send(
         &server.router,

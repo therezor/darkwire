@@ -320,6 +320,9 @@ pub struct App {
     pub addr: Option<Addr>,
     /// The sign-in token.
     pub token: Option<String>,
+    /// The server lets this app in with no token: it is on this device, and
+    /// `server.localTrust` names the app.
+    pub trusted: bool,
     /// The connection's state.
     pub conn: Conn,
     /// The live socket.
@@ -387,6 +390,7 @@ impl App {
             server: None,
             addr: None,
             token: None,
+            trusted: false,
             conn: Conn::new(),
             link: None,
             store: Store::default(),
@@ -460,6 +464,12 @@ impl App {
         }
         self.token = Some(token);
         true
+    }
+
+    /// Whether requests go out as someone: with a token, or as the app the
+    /// server trusts.
+    pub fn signed_in(&self) -> bool {
+        self.token.is_some() || self.trusted
     }
 
     /// Now on the server's clock, which stamps every row.
@@ -778,6 +788,7 @@ impl App {
     pub fn forget_sign_in(&mut self, cx: &mut Cx) {
         self.conn = Conn::new();
         self.token = None;
+        self.trusted = false;
         self.status = Status::SignedOut;
         self.background = false;
         self.unread = None;

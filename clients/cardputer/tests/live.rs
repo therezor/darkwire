@@ -193,6 +193,11 @@ impl Server {
     }
 
     fn launch(bin: &Path, claimed: bool) -> Self {
+        Self::launch_with(bin, claimed, json!({}))
+    }
+
+    /// As [`Self::launch`], with `server` added to the config's `server`.
+    fn launch_with(bin: &Path, claimed: bool, server: Value) -> Self {
         static N: AtomicU32 = AtomicU32::new(0);
         let home = env::temp_dir().join(format!(
             "darkwire-cardputer-{}-{}",
@@ -203,19 +208,23 @@ impl Server {
         fs::create_dir_all(&workspaces).unwrap();
         let model = fake_model();
         let tools = json!({"read": "allow", "exec": "ask", "todo": "allow"});
+        let mut settings = json!({"host": "127.0.0.1"});
+        if let (Some(all), Some(more)) = (settings.as_object_mut(), server.as_object()) {
+            all.extend(more.clone());
+        }
         let config = if claimed {
             json!({
                 "workspaces": workspaces,
                 "providers": {"fake": {"type": "ollama", "label": "Fake", "apiBase": model, "models": ["qwen3"]}},
                 "agents": {"list": {"default": {"provider": "auto", "model": "qwen3", "tools": tools}}},
-                "server": {"host": "127.0.0.1"},
+                "server": settings,
                 "ui": {"locale": "en"},
             })
         } else {
             json!({
                 "workspaces": workspaces,
                 "agents": {"list": {"default": {"tools": tools}}},
-                "server": {"host": "127.0.0.1"},
+                "server": settings,
                 "ui": {"locale": "en"},
             })
         };
@@ -1741,4 +1750,50 @@ fn a_job_is_made_reshaped_and_duplicated_on_the_device() {
     assert_eq!(copy["enabled"], false);
     assert_eq!(copy["schedule"], jobs[0]["schedule"]);
     assert_eq!(copy["payload"]["message"], "hello");
+}
+
+/// The server trusts the process this test runs in, by its own cgroup, and
+/// the app reaches it over the Unix socket with no sign-in at all.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_app_the_server_trusts_on_its_socket_needs_no_sign_in() {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let Some(bin) = bin() else {
+        return;
+    };
+    let cgroup = fs::read_to_string("/proc/self/cgroup").unwrap();
+    let path = cgroup
+        .lines()
+        .find_map(|line| line.strip_prefix("0::"))
+        .unwrap_or_default();
+    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    // The rule needs a parent and a child to name.
+    let [.., under, own] = segments.as_slice() else {
+        return;
+    };
+    let uid = fs::metadata("/proc/self").unwrap().uid();
+    let socket = env::temp_dir().join(format!("darkwire-trust-{}.sock", std::process::id()));
+    let server = Server::launch_with(
+        &bin,
+        true,
+        json!({
+            "listen": {"unix": socket},
+            "localTrust": {"uid": uid, "cgroup": own, "under": [under]},
+        }),
+    );
+
+    let app = App::new(Box::new(Memory::default())).shared();
+    let mut d = Driver::sized(Sessions::new(app.clone()), 320, 170);
+    d.keys("down\nenter");
+    d.keys(&format!("type {}\nenter", socket.display()));
+    until(&mut d, &app, "the socket", |a| a.status == Status::Online);
+    assert_eq!(d.depth(), 1, "Login closed itself");
+    assert!(app.borrow().trusted);
+    assert_eq!(app.borrow().token, None);
+
+    // Over TCP the same app is no one.
+    assert_eq!(get(server.port, "", "/api/auth/me").0, 401);
+    drop(server);
+    let _ = fs::remove_file(&socket);
 }

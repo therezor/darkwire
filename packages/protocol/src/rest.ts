@@ -1486,6 +1486,11 @@ export const AuthSessionResponseSchema = z.object({
    * `server.localTrust` names, with no credential and no expiry.
    */
   trusted: z.boolean().optional(),
+  /**
+   * Whether the install has a password yet. Only for the trusted client, the
+   * one caller that can be in without one.
+   */
+  hasPassword: z.boolean().optional(),
 });
 export type AuthSessionResponse = z.infer<typeof AuthSessionResponseSchema>;
 

@@ -38,6 +38,7 @@ mod pages_sessions;
 mod pages_settings;
 mod pages_setup;
 mod pages_tasks;
+mod pages_trusted;
 mod pages_workspaces;
 mod render_markdown;
 mod render_wrap;

@@ -2,11 +2,14 @@
 //! the keyring. A server with no password yet is claimed here with the code
 //! it printed, and given its first password.
 //!
+//! The app on this device may need none of it: the server says so when
+//! asked who the app is, and Login closes.
+//!
 //! None of these 401s refuses the app's session, since there is none yet,
 //! so each is read here rather than by `App::answer`.
 
 use darkwire_i18n::device_keys as k;
-use darkwire_protocol::rest::SetupStatusResponse;
+use darkwire_protocol::rest::{AuthSessionResponse, SetupStatusResponse};
 use gh0st_app::prelude::*;
 use serde_json::json;
 
@@ -28,6 +31,8 @@ const CODE_SHAPE: &str = "XXXX-XXXX-XXXX";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Req {
+    /// Whether the server lets this app in as it is.
+    Me,
     Setup,
     Login,
     Claim,
@@ -91,11 +96,33 @@ impl Login {
         let busy = self.app.borrow().tr(match req {
             Req::Claim => k::login::CLAIMING,
             Req::Password(_) => k::login::SETTING_PASSWORD,
-            Req::Setup | Req::Login => k::login::SIGNING_IN,
+            Req::Me | Req::Setup | Req::Login => k::login::SIGNING_IN,
         });
         cx.busy(&busy);
         if let Err(e) = self.fetches.start(cx, req.clone(), &addr, request) {
             self.done(cx, req, Err(e));
+        }
+    }
+
+    fn read_me(&mut self, cx: &mut Cx) {
+        let request = self
+            .app
+            .borrow()
+            .request_as(None, "GET", "/api/auth/me", None);
+        if let Some((addr, request)) = request {
+            let _ = self.fetches.start(cx, Req::Me, &addr, request);
+        }
+    }
+
+    /// Trusted: in with no token, and nothing to ask.
+    fn me_read(&mut self, cx: &mut Cx, result: Result<Response, NetError>) {
+        let trusted = result
+            .ok()
+            .and_then(|r| serde_json::from_slice::<AuthSessionResponse>(&r.body).ok())
+            .is_some_and(|me| me.trusted == Some(true));
+        if trusted {
+            self.app.borrow_mut().trusted = true;
+            cx.back();
         }
     }
 
@@ -161,6 +188,9 @@ impl Login {
     }
 
     fn done(&mut self, cx: &mut Cx, req: Req, result: Result<Response, NetError>) {
+        if req == Req::Me {
+            return self.me_read(cx, result);
+        }
         if req == Req::Setup {
             return self.setup_read(cx, result);
         }
@@ -306,6 +336,7 @@ impl Page for Login {
         if let Some(token) = claim {
             self.mode = Mode::Claimed(token);
         }
+        self.read_me(cx);
         self.read_setup(cx);
     }
 

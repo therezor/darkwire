@@ -81,6 +81,7 @@ impl Page for Connect {
             a.server = Some(target);
             a.addr = None;
             a.token = None;
+            a.trusted = false;
             a.status = Status::Connecting;
             a.sessions.clear();
             a.sessions_more = None;

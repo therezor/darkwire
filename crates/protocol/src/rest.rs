@@ -1979,6 +1979,10 @@ pub struct AuthSessionResponse {
     /// `server.localTrust` names, with no credential and no expiry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trusted: Option<bool>,
+    /// Whether the install has a password yet. Only for the trusted client,
+    /// the one caller that can be in without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_password: Option<bool>,
 }
 
 // First-run setup

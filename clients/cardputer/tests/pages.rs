@@ -154,10 +154,12 @@ fn another_server_starts_new_chats_in_its_default_workspace_and_counts_its_own_b
         let mut a = app.borrow_mut();
         a.workspace = "acme".to_owned();
         a.unread = Some(4);
+        a.trusted = true;
     }
     let port = closed_port();
     d.keys(&format!("down\nenter\ntype http://127.0.0.1:{port}\nenter"));
     let a = app.borrow();
     assert_eq!(a.workspace, "default");
     assert_eq!(a.unread, None, "the old server's count is not this one's");
+    assert!(!a.trusted, "the old server's trust is not this one's");
 }
