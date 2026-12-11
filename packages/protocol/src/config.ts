@@ -420,6 +420,13 @@ export const HubConfigSchema = z.object({
   idleSeconds: z.number().int().nonnegative().default(0),
 });
 
+export const ListenConfigSchema = z.object({
+  /** Listen on `host` and `port`. Off leaves the Unix socket as the only way in. */
+  tcp: z.boolean().default(true),
+  /** A Unix socket to listen on, by path. Empty is none. */
+  unix: z.string().default(''),
+});
+
 export const ServerConfigSchema = z.object({
   host: z.string().min(1).default('127.0.0.1'),
   /**
@@ -428,6 +435,8 @@ export const ServerConfigSchema = z.object({
    * reconnect-and-HTTP-fallback client a split-process topology would need.
    */
   port: z.number().int().min(1).max(65_535).default(3000),
+  /** Whether to listen on `host` and `port`, and on which Unix socket. */
+  listen: ListenConfigSchema.prefault({}),
   /**
    * Host names the server answers to, beyond the ones it always does.
    *
@@ -1217,6 +1226,7 @@ export const ConfigPatchSchema = z.strictObject({
     .extend({
       auth: patchOf(AuthConfigSchema).optional(),
       hub: patchOf(HubConfigSchema).optional(),
+      listen: patchOf(ListenConfigSchema).optional(),
     })
     .optional(),
   tools: patchOf(ToolsConfigSchema)

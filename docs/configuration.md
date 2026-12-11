@@ -330,6 +330,8 @@ See [Providers](providers.md) for the registry table and the resolution order.
 | ------------------------- | ----------- | ------------- | -------------------------------------------------------------------------------- |
 | `host`                    | string      | `'127.0.0.1'` | A non-loopback host with `auth.enabled: false` **refuses to start**.             |
 | `port`                    | int 1–65535 | `3000`        | One port for the API, the WebSocket and the UI.                                  |
+| `listen.tcp`              | boolean     | `true`        | Listen on `host` and `port`. See [below](#serverlisten).                         |
+| `listen.unix`             | string      | `''`          | A Unix socket to listen on, by path. Empty is none.                              |
 | `allowedHosts`            | string[]    | `[]`          | Extra `Host` names to answer to. See [below](#serverallowedhosts).               |
 | `trustedProxies`          | string[]    | `[]`          | Proxies whose `X-Forwarded-For` is believed. See [below](#servertrustedproxies). |
 | `auth.enabled`            | boolean     | `true`        |                                                                                  |
@@ -344,6 +346,29 @@ What a reconnecting tab gets back, and how a reload comes back to a running turn
 `0.0.0.0` and `::` count as remote. All of `127.0.0.0/8`, `localhost` and `::1` count as
 loopback. The refusal is a startup error rather than a warning because a warning scrolls
 past, and the result is an unauthenticated shell-capable agent on a LAN address.
+
+### `server.listen`
+
+The server listens on `host` and `port`, on a Unix socket, or on both. A Unix socket is
+reached only from this machine, by whoever the file's permissions let in.
+
+```yaml
+server:
+  listen:
+    tcp: false
+    unix: /run/darkwire/darkwire.sock
+```
+
+With `tcp: false` the host is never bound, so `auth.enabled: false` with a remote `host`
+starts. With `tcp: false` and no socket the server refuses to start, since nothing could
+reach it.
+
+A socket file left by a server that stopped without removing it is replaced. A path
+another server still answers on, or a file that is not a socket, stops the start. The
+server removes its socket when it stops. Read at startup.
+
+The login throttle and the rate limits count a Unix peer by its user, as `unix:<uid>`.
+`X-Forwarded-For` is never read from one.
 
 ### `server.allowedHosts`
 

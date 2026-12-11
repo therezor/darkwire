@@ -1,0 +1,13 @@
+{
+  "type": "object",
+  "properties": {
+    "tcp": {
+      "default": true,
+      "type": "boolean"
+    },
+    "unix": {
+      "default": "",
+      "type": "string"
+    }
+  }
+}

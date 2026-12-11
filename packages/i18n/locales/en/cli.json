@@ -218,6 +218,7 @@
       "workspaces": "folder the workspaces live in, overriding the configured default"
     },
     "pressCtrlC": "Press Ctrl-C to stop.",
+    "socket": "Socket",
     "stopped": "Stopped.",
     "ui": "UI",
     "uiBundled": "bundled with this binary",

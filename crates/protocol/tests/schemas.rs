@@ -74,6 +74,7 @@ const UNREGISTERED: &[&str] = &[
     "ProviderConfigPatch",
     "AuthConfigPatch",
     "HubConfigPatch",
+    "ListenConfigPatch",
     "ServerConfigPatch",
     "McpServerConfigPatch",
     "ToolsConfigPatch",

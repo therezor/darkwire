@@ -74,10 +74,16 @@ async fn comes_up_on_a_bare_install_and_shuts_down_cleanly() {
 
     // A port of 0 asked the operating system for one, so the only way to learn
     // it is to ask what was bound.
-    assert_ne!(running.address.port(), 0);
-    assert!(running.url.starts_with("http://127.0.0.1:"));
+    assert_ne!(running.address.unwrap().port(), 0);
+    assert!(
+        running
+            .url
+            .as_deref()
+            .unwrap()
+            .starts_with("http://127.0.0.1:")
+    );
 
-    let health = reqwest::get(format!("{}/api/health", running.url))
+    let health = reqwest::get(format!("{}/api/health", running.url.as_deref().unwrap()))
         .await
         .unwrap();
     assert_eq!(health.status(), 200);
@@ -145,7 +151,7 @@ async fn an_unknown_api_path_is_json_rather_than_the_shell() {
         .await
         .unwrap();
 
-    let response = reqwest::get(format!("{}/api/nope", running.url))
+    let response = reqwest::get(format!("{}/api/nope", running.url.as_deref().unwrap()))
         .await
         .unwrap();
     assert_eq!(response.status(), 404);
@@ -186,7 +192,7 @@ fn the_ready_record_is_written_atomically_and_reads_back() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("ready.json");
     let record = ReadyRecord {
-        port: 51_234,
+        port: Some(51_234),
         setup_code: Some("ABCD-EFGH".to_owned()),
         pid: 4242,
     };
@@ -221,7 +227,7 @@ fn a_first_run_writes_a_null_setup_code_rather_than_omitting_it() {
     write_ready_file(
         &path,
         &ReadyRecord {
-            port: 1,
+            port: Some(1),
             setup_code: None,
             pid: 2,
         },
@@ -250,15 +256,15 @@ async fn the_ready_file_names_the_port_that_was_actually_bound() {
     // `start` binds; writing the file is the caller's step, so this asserts the
     // record a caller would build rather than reaching for a side effect.
     let record = ReadyRecord {
-        port: running.address.port(),
+        port: running.address.map(|address| address.port()),
         setup_code: running.setup_code.clone(),
         pid: std::process::id(),
     };
     write_ready_file(&ready, &record).unwrap();
     let back: ReadyRecord =
         serde_json::from_str(&std::fs::read_to_string(&ready).unwrap()).unwrap();
-    assert_eq!(back.port, running.address.port());
-    assert_ne!(back.port, 0);
+    assert_eq!(back.port, running.address.map(|address| address.port()));
+    assert_ne!(back.port, Some(0));
 
     running.close().await;
 }
@@ -489,7 +495,7 @@ async fn a_server_with_a_channel_up_still_answers_the_api() {
     assert_eq!(started.load(Ordering::SeqCst), 1);
 
     let response = reqwest::Client::new()
-        .get(format!("{}/api/health", running.url))
+        .get(format!("{}/api/health", running.url.as_deref().unwrap()))
         .send()
         .await
         .unwrap();
@@ -693,4 +699,84 @@ async fn a_bad_seed_stops_the_boot_and_names_the_seed() {
     assert_eq!(error.kind, ErrorKind::Config);
     assert!(error.message.contains("device.yaml"), "{}", error.message);
     assert!(!home.path().join("config.yaml").exists());
+}
+
+/// One request over a Unix socket, as the device app makes it: the status and
+/// the body.
+async fn over_unix(path: &Path, route: &str) -> (u16, String) {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let mut stream = tokio::net::UnixStream::connect(path).await.unwrap();
+    let request = format!("GET {route} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).await.unwrap();
+    let status = reply.get(9..12).unwrap().parse().unwrap();
+    let body = reply
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body.to_owned())
+        .unwrap_or_default();
+    (status, body)
+}
+
+fn listen(home: &Path, tcp: bool, unix: &str) {
+    std::fs::write(
+        home.join("config.yaml"),
+        format!("server:\n  listen:\n    tcp: {tcp}\n    unix: \"{unix}\"\n"),
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_unix_socket_alone_serves_the_api_and_is_removed_on_stop() {
+    let home = tempfile::tempdir().unwrap();
+    let socket = home.path().join("d.sock");
+    listen(home.path(), false, &socket.display().to_string());
+
+    let running = start(options(home.path(), ServeArgs::default()))
+        .await
+        .unwrap();
+
+    assert_eq!(running.address, None);
+    assert_eq!(running.url, None);
+    assert_eq!(running.socket.as_deref(), Some(socket.as_path()));
+    let (status, body) = over_unix(&socket, "/api/health").await;
+    assert_eq!(status, 200, "{body}");
+    let text = banner(&running, Some(false), &Translations::default());
+    assert!(text.contains(&socket.display().to_string()), "{text}");
+    assert!(!text.contains("http://"), "{text}");
+
+    running.close().await;
+    assert!(!socket.exists());
+}
+
+#[tokio::test]
+async fn tcp_and_a_unix_socket_serve_side_by_side() {
+    let home = tempfile::tempdir().unwrap();
+    let socket = home.path().join("d.sock");
+    listen(home.path(), true, &socket.display().to_string());
+
+    let running = start(options(home.path(), ServeArgs::default()))
+        .await
+        .unwrap();
+
+    let url = running.url.clone().unwrap();
+    let health = reqwest::get(format!("{url}/api/health")).await.unwrap();
+    assert_eq!(health.status(), 200);
+    assert_eq!(over_unix(&socket, "/api/health").await.0, 200);
+    running.close().await;
+}
+
+#[tokio::test]
+async fn tcp_off_with_no_unix_socket_is_refused() {
+    let home = tempfile::tempdir().unwrap();
+    listen(home.path(), false, "");
+
+    let error = start(options(home.path(), ServeArgs::default()))
+        .await
+        .err()
+        .unwrap();
+
+    assert_eq!(error.kind, ErrorKind::Config);
+    assert!(error.message.contains("server.listen"), "{}", error.message);
 }

@@ -50,6 +50,10 @@ a test holds equal; what you install is one binary, `darkwire`.
   client can build its forms from the schema. A job's schedule and task are unions a form
   can switch between, and its run time is marked as a time. See [API](docs/api.md#settings).
 - **`DARKWIRE_MAX_BLOCKING_THREADS`** caps the threads that run file and database work.
+- **A Unix socket.** `server.listen.unix` names a socket to listen on, beside TCP or,
+  with `server.listen.tcp: false`, instead of it. A peer there is counted by its user for
+  the throttle and the rate limits. The ready file's `port` is `null` with TCP off. See
+  [Configuration](docs/configuration.md#serverlisten).
 
 ### Changed
 

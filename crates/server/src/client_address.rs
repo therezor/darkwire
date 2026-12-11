@@ -12,6 +12,7 @@
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
+use crate::listen::UnixPeer;
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{Extensions, HeaderMap};
 use axum::middleware::Next;
@@ -91,8 +92,17 @@ pub async fn resolve_client(
     mut request: Request,
     next: Next,
 ) -> Response {
-    if let Some(ConnectInfo(peer)) = request.extensions().get::<ConnectInfo<SocketAddr>>() {
-        let address = proxies.client(peer.ip(), request.headers());
+    let extensions = request.extensions();
+    let address = if let Some(ConnectInfo(peer)) = extensions.get::<ConnectInfo<SocketAddr>>() {
+        Some(proxies.client(peer.ip(), request.headers()))
+    } else {
+        // A proxy reaches the server over TCP, so a Unix peer's headers name
+        // nobody.
+        extensions
+            .get::<ConnectInfo<UnixPeer>>()
+            .map(|ConnectInfo(peer)| peer.client())
+    };
+    if let Some(address) = address {
         request.extensions_mut().insert(ClientAddress(address));
     }
     next.run(request).await

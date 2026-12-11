@@ -362,6 +362,17 @@
           "minimum": 1,
           "maximum": 65535
         },
+        "listen": {
+          "type": "object",
+          "properties": {
+            "tcp": {
+              "type": "boolean"
+            },
+            "unix": {
+              "type": "string"
+            }
+          }
+        },
         "allowedHosts": {
           "type": "array",
           "items": {

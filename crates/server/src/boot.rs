@@ -25,7 +25,8 @@ use darkwire_protocol::config::{Config, is_loopback_host};
 /// nothing to tear down.
 pub fn assert_boot_policy(config: &Config) -> Result<()> {
     let server = &config.server;
-    if server.auth.enabled || is_loopback_host(&server.host) {
+    // With TCP off the host is never bound.
+    if server.auth.enabled || !server.listen.tcp || is_loopback_host(&server.host) {
         return Ok(());
     }
 

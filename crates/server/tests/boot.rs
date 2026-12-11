@@ -81,3 +81,11 @@ fn the_host_and_port_travel_as_structured_detail_not_only_in_the_message() {
 fn authentication_on_with_no_password_starts_and_leaves_the_claim_to_the_setup_code() {
     assert!(assert_boot_policy(&config("127.0.0.1", 7071, true)).is_ok());
 }
+
+#[test]
+fn with_tcp_off_the_host_is_never_bound_so_it_is_not_asked_about() {
+    let mut open = config("0.0.0.0", 8080, false);
+    open.server.listen.tcp = false;
+    open.server.listen.unix = "/run/darkwire/darkwire.sock".to_owned();
+    assert!(assert_boot_policy(&open).is_ok());
+}

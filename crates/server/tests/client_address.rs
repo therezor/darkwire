@@ -15,6 +15,7 @@ use axum::extract::{ConnectInfo, Request};
 use axum::http::{HeaderMap, HeaderValue};
 use axum::routing::get;
 use darkwire_server::client_address::{TrustedProxies, client_of, resolve_client};
+use darkwire_server::listen::UnixPeer;
 use tower::ServiceExt as _;
 
 fn proxies(entries: &[&str]) -> TrustedProxies {
@@ -139,4 +140,33 @@ async fn the_layer_records_the_caller_for_every_handler_below_it() {
     );
     assert_eq!(text(ask(Some("10.0.0.2")).await.unwrap()).await, "10.0.0.2");
     assert_eq!(text(ask(None).await.unwrap()).await, "local");
+}
+
+#[tokio::test]
+async fn a_unix_peer_is_counted_by_its_user_whatever_it_forwards() {
+    let router = Router::new()
+        .route(
+            "/",
+            get(|request: Request| async move { client_of(request.extensions()) }),
+        )
+        .layer(axum::middleware::from_fn_with_state(
+            // Even a proxy list that would believe everyone.
+            Arc::new(proxies(&["0.0.0.0/0", "::/0"])),
+            resolve_client,
+        ));
+    let mut request = Request::builder()
+        .uri("/")
+        .header("x-forwarded-for", "203.0.113.9")
+        .body(Body::empty())
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(ConnectInfo(UnixPeer { uid: Some(501) }));
+
+    let response = router.oneshot(request).await.unwrap();
+
+    let bytes = axum::body::to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap();
+    assert_eq!(bytes, "unix:501");
 }

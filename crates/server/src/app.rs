@@ -27,7 +27,6 @@ use darkwire_core::session_store::IdSource;
 use darkwire_core::{Clock, Database, Result, SystemClock, WireError};
 use darkwire_protocol::config::Config;
 use darkwire_security::random::{OsRandom, RandomSource};
-use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use crate::auth_store::{Argon2Hasher, AuthStore, AuthStoreOptions, PasswordHasher};
@@ -37,6 +36,7 @@ use crate::client_address::{TrustedProxies, resolve_client};
 use crate::errors::{HttpError, error_body};
 use crate::hosts::{HostPolicy, require_known_host};
 use crate::hub::SessionHub;
+use crate::listen::{Listeners, UnixPeer};
 use crate::login_throttle::LoginThrottle;
 use crate::notifications::NotificationStore;
 use crate::rate_limit::{Quota, RateLimiter};
@@ -147,35 +147,57 @@ pub struct WireServer {
 }
 
 impl WireServer {
-    /// Binds and serves until `token` is cancelled, answering with the address
-    /// it actually bound.
+    /// Serves on `listeners` until `token` is cancelled.
     ///
-    /// The address comes back rather than being assumed, because `port: 0` asks
-    /// the operating system for a free one and the caller — a test, or the
-    /// ready file the end-to-end harness polls — has no other way to learn it.
-    pub async fn serve(
+    /// The caller binds them, so the address `port: 0` took is known before
+    /// anything is served. A Unix socket this process bound is removed once
+    /// both have stopped.
+    pub fn serve(
         self,
-        address: SocketAddr,
+        listeners: Listeners,
         token: CancellationToken,
-    ) -> Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
-        let listener = TcpListener::bind(address)
-            .await
-            .map_err(|error| storage_error("bind the listener", &error))?;
-        let bound = listener
-            .local_addr()
-            .map_err(|error| storage_error("read the bound address", &error))?;
+    ) -> tokio::task::JoinHandle<()> {
+        let (tcp, unix) = listeners.into_parts();
         let router = self.router;
-        let handle = tokio::spawn(async move {
-            let served = axum::serve(
-                listener,
-                router.into_make_service_with_connect_info::<SocketAddr>(),
-            )
-            .with_graceful_shutdown(async move { token.cancelled().await });
-            if let Err(error) = served.await {
-                tracing::error!(%error, "the listener stopped");
+        tokio::spawn(async move {
+            let tcp = tcp.map(|listener| {
+                let token = token.clone();
+                axum::serve(
+                    listener,
+                    router
+                        .clone()
+                        .into_make_service_with_connect_info::<SocketAddr>(),
+                )
+                .with_graceful_shutdown(async move { token.cancelled().await })
+            });
+            let (unix, owned) = unix.map_or((None, None), |(acceptor, owned)| {
+                let token = token.clone();
+                let served = axum::serve(
+                    acceptor,
+                    router.into_make_service_with_connect_info::<UnixPeer>(),
+                )
+                .with_graceful_shutdown(async move { token.cancelled().await });
+                (Some(served), owned)
+            });
+            let tcp = async move {
+                if let Some(served) = tcp
+                    && let Err(error) = served.await
+                {
+                    tracing::error!(%error, "the TCP listener stopped");
+                }
+            };
+            let unix = async move {
+                if let Some(served) = unix
+                    && let Err(error) = served.await
+                {
+                    tracing::error!(%error, "the Unix listener stopped");
+                }
+            };
+            tokio::join!(tcp, unix);
+            if let Some(path) = owned {
+                let _ = std::fs::remove_file(path);
             }
-        });
-        Ok((bound, handle))
+        })
     }
 }
 
@@ -191,13 +213,6 @@ fn id_source(clock: Arc<dyn Clock>, random: Arc<dyn RandomSource>) -> IdSource {
         random.fill(&mut bytes);
         darkwire_protocol::new_uuid(u64::try_from(clock.now_ms()).unwrap_or(0), &bytes)
     })
-}
-
-fn storage_error(what: &str, error: &std::io::Error) -> WireError {
-    WireError::new(
-        darkwire_core::ErrorKind::Storage,
-        format!("Could not {what}: {error}"),
-    )
 }
 
 /// Builds the server.

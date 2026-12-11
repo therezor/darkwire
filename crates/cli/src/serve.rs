@@ -58,6 +58,7 @@ use darkwire_security::CredentialVault;
 use darkwire_security::jail::JailCheck;
 use darkwire_security::random::{OsRandom, RandomSource};
 use darkwire_server::hub::{ConnectOptions, Frame, HubBounds, HubClient, HubEvent, OutboundStream};
+use darkwire_server::listen::{Listeners, UnixSocket};
 use darkwire_server::runtime::DirectChatInput;
 use darkwire_server::scheduler::SchedulerPort;
 use darkwire_server::scheduler::{
@@ -93,8 +94,8 @@ use crate::telegram::{
 #[serde(rename_all = "camelCase")]
 pub struct ReadyRecord {
     /// The port that was actually bound. The point of the file when `--port 0`
-    /// asked the operating system for one.
-    pub port: u16,
+    /// asked the operating system for one. `null` with TCP off.
+    pub port: Option<u16>,
     /// The one-time code that claims an install with no password.
     ///
     /// `null` on every run but a first one. It appears here and in the banner
@@ -781,10 +782,12 @@ impl ChannelHub for HubBridge {
 
 /// A server that is up, and the one call that takes it down again.
 pub struct RunningServer {
-    /// The bound address, as an operator would type it.
-    pub url: String,
-    /// The address the listener actually took.
-    pub address: SocketAddr,
+    /// The bound address, as an operator would type it. `None` with TCP off.
+    pub url: Option<String>,
+    /// The address the TCP listener actually took.
+    pub address: Option<SocketAddr>,
+    /// The Unix socket it listens on, when it has one.
+    pub socket: Option<PathBuf>,
     /// The one-time code that claims an install with no password.
     pub setup_code: Option<String>,
     /// Where the UI is served from.
@@ -1062,11 +1065,12 @@ pub async fn start(options: ServeOptions) -> Result<Arc<RunningServer>> {
 
     // (5) Bind, then write the ready file: the port is not knowable before the
     // bind when `--port 0` asked the OS for one.
-    let host = config.server.host.clone();
-    let port = args.port.unwrap_or(config.server.port);
-    let address = bind_address(&host, port)?;
+    let listeners = bind_listeners(&config, args.port).await?;
+    let bound = listeners.tcp_address()?;
+    let socket =
+        (!config.server.listen.unix.is_empty()).then(|| PathBuf::from(&config.server.listen.unix));
     let token = CancellationToken::new();
-    let (bound, handle) = built.serve(address, token.child_token()).await?;
+    let handle = built.serve(listeners, token.child_token());
 
     // (6) The channels, last, over the hub every other transport shares. Fatal
     // at boot and only at boot: a bad token should stop the process rather than
@@ -1078,8 +1082,9 @@ pub async fn start(options: ServeOptions) -> Result<Arc<RunningServer>> {
     start_scheduler(&scheduler)?;
 
     Ok(Arc::new(RunningServer {
-        url: format!("http://{bound}"),
+        url: bound.map(|bound| format!("http://{bound}")),
         address: bound,
+        socket,
         setup_code,
         ui,
         runtime,
@@ -1409,6 +1414,32 @@ fn channel_blocks(
         .unwrap_or_default()
 }
 
+/// Binds what `server.listen` names: TCP, a Unix socket, or both.
+async fn bind_listeners(
+    config: &darkwire_protocol::Config,
+    port: Option<u16>,
+) -> Result<Listeners> {
+    let listen = &config.server.listen;
+    if !listen.tcp && listen.unix.is_empty() {
+        return Err(WireError::new(
+            ErrorKind::Config,
+            "server.listen turns TCP off and names no Unix socket, so nothing could reach this server.",
+        ));
+    }
+    let tcp = if listen.tcp {
+        let address = bind_address(&config.server.host, port.unwrap_or(config.server.port))?;
+        Some(Listeners::bind_tcp(address).await?)
+    } else {
+        None
+    };
+    let unix = if listen.unix.is_empty() {
+        None
+    } else {
+        Some(UnixSocket::bind(Path::new(&listen.unix)).await?)
+    };
+    Ok(Listeners { tcp, unix })
+}
+
 /// The address to bind, refused before a listener exists.
 fn bind_address(host: &str, port: u16) -> Result<SocketAddr> {
     let ip: IpAddr = host.parse().map_err(|_| {
@@ -1430,8 +1461,17 @@ pub fn banner(running: &RunningServer, colors: Option<bool>, t: &Translations) -
     let auth_enabled = config.server.auth.enabled;
     let instance = running.runtime.instance();
 
-    let mut rows: Vec<(String, String)> = vec![
-        (t.t(keys::serve::URL), c.cyan.apply(&running.url)),
+    let mut rows: Vec<(String, String)> = Vec::new();
+    if let Some(url) = &running.url {
+        rows.push((t.t(keys::serve::URL), c.cyan.apply(url)));
+    }
+    if let Some(socket) = &running.socket {
+        rows.push((
+            t.t(keys::serve::SOCKET),
+            c.cyan.apply(&socket.display().to_string()),
+        ));
+    }
+    rows.extend([
         (
             t.t(keys::serve::AUTH),
             if auth_enabled {
@@ -1471,7 +1511,7 @@ pub fn banner(running: &RunningServer, colors: Option<bool>, t: &Translations) -
             },
         ),
         (t.t(keys::serve::VERSION), crate::VERSION.to_owned()),
-    ];
+    ]);
 
     let channels = running.channel_ids();
     if !channels.is_empty() {
@@ -1544,7 +1584,7 @@ pub async fn run(
     .await?;
 
     let record = ReadyRecord {
-        port: running.address.port(),
+        port: running.address.map(|address| address.port()),
         setup_code: running.setup_code.clone(),
         pid: std::process::id(),
     };

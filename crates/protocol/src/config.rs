@@ -488,6 +488,29 @@ impl Default for HubConfig {
     }
 }
 
+/// Where the server listens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+#[garde(allow_unvalidated)]
+pub struct ListenConfig {
+    /// Listen on `host` and `port`. Off leaves the Unix socket as the only way
+    /// in.
+    #[serde(default = "yes")]
+    pub tcp: bool,
+    /// A Unix socket to listen on, by path. Empty is none.
+    #[serde(default)]
+    pub unix: String,
+}
+
+impl Default for ListenConfig {
+    fn default() -> Self {
+        Self {
+            tcp: true,
+            unix: String::new(),
+        }
+    }
+}
+
 /// The HTTP and WebSocket server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Validate)]
 #[serde(rename_all = "camelCase")]
@@ -503,6 +526,11 @@ pub struct ServerConfig {
     #[serde(default = "default_port")]
     #[garde(range(min = 1, max = 65_535))]
     pub port: u16,
+    /// Whether to listen on `host` and `port`, and on which Unix socket.
+    #[serde(default)]
+    #[schemars(transform = prefault)]
+    #[garde(dive)]
+    pub listen: ListenConfig,
     /// Host names the server answers to, beyond the ones it always does.
     ///
     /// Every request's `Host` is checked, so a page on a name that was pointed
@@ -546,6 +574,7 @@ impl Default for ServerConfig {
         Self {
             host: default_host(),
             port: default_port(),
+            listen: ListenConfig::default(),
             allowed_hosts: Vec::new(),
             trusted_proxies: Vec::new(),
             auth: AuthConfig::default(),
@@ -1844,6 +1873,19 @@ pub struct AuthConfigPatch {
     pub signed_url_ttl_ms: Option<u64>,
 }
 
+/// A patch over [`ListenConfig`].
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+#[garde(allow_unvalidated)]
+pub struct ListenConfigPatch {
+    /// See [`ListenConfig::tcp`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tcp: Option<bool>,
+    /// See [`ListenConfig::unix`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unix: Option<String>,
+}
+
 /// A patch over [`HubConfig`].
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema, Validate)]
 #[serde(rename_all = "camelCase")]
@@ -1891,6 +1933,10 @@ pub struct ServerConfigPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[garde(range(min = 1, max = 65_535))]
     pub port: Option<u16>,
+    /// See [`ServerConfig::listen`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(dive)]
+    pub listen: Option<ListenConfigPatch>,
     /// See [`ServerConfig::allowed_hosts`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_hosts: Option<Vec<String>>,

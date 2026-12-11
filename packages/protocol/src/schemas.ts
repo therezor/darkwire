@@ -71,6 +71,7 @@ export const PROTOCOL_SCHEMAS = {
   ProvidersConfig: config.ProvidersConfigSchema,
   AuthConfig: config.AuthConfigSchema,
   HubConfig: config.HubConfigSchema,
+  ListenConfig: config.ListenConfigSchema,
   ServerConfig: config.ServerConfigSchema,
   ExecToolConfig: config.ExecToolConfigSchema,
   McpOAuthConfig: config.McpOAuthConfigSchema,
