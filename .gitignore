@@ -18,6 +18,9 @@ target/
 lcov.info
 coverage.json
 
+# The device app's package, from clients/cardputer/build-deb.sh
+*.deb
+
 # Two directories called `dist` are test inputs rather than build output, and
 # the bare `dist/` above swallowed both — silently, which is the only way this
 # kind of thing ever happens. One is a v1 extension fixture whose manifest names

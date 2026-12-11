@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=DarkWire
+Comment=Chat with your DarkWire agents
+Exec=/usr/share/APPLaunch/bin/darkwire
+Icon=share/images/darkwire.png
+Terminal=false
+X-Gh0st-Permissions=network
+X-Gh0st-Background=true
+X-Gh0st-Screen=any

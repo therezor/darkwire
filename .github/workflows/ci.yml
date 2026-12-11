@@ -183,6 +183,12 @@ jobs:
           echo "The device app is $size bytes."
           test "$size" -le 3500000
 
+      - name: Package
+        run: |
+          shellcheck -s sh build-deb.sh
+          ./build-deb.sh dist
+          dpkg-deb --contents dist/darkwire_*_arm64.deb
+
   e2e:
     runs-on: ubuntu-latest
     steps:
