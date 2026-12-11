@@ -1060,6 +1060,29 @@ fn an_approval_waits_behind_the_composer_and_opens_when_typing_stops() {
 }
 
 #[test]
+fn a_turn_that_ends_behind_says_whether_it_answered() {
+    let fake = server();
+    let (mut d, app) = signed_in(&fake);
+    d.keys("enter");
+    assert_eq!(d.depth(), 2);
+    for (turn, seq, reason, title) in [
+        ("t", 1, "complete", "Answer ready"),
+        ("u", 3, "error", "Turn failed"),
+    ] {
+        fake.send(&json!({"type": "turn.start", "seq": seq, "sessionKey": "s1", "turnId": turn, "agentId": "a", "model": "m", "provider": "p"}).to_string());
+        wait(&mut d, &app, "the turn", |a| a.store.busy);
+        d.pause();
+        fake.send(&json!({"type": "turn.end", "seq": seq + 1, "sessionKey": "s1", "turnId": turn, "stopReason": reason}).to_string());
+        wait(&mut d, &app, "the end", |a| !a.store.busy);
+        assert_eq!(
+            d.notices().last().map(|n| n.title.clone()).as_deref(),
+            Some(title)
+        );
+        d.resume();
+    }
+}
+
+#[test]
 fn a_chat_closed_while_typing_holds_no_approval_back() {
     let fake = server();
     let (mut d, app) = signed_in(&fake);

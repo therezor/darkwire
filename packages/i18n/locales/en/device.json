@@ -158,7 +158,8 @@
   },
   "notice": {
     "answered": "Answer ready",
-    "answeredBody": "{{title}}"
+    "answeredBody": "{{title}}",
+    "failed": "Turn failed"
   },
   "error": {
     "unreachable": "Can't reach the server",

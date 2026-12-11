@@ -1,8 +1,9 @@
 use darkwire_cardputer::store::{
-    Effect, Item, MAX_ENTRIES, Store, Tone, Tool, summary, unwrap_tool_output,
+    Effect, Item, MAX_ENTRIES, Store, Tone, Tool, Transcript, summary, unwrap_tool_output,
 };
 use darkwire_protocol::messages::Clip;
 use darkwire_protocol::messages::StoredMessage;
+use darkwire_protocol::rest::SessionMessagesResponse;
 use darkwire_protocol::ws::ServerMessage;
 use serde_json::{Value, json};
 
@@ -152,7 +153,7 @@ fn the_running_turn_is_its_frames_and_not_its_stored_rows() {
         frame(json!({"type": "turn.end", "seq": 12, "turnId": "t2", "stopReason": "complete"}));
     assert_eq!(
         store.apply(&end, 0),
-        vec![Effect::FetchTail, Effect::TurnEnded]
+        vec![Effect::FetchTail, Effect::TurnEnded { failed: false }]
     );
     assert!(!store.busy);
 }
@@ -314,6 +315,79 @@ fn a_turn_shows_the_message_it_answers_above_its_frames() {
     store.apply(&start("t4", false), 0);
     assert_eq!(shown(&store).first(), Some(&Item::User("third".into())));
     assert_eq!(pending(&store), ["second"]);
+}
+
+fn page(rows: Value, failures: Value, older: Option<&str>) -> SessionMessagesResponse {
+    let mut v = json!({"sessionKey": "s1", "messages": rows, "failures": failures});
+    if let Some(older) = older {
+        v["nextCursor"] = json!(older);
+    }
+    serde_json::from_value(v).unwrap()
+}
+
+fn stored(seq: u64, turn: &str, message: Value) -> Value {
+    serde_json::to_value(row(seq, Some(turn), message)).unwrap()
+}
+
+#[test]
+fn a_failed_turn_says_why_under_its_last_row() {
+    let note = |why: &str| Item::Note(Tone::Critical, why.into());
+    let shown = |t: &Transcript| t.entries().map(|e| e.item.clone()).collect::<Vec<_>>();
+    let failures = json!({"t0": "early", "t1": "boom", "t2": "later", "t4": "gone"});
+    let mut store = opened();
+    let t = store.transcript.as_mut().unwrap();
+    let tail = page(
+        json!([
+            stored(6, "t4", user("fourth")),
+            stored(5, "t3", user("third")),
+            stored(4, "t2", answer("half", json!([]))),
+        ]),
+        failures.clone(),
+        Some("c"),
+    );
+    t.read_tail(&tail);
+    assert_eq!(
+        shown(t),
+        [
+            Item::Answer("half".into()),
+            note("later"),
+            Item::User("third".into()),
+            Item::User("fourth".into()),
+            note("gone"),
+        ]
+    );
+    assert_eq!(
+        t.entries().nth(1).unwrap().seq,
+        4,
+        "the note sits on its row"
+    );
+
+    // An older page: t2 and t4 end in the rows held and are marked there
+    // already; t0 and t1 end in the page, and their notes count as going
+    // in front.
+    let older = page(
+        json!([
+            stored(2, "t1", user("first")),
+            stored(1, "t0", user("zero"))
+        ]),
+        failures,
+        None,
+    );
+    assert_eq!(t.read_older(&older), 4, "two rows and two notes");
+    assert_eq!(
+        shown(t),
+        [
+            Item::User("zero".into()),
+            note("early"),
+            Item::User("first".into()),
+            note("boom"),
+            Item::Answer("half".into()),
+            note("later"),
+            Item::User("third".into()),
+            Item::User("fourth".into()),
+            note("gone"),
+        ]
+    );
 }
 
 #[test]

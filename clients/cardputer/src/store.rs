@@ -7,7 +7,8 @@
 
 use std::collections::VecDeque;
 
-use darkwire_protocol::messages::{ChatMessage, Clip, ContentPart, StoredMessage};
+use darkwire_protocol::messages::{ChatMessage, Clip, ContentPart, StopReason, StoredMessage};
+use darkwire_protocol::rest::SessionMessagesResponse;
 use darkwire_protocol::subagent::SubagentRunRef;
 use darkwire_protocol::tasks::TaskItem;
 use darkwire_protocol::tools::ToolRisk;
@@ -176,7 +177,23 @@ impl Transcript {
             .retain(|p| !p.acked || !stored.contains(&p.text.as_str()));
     }
 
-    /// Puts an older page, newest first, before what is held.
+    /// Takes the newest page, with what it says about its rows.
+    pub fn read_tail(&mut self, page: &SessionMessagesResponse) {
+        self.set_tail(&page.messages, page.next_cursor.clone());
+        self.link_runs(&page.subagent_runs);
+        self.mark_failures(&page.failures, 0);
+    }
+
+    /// Puts an older page before what is held. Returns how many entries
+    /// went in front.
+    pub fn read_older(&mut self, page: &SessionMessagesResponse) -> usize {
+        let added = self.add_older(&page.messages, page.next_cursor.clone());
+        self.link_runs(&page.subagent_runs);
+        let added = added + self.mark_failures(&page.failures, added);
+        self.fit();
+        added
+    }
+
     /// Names the conversation each call that delegated had its subagent run
     /// in, as a page of rows lists them.
     pub fn link_runs<'a>(
@@ -194,8 +211,8 @@ impl Transcript {
         }
     }
 
-    /// Returns how many entries went in front, which moves every place
-    /// after them.
+    /// Puts an older page, newest first, before what is held. Returns how
+    /// many entries went in front, which moves every place after them.
     pub fn add_older(&mut self, rows: &[StoredMessage], older: Option<String>) -> usize {
         let mut page = VecDeque::new();
         std::mem::swap(&mut page, &mut self.stored);
@@ -208,6 +225,43 @@ impl Transcript {
         self.drop_running();
         self.fit();
         added
+    }
+
+    /// Puts why a failed turn failed after its last row held: the turn
+    /// stored nothing else to say so. Every page lists every failure, so a
+    /// turn already marked is left. Returns how many went in before
+    /// `front`.
+    fn mark_failures<'a>(
+        &mut self,
+        failures: impl IntoIterator<Item = (&'a String, &'a String)>,
+        front: usize,
+    ) -> usize {
+        let mut before = 0;
+        for (turn, why) in failures {
+            let Some(last) = self
+                .stored
+                .iter()
+                .rposition(|e| e.turn.as_ref() == Some(turn))
+            else {
+                continue;
+            };
+            let note = Item::Note(Tone::Critical, why.clone());
+            if self.stored[last].item == note {
+                continue;
+            }
+            let entry = Entry {
+                seq: self.stored[last].seq,
+                turn: Some(turn.clone()),
+                item: note,
+                clipped: None,
+                attached: false,
+            };
+            self.stored.insert(last + 1, entry);
+            if last < front + before {
+                before += 1;
+            }
+        }
+        before
     }
 
     /// Keeps the window after reading older rows: the newest go, and the
@@ -429,8 +483,11 @@ pub enum Effect {
     FetchTasks,
     /// An approval arrived for the open conversation.
     Approval,
-    /// A turn ended.
-    TurnEnded,
+    /// A turn ended, or failed.
+    TurnEnded {
+        /// It stopped on an error.
+        failed: bool,
+    },
     /// The conversation carries on under another key.
     Follow(String),
     /// Something to tell the person that has no place in the transcript.
@@ -620,7 +677,9 @@ impl Store {
                     t.turn = None;
                     self.busy = false;
                     out.push(Effect::FetchTail);
-                    out.push(Effect::TurnEnded);
+                    out.push(Effect::TurnEnded {
+                        failed: end.event.stop_reason == StopReason::Error,
+                    });
                 }
             }
             _ => return false,

@@ -40,7 +40,7 @@ impl Run {
         match page {
             Ok(page) => {
                 let mut t = Transcript::new(&self.key);
-                t.set_tail(&page.messages, page.next_cursor);
+                t.read_tail(&page);
                 let text = text(&self.app.borrow(), &t);
                 self.view.set(text);
                 self.read = Some(Ok(()));

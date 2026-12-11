@@ -308,16 +308,14 @@ impl Chat {
             .filter(|t| t.key == page.session_key)
         {
             if req == Req::Older {
-                let added = t.add_older(&page.messages, page.next_cursor);
-                t.link_runs(&page.subagent_runs);
+                let added = t.read_older(&page);
                 let shift = |c: &Cell<Option<(usize, u64)>>| {
                     c.set(c.get().map(|(i, seq)| (i + added, seq)));
                 };
                 shift(&self.sel);
                 shift(&self.focus);
             } else {
-                t.set_tail(&page.messages, page.next_cursor);
-                t.link_runs(&page.subagent_runs);
+                t.read_tail(&page);
                 self.sel.set(None);
             }
         }

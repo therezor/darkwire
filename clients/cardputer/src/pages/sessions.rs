@@ -485,11 +485,15 @@ impl Sessions {
                     cx.push(Approval::new(self.app.clone()));
                 }
             }
-            Effect::TurnEnded => {
+            Effect::TurnEnded { failed } => {
                 self.rewound = None;
                 if !cx.in_front() {
                     let a = self.app.borrow();
-                    let title = a.tr(k::notice::ANSWERED);
+                    let title = a.tr(if failed {
+                        k::notice::FAILED
+                    } else {
+                        k::notice::ANSWERED
+                    });
                     let key = a.store.transcript.as_ref().map(|t| t.key.clone());
                     let name = key
                         .and_then(|key| {
@@ -641,8 +645,7 @@ impl Sessions {
                 match serde_json::from_slice::<SessionMessagesResponse>(&response.body) {
                     Ok(page) => {
                         if let Some(t) = a.store.transcript.as_mut().filter(|t| t.key == key) {
-                            t.set_tail(&page.messages, page.next_cursor);
-                            t.link_runs(&page.subagent_runs);
+                            t.read_tail(&page);
                         }
                         a.tail_load = Load::Idle;
                     }
