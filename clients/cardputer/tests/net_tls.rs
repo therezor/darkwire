@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 use darkwire_cardputer::app::{App, Memory};
 use darkwire_cardputer::net::fetch::{NetError, SEND_MAX};
 use darkwire_cardputer::net::http::request;
-use darkwire_cardputer::net::sock::Addr;
+use darkwire_cardputer::net::sock::{Addr, Target};
 use darkwire_cardputer::net::tls::{self, Roots, Tls, TlsFailure, provider};
+use darkwire_cardputer::pages::sessions::Sessions;
 use rustls::CipherSuite;
 use rustls_pki_types::ServerName;
 
@@ -18,6 +19,7 @@ use crate::fake::{Fake, Reply};
 use crate::flows::{opened, server, signed_in_to};
 use crate::net_fetch::{probe, probe_with};
 use crate::tls_front::Front;
+use gh0st_app::testing::Driver;
 
 /// `front` by the name `name`, trusting `roots`.
 fn sealed(front: &Front, name: &str, roots: Roots) -> Addr {
@@ -220,4 +222,53 @@ fn a_chat_over_https_reads_sends_and_says_goodbye() {
     }
     let head = fake.head("GET /api/sessions").unwrap();
     assert!(head.contains("Host: localhost:"), "{head}");
+}
+
+/// Login's screen once its first two reads are back, over a front trusted
+/// by `roots`, and what the design lint finds on it.
+fn login_over(front: &Front, roots: Roots, settled: impl Fn() -> bool) -> (Vec<u16>, Vec<String>) {
+    let app = App::new(Box::new(Memory::default())).shared();
+    app.borrow_mut().server = Target::parse(&format!("https://127.0.0.1:{}", front.port));
+    app.borrow_mut().roots = roots;
+    let mut d = Driver::sized(Sessions::new(app), 320, 170);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !settled() {
+        assert!(Instant::now() < deadline, "the reads never ended");
+        d.pump(10);
+    }
+    d.pump(20);
+    assert_eq!(d.title(), "Sign in");
+    (d.frame().pixels().to_vec(), d.lint())
+}
+
+#[test]
+fn a_refused_certificate_is_said_on_login_before_any_sign_in() {
+    let fake = Fake::start(|_, path| {
+        if path.starts_with("/api/setup") {
+            Reply::Http(200, r#"{"required":false}"#.to_owned())
+        } else {
+            Reply::Http(401, "{}".to_owned())
+        }
+    });
+    let good = before(&fake);
+    let (plain, lint) = login_over(&good, trusting(&good), || {
+        fake.answered("GET /api/setup") == 1 && fake.answered("GET /api/auth/me") == 1
+    });
+    assert_eq!(lint, Vec::<String>::new());
+
+    let stranger = before(&fake);
+    let (untrusted, lint) = login_over(&stranger, Roots::System, || stranger.ended() >= 2);
+    assert_eq!(lint, Vec::<String>::new());
+
+    let elsewhere = Front::named(fake.port, &["elsewhere.test"]);
+    let (wrong_name, lint) =
+        login_over(&elsewhere, trusting(&elsewhere), || elsewhere.ended() >= 2);
+    assert_eq!(lint, Vec::<String>::new());
+
+    assert!(untrusted != plain, "an untrusted certificate is said");
+    assert!(
+        wrong_name != plain,
+        "a certificate for another name is said"
+    );
+    assert!(untrusted != wrong_name, "each says its own reason");
 }

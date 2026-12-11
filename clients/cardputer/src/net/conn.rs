@@ -2,8 +2,11 @@
 //! where its cursor stands, when to dial again, and what to send once it is
 //! up. Frames and instants in, frames and actions out.
 //!
-//! There is no ping. TCP keepalive finds a dead peer without waking the app,
-//! and a Unix socket's peer is this device.
+//! Over the network it pings on a steady beat, since a proxy in the way
+//! (nginx, Cloudflare) closes a WebSocket quiet for a minute or two and TCP
+//! keepalive is not traffic to it. TCP keepalive finds a dead peer. A Unix
+//! socket's peer is this device, so it is never pinged and an idle app
+//! never wakes.
 
 use std::collections::VecDeque;
 
@@ -22,6 +25,10 @@ pub const MAX_OUTBOX: usize = 32;
 /// How many connections an unacked message is written to before it is
 /// given up, as the web's socket does.
 pub const MAX_SENDS: u8 = 3;
+
+/// How often an open link over the network is pinged: under the 60 s an
+/// nginx proxy waits by default, and Cloudflare's 100 s.
+pub const PING_MS: u64 = 45_000;
 
 /// The close code the server signs a socket out with.
 pub const CLOSE_SIGNED_OUT: u16 = 4401;
@@ -79,6 +86,10 @@ pub struct Conn {
     cursor: Cursor,
     unacked: Vec<Unacked>,
     outbox: VecDeque<String>,
+    /// Whether this link is pinged.
+    pings: bool,
+    /// When the next ping is due, while open.
+    ping_at: u64,
 }
 
 impl Default for Conn {
@@ -98,6 +109,8 @@ impl Conn {
             cursor: Cursor::default(),
             unacked: Vec::new(),
             outbox: VecDeque::new(),
+            pings: false,
+            ping_at: 0,
         }
     }
 
@@ -138,6 +151,7 @@ impl Conn {
         match self.phase {
             Phase::Waiting(at) => Some(at),
             Phase::Dialing(since) => Some(since + HANDSHAKE_MS),
+            Phase::Open if self.pings => Some(self.ping_at),
             Phase::Idle | Phase::Open => None,
         }
     }
@@ -150,6 +164,10 @@ impl Conn {
                 vec![Action::Dial]
             }
             Phase::Dialing(since) if now >= since + HANDSHAKE_MS => vec![Action::Hangup],
+            Phase::Open if self.pings && now >= self.ping_at => {
+                self.ping_at = now.saturating_add(PING_MS);
+                vec![Action::Send(json!({"type": "ping"}).to_string())]
+            }
             _ => Vec::new(),
         }
     }
@@ -280,6 +298,9 @@ impl Conn {
 
     /// The greeting: resume, then what waited.
     fn connected(&mut self, connected: &ConnectedEvent) -> Vec<Action> {
+        if let Phase::Dialing(since) = self.phase {
+            self.ping_at = since.saturating_add(PING_MS);
+        }
         self.phase = Phase::Open;
         let session = self
             .session
@@ -301,9 +322,11 @@ impl Conn {
         out
     }
 
-    /// A new socket is being dialed; it has not been greeted yet.
-    pub fn dialing(&mut self) {
+    /// A new socket is being dialed; it has not been greeted yet. `pings`
+    /// says whether it crosses the network.
+    pub fn dialing(&mut self, pings: bool) {
         self.greeted = false;
+        self.pings = pings;
     }
 }
 

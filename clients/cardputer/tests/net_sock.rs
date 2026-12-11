@@ -136,3 +136,10 @@ fn a_dropped_socket_ends_at_once_and_keeps_its_number_from_the_next() {
     let second = Sock::open(&addr).unwrap();
     assert_ne!(second.fd(), number);
 }
+
+#[test]
+fn only_a_socket_on_this_device_stays_off_the_network() {
+    let ip: SocketAddr = "127.0.0.1:9".parse().unwrap();
+    assert!(Addr::Tcp(ip).crosses_network());
+    assert!(!Addr::Unix(PathBuf::from("/tmp/x.sock")).crosses_network());
+}

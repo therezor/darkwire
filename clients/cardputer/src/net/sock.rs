@@ -143,6 +143,13 @@ pub enum Addr {
     Unix(PathBuf),
 }
 
+impl Addr {
+    /// Whether it crosses the network, where a proxy may sit.
+    pub fn crosses_network(&self) -> bool {
+        !matches!(self, Self::Unix(_))
+    }
+}
+
 /// An open socket. Dropped, it shuts down at once, but its fd number stays
 /// taken for [`PARKED`]: the SDK applies a page's writes and unwatches by fd
 /// number after the page returns, and a socket opened in between would get

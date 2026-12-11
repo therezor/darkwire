@@ -379,8 +379,8 @@ fn a_message_gets_an_answer() {
 
     assert_eq!(d.lint(), Vec::<String>::new());
     assert!(
-        d.idle_wakes(60_000) <= 1,
-        "a quiet chat wakes for the clock's minute only"
+        d.idle_wakes(60_000) <= 2,
+        "a quiet chat over TCP wakes for the clock's minute and its ping only"
     );
 
     d.keys("esc");

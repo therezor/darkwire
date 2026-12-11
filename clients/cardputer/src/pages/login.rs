@@ -177,6 +177,11 @@ impl Login {
     }
 
     fn setup_read(&mut self, cx: &mut Cx, result: Result<Response, NetError>) {
+        // Said now, not after a sign-in: a refused certificate is no
+        // password's fault.
+        if let Err(e) = &result {
+            self.error = Some(self.app.borrow().net_error(e));
+        }
         let required = result
             .ok()
             .and_then(|r| serde_json::from_slice::<SetupStatusResponse>(&r.body).ok())

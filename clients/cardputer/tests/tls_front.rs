@@ -4,6 +4,7 @@
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -17,6 +18,7 @@ pub struct Front {
     pub port: u16,
     /// Its CA, which signed its certificate.
     pub ca: CertificateDer<'static>,
+    ended: Arc<AtomicUsize>,
 }
 
 impl Front {
@@ -64,16 +66,28 @@ impl Front {
         );
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
+        let ended = Arc::new(AtomicUsize::new(0));
+        let count = ended.clone();
         thread::spawn(move || {
             for client in listener.incoming().flatten() {
                 let config = config.clone();
-                thread::spawn(move || pass(client, config, to, abrupt));
+                let count = count.clone();
+                thread::spawn(move || {
+                    pass(client, config, to, abrupt);
+                    count.fetch_add(1, Ordering::SeqCst);
+                });
             }
         });
         Self {
             port,
             ca: ca.der().clone(),
+            ended,
         }
+    }
+
+    /// How many connections it has seen to their end.
+    pub fn ended(&self) -> usize {
+        self.ended.load(Ordering::SeqCst)
     }
 }
 

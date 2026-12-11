@@ -474,11 +474,12 @@ impl Sessions {
             if let Some(old) = a.link.take() {
                 old.close(cx);
             }
-            a.conn.dialing();
             a.status = Status::Connecting;
             let (Some(addr), Some(server)) = (a.addr.clone(), a.server.clone()) else {
+                a.conn.dialing(false);
                 return;
             };
+            a.conn.dialing(addr.crosses_network());
             let nonce: [u8; 16] = a.random();
             let seed: [u8; 8] = a.random();
             let path = a.ws_path();
@@ -562,8 +563,9 @@ impl Sessions {
         }
     }
 
-    /// One timer, for the connection's next deadline. None while it is
-    /// open or idle, so a quiet app never wakes.
+    /// One timer, for the connection's next deadline: a redial, a greeting
+    /// late, or a ping over the network. None while idle or open on this
+    /// device's socket, so a quiet app there never wakes.
     fn arm(&mut self, cx: &mut Cx) {
         if let Some(t) = self.clock.take() {
             cx.cancel(t);

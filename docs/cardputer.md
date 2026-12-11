@@ -15,14 +15,18 @@ TLS, such as a reverse proxy or a tunnel service, or `http://host:port` on your 
 network: a WireGuard link, or an SSH tunnel such as
 `ssh -L 3000:127.0.0.1:3000 you@host`. With no port named, `https` uses 443 and `http`
 uses 3000. Over TLS the server's certificate must chain to one the device trusts (its
-`ca-certificates` list) and carry the name you typed. A private CA or a self-signed certificate is refused. Then sign in
-with the server's name and password. A server not yet claimed asks for the setup code its
-console printed, then a new password, then offers to add a provider and pick a model.
+`ca-certificates` list) and carry the name you typed. A private CA or a self-signed
+certificate is refused, and the sign-in form says why. Then sign in with the server's
+name and password. A server not yet claimed asks for the setup code its console printed,
+then a new password, then offers to add a provider and pick a model. Over the network
+the app pings an open chat socket every 45 seconds, so a proxy in the way keeps it:
+nginx closes a quiet WebSocket after 60 seconds, Cloudflare after 100.
 
 **The server on the device itself.** The package installs one. Pick "This device" on the
 Server page: the app connects to `/run/darkwire/darkwire.sock` and needs no sign-in, since
 the server trusts this app there by its user and cgroup (`server.localTrust`). Account
-sets a password, which you need before you turn on remote access.
+sets a password, which you need before you turn on remote access. This socket is never
+pinged, so an idle app never wakes for it.
 
 The server costs nothing while nobody uses it. systemd holds the socket and starts the
 server on the app's first connection. The server stops itself once nothing has been open
@@ -53,7 +57,8 @@ The app is static (musl, linked by `rust-lld`), so it needs no libraries on the 
 Its TLS (rustls on ring) has some C and assembly, which `clang` builds for the device with
 no sysroot; `.cargo/config.toml` names it. On macOS, also point
 `AR_aarch64_unknown_linux_musl` at an `llvm-ar`, such as rustup's `llvm-tools`: Apple's
-`ar` writes archives `rust-lld` cannot read. It is built for the Cortex-A53 without its
+`ar` writes archives `rust-lld` cannot read. If ring was built before you set it, run
+`cargo clean -p ring --release --target aarch64-unknown-linux-musl` once. It is built for the Cortex-A53 without its
 crypto extension, which the device lacks, and prefers ChaCha20 over AES there. It asks
 Gh0st for the network, used only for a server on another computer.
 
@@ -129,7 +134,7 @@ The device has 512 MB, so the app asks the server for less and keeps little:
 - Lists hold one page. A text file opens up to 64 KiB here; a larger one opens in the
   app Gh0st picks for it, from a copy, and text edited there is sent back.
 
-The app is 3.2 MB. On a CardputerZero running Gh0st OS 0.7.0, with the server on the
+The app is 3.9 MB. On a CardputerZero running Gh0st OS 0.7.0, with the server on the
 device and a chat open:
 
 |                                              | PSS             | CPU  |
@@ -138,6 +143,8 @@ device and a chat open:
 | The app, streaming a long answer             | 3.3 MB at most  | 1.2% |
 | The server, idle, 3 threads                  | 23.4 MB         | 0.0% |
 | The server, through a turn with a web search | 32.9 MB at most |      |
+
+Signing in to a server elsewhere over TLS (through Cloudflare) brought the app to 3.6 MB.
 
 Under `--sim` on arm64 Linux, a chat of 500 seeded messages was opened, then got a 2 MiB
 `write`, a compaction and a subagent run, and was read with 3,000 presses of Up. The app's

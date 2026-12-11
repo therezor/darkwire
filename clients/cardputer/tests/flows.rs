@@ -970,6 +970,13 @@ fn the_chat_chooses_its_workspace_and_a_refusal_there_lands_on_login() {
 }
 
 #[test]
+fn a_link_over_the_network_has_a_ping_due() {
+    let fake = server();
+    let (_d, app) = signed_in(&fake);
+    assert!(app.borrow().conn.deadline().is_some());
+}
+
+#[test]
 fn going_behind_with_nothing_running_closes_the_socket_with_a_goodbye() {
     let fake = server();
     let (mut d, app) = signed_in(&fake);

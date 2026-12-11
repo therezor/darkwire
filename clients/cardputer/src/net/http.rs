@@ -1,6 +1,7 @@
 //! HTTP/1.1 for one known server: a request out, a response in. Content-Length,
-//! chunked and read-to-close bodies, each under a cap. No redirects, proxies,
-//! cookies or TLS: the server is DarkWire, over plain http.
+//! chunked and read-to-close bodies, each under a cap. No redirects, proxies
+//! or cookies: the server is DarkWire. TLS, when there is any, is the
+//! socket's (`sock.rs`).
 
 use std::fmt::Write as _;
 

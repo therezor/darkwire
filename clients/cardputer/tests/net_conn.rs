@@ -1,5 +1,6 @@
 use darkwire_cardputer::net::conn::{
-    Action, CLOSE_SIGNED_OUT, Conn, Cursor, DELAYS_MS, HANDSHAKE_MS, MAX_OUTBOX, MAX_SENDS, Phase,
+    Action, CLOSE_SIGNED_OUT, Conn, Cursor, DELAYS_MS, HANDSHAKE_MS, MAX_OUTBOX, MAX_SENDS,
+    PING_MS, Phase,
 };
 use darkwire_protocol::ws::ServerMessage;
 use serde_json::{Value, json};
@@ -32,7 +33,7 @@ fn sent(actions: &[Action]) -> Vec<Value> {
 
 fn open(conn: &mut Conn, session: &str, epoch: &str) -> Vec<Value> {
     assert_eq!(conn.start(0), vec![Action::Dial]);
-    conn.dialing();
+    conn.dialing(false);
     sent(&conn.frame(&connected(session, epoch)))
 }
 
@@ -86,7 +87,7 @@ fn a_reconnect_resumes_from_the_cursor_and_a_new_epoch_starts_over() {
     conn.frame(&delta(7));
     conn.lost(None, 100);
     assert_eq!(conn.tick(100 + DELAYS_MS[0]), vec![Action::Dial]);
-    conn.dialing();
+    conn.dialing(false);
     assert_eq!(
         sent(&conn.frame(&connected("s1", "e1")))[0],
         json!({"type": "session.resume", "sessionKey": "s1", "lastSeq": 7, "epoch": "e1"})
@@ -94,7 +95,7 @@ fn a_reconnect_resumes_from_the_cursor_and_a_new_epoch_starts_over() {
 
     conn.lost(None, 200);
     conn.tick(200 + DELAYS_MS[0]);
-    conn.dialing();
+    conn.dialing(false);
     assert_eq!(
         sent(&conn.frame(&connected("s1", "e9")))[0],
         json!({"type": "session.resume", "sessionKey": "s1", "lastSeq": 0})
@@ -113,7 +114,7 @@ fn the_waits_grow_and_the_first_frame_resets_them() {
         assert_eq!(conn.tick(now + delay - 1), vec![]);
         now += delay;
         assert_eq!(conn.tick(now), vec![Action::Dial]);
-        conn.dialing();
+        conn.dialing(false);
     }
     conn.frame(&connected("s1", "e1"));
     conn.lost(None, now);
@@ -183,13 +184,13 @@ fn a_message_is_sent_again_until_acked_then_given_up() {
     for _ in 1..MAX_SENDS {
         conn.lost(None, 0);
         conn.tick(u64::MAX);
-        conn.dialing();
+        conn.dialing(false);
         let frames = sent(&conn.frame(&connected("s1", "e1")));
         assert_eq!(frames[1]["clientMessageId"], "m1");
     }
     conn.lost(None, 0);
     conn.tick(u64::MAX);
-    conn.dialing();
+    conn.dialing(false);
     assert_eq!(sent(&conn.frame(&connected("s1", "e1"))).len(), 1);
     assert!(!conn.unacked("m1"));
 }
@@ -217,4 +218,27 @@ fn a_message_written_while_down_goes_out_once_on_the_greeting() {
     conn.send_message("m", "{\"n\":1}".into());
     let frames = open(&mut conn, "s1", "e1");
     assert_eq!(frames.len(), 2);
+}
+
+#[test]
+fn an_open_link_over_the_network_pings_on_a_steady_beat() {
+    let mut conn = Conn::new();
+    assert_eq!(conn.start(0), vec![Action::Dial]);
+    conn.dialing(true);
+    conn.frame(&connected("s1", "e1"));
+    assert_eq!(conn.deadline(), Some(PING_MS));
+    assert!(conn.tick(PING_MS - 1).is_empty());
+    assert_eq!(sent(&conn.tick(PING_MS)), vec![json!({"type": "ping"})]);
+    assert_eq!(conn.deadline(), Some(2 * PING_MS));
+    let pong = msg(json!({"type": "pong", "serverTimeMs": 5}));
+    assert!(conn.frame(&pong).is_empty(), "the answer asks nothing");
+    assert_eq!(conn.deadline(), Some(2 * PING_MS));
+}
+
+#[test]
+fn the_devices_own_socket_is_never_pinged() {
+    let mut conn = Conn::new();
+    open(&mut conn, "s1", "e1");
+    assert_eq!(conn.deadline(), None);
+    assert!(conn.tick(10 * PING_MS).is_empty());
 }
