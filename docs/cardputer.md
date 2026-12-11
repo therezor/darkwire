@@ -149,3 +149,7 @@ cargo build --release -p darkwire --features test-hooks    # at the repo root
 
 CI runs all of it in the `cardputer` job, and the live tests in the `e2e` job. See
 [Development](development.md#the-gate).
+
+The package carries the SDK's notices (its fonts and icons) as
+`packaging/gh0st-app-NOTICES.txt`, a copy of the SDK's `crates/gh0st-app/NOTICES.txt`. An
+SDK update needs a new copy; the `cardputer` job fails while the two differ.

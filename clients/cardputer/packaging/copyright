@@ -7,10 +7,11 @@ Copyright: 2026 REZOR
 License: MIT
 Comment: The app links in, statically, the Gh0st SDK (gh0st-app,
  https://github.com/therezor/CardPuterZeroOS, MIT, 2026 REZOR), musl
- (MIT) and Rust crates under MIT or Apache-2.0. The server links in Rust
- crates under MIT, MIT-0, Apache-2.0 (some WITH LLVM-exception),
- BSD-2-Clause, BSD-3-Clause, ISC, Unicode-3.0, Zlib, MPL-2.0 and
- CDLA-Permissive-2.0.
+ (MIT) and Rust crates under MIT or Apache-2.0. The fonts and icons the
+ SDK puts in it are listed, with their licenses, in gh0st-app-NOTICES.txt
+ beside this file. The server links in Rust crates under MIT, MIT-0,
+ Apache-2.0 (some WITH LLVM-exception), BSD-2-Clause, BSD-3-Clause, ISC,
+ Unicode-3.0, Zlib, MPL-2.0 and CDLA-Permissive-2.0.
 
 License: MIT
  Permission is hereby granted, free of charge, to any person obtaining a copy
