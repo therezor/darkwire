@@ -268,6 +268,10 @@ jobs:
           tar -xzf ../../server/darkwire-aarch64-unknown-linux-gnu.tar.gz -C ../../server
           ./build-deb.sh "$(echo ../../server/darkwire-*/darkwire)" dist
           dpkg-deb --contents dist/darkwire_*_arm64.deb
+          # The glibc server's libraries, which CI's static stand-in never has.
+          depends=$(dpkg-deb -f dist/darkwire_*_arm64.deb Depends)
+          echo "Depends: $depends"
+          echo "$depends" | grep -q 'libc6 (>= 2\.'
 
       - uses: actions/upload-artifact@v5
         with:

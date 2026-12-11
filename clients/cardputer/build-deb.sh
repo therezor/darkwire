@@ -30,6 +30,18 @@ if [ "$(od -An -tx1 -N4 "$server" | tr -d ' ')" != 7f454c46 ] ||
 fi
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 
+# The app is static. A glibc server needs libc6 at the newest symbol version
+# it calls, and libgcc-s1 when it links it, or dpkg would install it where it
+# cannot start.
+depends=ca-certificates
+glibc=$(LC_ALL=C grep -a -o 'GLIBC_2\.[0-9][0-9]*' "$server" | sort -u -t . -k 2,2n | tail -n 1)
+if [ -n "$glibc" ]; then
+  depends="$depends, libc6 (>= ${glibc#GLIBC_})"
+fi
+if LC_ALL=C grep -a -q 'libgcc_s\.so\.1' "$server"; then
+  depends="$depends, libgcc-s1"
+fi
+
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 # mktemp makes it 0700, and the package's ./ would carry that.
@@ -59,7 +71,7 @@ Version: $version
 Architecture: arm64
 Maintainer: DarkWire <https://github.com/therezor/darkwire>
 Installed-Size: $size
-Depends: ca-certificates
+Depends: $depends
 Section: APPLaunch
 Priority: optional
 Homepage: https://github.com/therezor/darkwire
