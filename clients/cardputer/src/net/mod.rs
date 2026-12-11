@@ -5,4 +5,5 @@ pub mod fetch;
 pub mod http;
 pub mod link;
 pub mod sock;
+pub mod tls;
 pub mod ws;

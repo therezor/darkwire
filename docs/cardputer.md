@@ -1,20 +1,23 @@
 # CardputerZero
 
 DarkWire has a native app for the M5Stack CardputerZero running Gh0st OS. It talks to a
-DarkWire server over plain HTTP and a WebSocket, and covers what you do from the web UI
-day to day: chats, approvals, files, jobs, notifications and settings, all from the
-keyboard on a 320x170 screen.
+DarkWire server over HTTP and a WebSocket, with or without TLS, and covers what you do
+from the web UI day to day: chats, approvals, files, jobs, notifications and settings,
+all from the keyboard on a 320x170 screen.
 
 The app lives in `clients/cardputer/`, a Cargo workspace of its own built on the Gh0st
 SDK (`gh0st-app`).
 
 ## What it reaches
 
-**A server on another computer.** Type its address as `http://host:port`. The app speaks
-plain HTTP, with no TLS, so reach a server away from your desk over your own network: a
-WireGuard link, or an SSH tunnel such as `ssh -L 3000:127.0.0.1:3000 you@host`. Then sign
-in with the server's name and password. A server not yet claimed asks for the setup code
-its console printed, then a new password, then offers to add a provider and pick a model.
+**A server on another computer.** Type its address as `https://name` for a server behind
+TLS, such as a reverse proxy or a tunnel service, or `http://host:port` on your own
+network: a WireGuard link, or an SSH tunnel such as
+`ssh -L 3000:127.0.0.1:3000 you@host`. With no port named, `https` uses 443 and `http`
+uses 3000. Over TLS the server's certificate must chain to one the device trusts (its
+`ca-certificates` list) and carry the name you typed. A private CA or a self-signed certificate is refused. Then sign in
+with the server's name and password. A server not yet claimed asks for the setup code its
+console printed, then a new password, then offers to add a provider and pick a model.
 
 **The server on the device itself.** The package installs one. Pick "This device" on the
 Server page: the app connects to `/run/darkwire/darkwire.sock` and needs no sign-in, since
@@ -46,10 +49,13 @@ Copy the package to the device and install it:
 sudo apt install ./darkwire_0.7.0_arm64.deb
 ```
 
-The app is static (musl, linked by `rust-lld`), so it needs no cross compiler and no
-libraries on the device. It is built for the Cortex-A53 without its crypto extension,
-which the device lacks. It asks Gh0st for the network, used only for a server on another
-computer.
+The app is static (musl, linked by `rust-lld`), so it needs no libraries on the device.
+Its TLS (rustls on ring) has some C and assembly, which `clang` builds for the device with
+no sysroot; `.cargo/config.toml` names it. On macOS, also point
+`AR_aarch64_unknown_linux_musl` at an `llvm-ar`, such as rustup's `llvm-tools`: Apple's
+`ar` writes archives `rust-lld` cannot read. It is built for the Cortex-A53 without its
+crypto extension, which the device lacks, and prefers ChaCha20 over AES there. It asks
+Gh0st for the network, used only for a server on another computer.
 
 The package also installs the server at `/usr/lib/darkwire/darkwire`, with
 `darkwire.socket` and `darkwire.service`. Installing enables the socket; removing the
@@ -143,7 +149,7 @@ each frame as a PNG, which the device does not.
 - Syntax highlighting in code blocks, inline images, the theme switcher, browser
   notifications and drag and drop. The device has its own ways for the last four: the
   Gh0st palette, notices, and the file chooser.
-- TLS.
+- A private CA or a self-signed certificate for a server over TLS.
 - Channels, extensions and environments, a provider's test button and a model refresh
   in settings, and OAuth providers. Use the web for these.
 - A key or password longer than 255 bytes, the most a Gh0st dialog takes.

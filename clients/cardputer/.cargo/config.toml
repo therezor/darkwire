@@ -4,3 +4,10 @@
 [target.aarch64-unknown-linux-musl]
 linker = "rust-lld"
 rustflags = ["-C", "target-cpu=cortex-a53", "-C", "target-feature=-aes,-sha2"]
+
+# ring's C and assembly, for the device. clang cross-compiles with no
+# sysroot, since ring needs no libc headers; clang 21's own stddef.h defers
+# to musl's when it sees __musl__, so that is undefined.
+[env]
+CC_aarch64_unknown_linux_musl = "clang"
+CFLAGS_aarch64_unknown_linux_musl = "-U__musl__"

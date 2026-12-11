@@ -20,8 +20,8 @@
     "inUse": "in use",
     "remote": "Another computer",
     "address": "Server address",
-    "addressNote": "http://host:port, over your own network or a tunnel.",
-    "badAddress": "Use http://host:port. https is not supported.",
+    "addressNote": "https://name, or http://host:port on your own network.",
+    "badAddress": "Use https://name or http://host:port.",
     "save": "save",
     "cancel": "cancel"
   },
@@ -172,7 +172,11 @@
     "timeout": "The server took too long",
     "status": "The server said {{status}}",
     "unreadable": "The server's answer made no sense",
-    "tooLarge": "Too large to send from here"
+    "tooLarge": "Too large to send from here",
+    "untrusted": "The server's certificate is not one this device trusts",
+    "wrongName": "The server's certificate is for another name",
+    "expired": "The server's certificate is out of date, or this device's clock is wrong",
+    "insecure": "Couldn't make a secure connection"
   },
   "info": {
     "title": "Turn",

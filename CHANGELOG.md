@@ -12,8 +12,8 @@ a test holds equal; what you install is one binary, `darkwire`.
 
 - **A CardputerZero app.** `clients/cardputer/` is a native app for the M5Stack
   CardputerZero on Gh0st OS: chats, approvals, files, automation jobs, notifications,
-  the account and the settings, against a DarkWire server on another computer or the
-  device's own. Its package, `darkwire_<version>_arm64.deb`, carries the app and a server
+  the account and the settings, against a DarkWire server on another computer (over
+  HTTPS, or plain HTTP on your own network) or the device's own. Its package, `darkwire_<version>_arm64.deb`, carries the app and a server
   that systemd starts on the app's first connection and that stops itself when idle. Each
   release attaches it. See [CardputerZero](docs/cardputer.md).
 - **A socket can ask for a smaller stream.** Query parameters on `/ws` set a view:

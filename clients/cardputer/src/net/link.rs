@@ -113,9 +113,9 @@ impl Link {
     /// Writes a text frame. Only once open; the connection holds frames
     /// until then.
     pub fn send(&mut self, cx: &mut Cx, text: &str) {
-        if let Some(Stage::Open { watch, .. }) = &self.stage {
+        if let Some(Stage::Open { sock, watch, .. }) = &mut self.stage {
             let frame = ws::encode(Opcode::Text, text.as_bytes(), self.masks.next_mask());
-            cx.write(*watch, &frame);
+            sock.send(cx, *watch, &frame);
         }
     }
 
@@ -154,7 +154,7 @@ impl Link {
                 accept,
                 mut head,
             }) => {
-                let end = sock.read_into(&mut head, 32 * 1024);
+                let end = sock.read_into(cx, watch, &mut head, 32 * 1024);
                 match parse_head(&head) {
                     Ok(Some((response, used))) => {
                         let signed_out = response.status == 401;
@@ -194,7 +194,7 @@ impl Link {
                 mut decoder,
             }) => {
                 let mut bytes = Vec::new();
-                let end = sock.read_into(&mut bytes, 256 * 1024);
+                let end = sock.read_into(cx, watch, &mut bytes, 256 * 1024);
                 decoder.push(&bytes);
                 self.stage = Some(Stage::Open {
                     sock,
@@ -224,10 +224,8 @@ impl Link {
                 Ok(Some(Frame::Text(text))) => events.push(Event::Text(text)),
                 Ok(Some(Frame::Skipped(_))) => events.push(Event::Skipped),
                 Ok(Some(Frame::Ping(payload))) => {
-                    cx.write(
-                        watch,
-                        &ws::encode(Opcode::Pong, &payload, self.masks.next_mask()),
-                    );
+                    let pong = ws::encode(Opcode::Pong, &payload, self.masks.next_mask());
+                    sock.send(cx, watch, &pong);
                 }
                 Ok(Some(Frame::Pong | Frame::Binary(_))) => {}
                 Ok(Some(Frame::Close(code))) => {
@@ -264,8 +262,8 @@ impl Link {
                 self.stage = Some(Stage::Connecting(c, request, accept));
                 Vec::new()
             }
-            (_, Connect::Done(sock, watch)) => {
-                cx.write(watch, &request);
+            (_, Connect::Done(mut sock, watch)) => {
+                sock.send(cx, watch, &request);
                 self.stage = Some(Stage::Upgrading {
                     sock,
                     watch,

@@ -8,6 +8,7 @@ use gh0st_app::{Cx, Timer, Watch};
 
 use super::http::{HttpError, Reader, Response};
 use super::sock::{Addr, ReadEnd, Sock};
+use super::tls::TlsFailure;
 
 /// How long a connect may take.
 pub const CONNECT_MS: u64 = 10_000;
@@ -24,9 +25,11 @@ pub const SLOWEST_SEND_BYTES_PER_S: u64 = 16 * 1024;
 /// The most a response body may be.
 pub const MAX_BODY: usize = 2 * 1024 * 1024;
 
-/// The most a request may be: what the SDK queues for one socket. It drops
-/// the rest without a word.
-pub const SEND_MAX: usize = 1024 * 1024;
+/// The most a request may be: what the SDK queues for one socket, 1 MiB,
+/// less room for TLS. It drops the rest without a word, and sealed in TLS
+/// a request grows by up to 29 bytes a 16 KiB record, with the handshake's
+/// last flight ahead of it.
+pub const SEND_MAX: usize = 1024 * 1024 - 4096;
 
 /// Why a request got no answer.
 #[derive(Debug)]
@@ -39,6 +42,8 @@ pub enum NetError {
     Http(HttpError),
     /// A request past [`SEND_MAX`], not sent.
     TooLarge,
+    /// The secure connection failed.
+    Tls(TlsFailure),
 }
 
 /// The first wait before checking a connect again. It doubles to 250 ms.
@@ -187,13 +192,14 @@ impl Fetch {
             return None;
         };
         let mut bytes = Vec::new();
-        let end = sock.read_into(&mut bytes, 64 * 1024);
+        let end = sock.read_into(cx, watch, &mut bytes, 64 * 1024);
         let answer = match (reader.push(&bytes), end) {
             (Err(e), _) => Some(Err(NetError::Http(e))),
             (Ok(Some(response)), _) => Some(Ok(response)),
             (Ok(None), ReadEnd::Open) => None,
             (Ok(None), ReadEnd::Eof) => Some(reader.eof().map_err(NetError::Http)),
             (Ok(None), ReadEnd::Failed(e)) => Some(Err(NetError::Io(e))),
+            (Ok(None), ReadEnd::Tls(failure)) => Some(Err(NetError::Tls(failure))),
         };
         if answer.is_some() {
             cx.unwatch(watch);
@@ -251,8 +257,8 @@ impl Fetch {
                 self.stage = Some(Stage::Connecting(c, request));
                 None
             }
-            (_, Connect::Done(sock, watch)) => {
-                cx.write(watch, &request);
+            (_, Connect::Done(mut sock, watch)) => {
+                sock.send(cx, watch, &request);
                 let sending = u64::try_from(request.len()).unwrap_or(u64::MAX);
                 self.stage = Some(Stage::Waiting {
                     sock,

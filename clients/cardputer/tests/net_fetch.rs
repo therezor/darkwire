@@ -13,7 +13,7 @@ use darkwire_cardputer::net::sock::Addr;
 use gh0st_app::prelude::*;
 use gh0st_app::testing::Driver;
 
-type Outcome = Result<(u16, Vec<u8>), String>;
+pub(crate) type Outcome = Result<(u16, Vec<u8>), String>;
 type Answer = Rc<RefCell<Option<Outcome>>>;
 
 struct Probe {
@@ -71,7 +71,7 @@ impl Page for Probe {
 }
 
 /// Runs a probe against `addr` until it has an answer.
-fn probe(addr: Addr) -> (Outcome, Driver, Rc<RefCell<u32>>) {
+pub(crate) fn probe(addr: Addr) -> (Outcome, Driver, Rc<RefCell<u32>>) {
     probe_with(addr, None)
 }
 
@@ -89,7 +89,7 @@ fn started(addr: Addr, body: Option<Vec<u8>>) -> (Driver, Answer, Rc<RefCell<u32
     (d, answer, wakes)
 }
 
-fn probe_with(addr: Addr, body: Option<Vec<u8>>) -> (Outcome, Driver, Rc<RefCell<u32>>) {
+pub(crate) fn probe_with(addr: Addr, body: Option<Vec<u8>>) -> (Outcome, Driver, Rc<RefCell<u32>>) {
     let (mut d, answer, wakes) = started(addr, body);
     for _ in 0..200 {
         if answer.borrow().is_some() {

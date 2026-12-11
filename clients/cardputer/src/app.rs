@@ -10,7 +10,9 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::Read;
+use std::net::SocketAddr;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use darkwire_i18n::{
@@ -29,6 +31,7 @@ use crate::net::fetch::NetError;
 use crate::net::http::{self, Response};
 use crate::net::link::Link;
 use crate::net::sock::{Addr, Target};
+use crate::net::tls::{self, Roots, Tls, TlsFailure};
 use crate::store::Store;
 
 /// The app's state, shared.
@@ -318,6 +321,11 @@ pub struct App {
     pub server: Option<Target>,
     /// Its address, once looked up.
     pub addr: Option<Addr>,
+    /// The certificates an `https` server's must end in.
+    pub roots: Roots,
+    /// The TLS settings for [`App::roots`], made at the first `https`
+    /// server and kept, since reading the device's list takes a while.
+    tls: Option<Arc<rustls::ClientConfig>>,
     /// The sign-in token.
     pub token: Option<String>,
     /// The server lets this app in with no token: it is on this device, and
@@ -389,6 +397,8 @@ impl App {
             vault,
             server: None,
             addr: None,
+            roots: Roots::System,
+            tls: None,
             token: None,
             trusted: false,
             conn: Conn::new(),
@@ -438,6 +448,23 @@ impl App {
     /// A token count as the web and the CLI show it: 950, 1.23k, 41.2k.
     pub fn tokens(&self, n: u64) -> String {
         format_token_count(n, self.t.locale().as_str())
+    }
+
+    /// Where to connect to the server once its host is `ip`: through TLS
+    /// when it was named with `https`.
+    pub fn tcp_addr(&mut self, ip: SocketAddr) -> Addr {
+        let Some(Target::Tcp {
+            tls: Some(name), ..
+        }) = &self.server
+        else {
+            return Addr::Tcp(ip);
+        };
+        let name = name.clone();
+        let config = self
+            .tls
+            .get_or_insert_with(|| tls::config(&self.roots))
+            .clone();
+        Addr::Tls(ip, Tls { name, config })
     }
 
     /// Milliseconds since the app started.
@@ -737,6 +764,10 @@ impl App {
             NetError::Io(_) => self.tr(k::error::UNREACHABLE),
             NetError::Http(_) => self.tr(k::error::UNREADABLE),
             NetError::TooLarge => self.tr(k::error::TOO_LARGE),
+            NetError::Tls(TlsFailure::Untrusted) => self.tr(k::error::UNTRUSTED),
+            NetError::Tls(TlsFailure::WrongName) => self.tr(k::error::WRONG_NAME),
+            NetError::Tls(TlsFailure::Expired) => self.tr(k::error::EXPIRED),
+            NetError::Tls(TlsFailure::Other) => self.tr(k::error::INSECURE),
         }
     }
 

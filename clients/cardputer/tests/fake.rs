@@ -47,6 +47,8 @@ struct Shared {
     heads: Vec<String>,
     /// Request lines that were not this fake's: another socket's bytes.
     foreign: Vec<String>,
+    /// `Host` headers besides its own that are this fake's: a front's.
+    hosts: Vec<String>,
 }
 
 /// The server.
@@ -78,6 +80,11 @@ impl Fake {
             }
         });
         Self { port, shared }
+    }
+
+    /// Takes requests whose `Host` is `host`, as a front before it names.
+    pub fn reached_as(&self, host: String) {
+        self.shared.lock().unwrap().hosts.push(host);
     }
 
     /// Sends a text frame on the open socket.
@@ -216,7 +223,8 @@ fn serve(mut stream: TcpStream, port: u16, route: &Route, shared: &Mutex<Shared>
     let mut words = head.split_whitespace();
     let (method, path) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
     let host = header(&head, "host").unwrap_or_default();
-    if host != format!("127.0.0.1:{port}") || !head.starts_with(|c: char| c.is_ascii_uppercase()) {
+    let ours = host == format!("127.0.0.1:{port}") || shared.lock().unwrap().hosts.contains(&host);
+    if !ours || !head.starts_with(|c: char| c.is_ascii_uppercase()) {
         let line = head.lines().next().unwrap_or("").to_owned();
         shared.lock().unwrap().foreign.push(line);
     }

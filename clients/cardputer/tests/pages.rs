@@ -24,14 +24,35 @@ fn closed_port() -> u16 {
 }
 
 #[test]
-fn https_is_refused_with_the_reason_under_the_field() {
+fn an_address_it_cannot_dial_is_refused_with_the_reason_under_the_field() {
     let (mut d, app) = first_run(320, 170);
     assert_eq!(d.depth(), 2);
     assert_eq!(d.lint(), Vec::<String>::new());
-    d.keys("down\nenter\ntype https://example.com\nenter");
+    d.keys("down\nenter\ntype ws://example.com\nenter");
     let (_, error) = d.dialog().expect("the dialog opens again");
     assert_eq!(error, Some(app.borrow().tr("connect.badAddress").as_str()));
     assert!(app.borrow().server.is_none());
+}
+
+#[test]
+fn an_https_address_is_taken() {
+    use darkwire_cardputer::net::sock::Target;
+
+    let (mut d, app) = first_run(320, 170);
+    d.keys("down\nenter\ntype https://ai.example.com\nenter");
+    assert!(d.dialog().is_none());
+    let server = app.borrow().server.clone();
+    assert!(
+        matches!(
+            &server,
+            Some(Target::Tcp {
+                port: 443,
+                tls: Some(_),
+                ..
+            })
+        ),
+        "{server:?}"
+    );
 }
 
 #[test]

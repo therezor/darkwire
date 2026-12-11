@@ -416,7 +416,9 @@ impl Sessions {
     fn resolve(&mut self, cx: &mut Cx, server: &Target) {
         let addr = match server {
             Target::Unix(path) => Some(Addr::Unix(path.clone())),
-            Target::Tcp { .. } => server.literal().map(Addr::Tcp),
+            Target::Tcp { .. } => server
+                .literal()
+                .map(|ip| self.app.borrow_mut().tcp_addr(ip)),
         };
         if let Some(addr) = addr {
             self.got_addr(cx, addr);
@@ -1454,8 +1456,9 @@ impl Page for Sessions {
             }
             JobEvent::Done(_) => {
                 self.lookup = None;
-                if let Some(addr) = self.found.take() {
-                    self.got_addr(cx, Addr::Tcp(addr));
+                if let Some(ip) = self.found.take() {
+                    let addr = self.app.borrow_mut().tcp_addr(ip);
+                    self.got_addr(cx, addr);
                 } else {
                     self.app.borrow_mut().status = Status::LookupFailed;
                     cx.redraw();

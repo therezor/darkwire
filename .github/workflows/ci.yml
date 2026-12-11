@@ -171,7 +171,8 @@ jobs:
       - name: Test
         run: cargo test --locked
 
-      # Static, linked by rust-lld: no cross compiler on the runner.
+      # Static, linked by rust-lld. ring's C and assembly go through the
+      # runner's clang (.cargo/config.toml).
       - name: Build for the device
         run: cargo build --release --locked --target aarch64-unknown-linux-musl
 
@@ -181,7 +182,7 @@ jobs:
         run: |
           size=$(stat -c %s target/aarch64-unknown-linux-musl/release/darkwire)
           echo "The device app is $size bytes."
-          test "$size" -le 3500000
+          test "$size" -le 4300000
 
       # The layout only: the app's own binary stands in for the server, which
       # the release builds on an arm64 runner. Both are AArch64 Linux files,

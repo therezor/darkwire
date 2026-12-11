@@ -3,12 +3,22 @@ use std::net::{SocketAddr, TcpListener};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use darkwire_cardputer::net::sock::{Addr, DEFAULT_PORT, Sock, Target};
+use darkwire_cardputer::net::sock::{Addr, DEFAULT_PORT, HTTPS_PORT, Sock, Target};
+use rustls_pki_types::ServerName;
 
 fn tcp(host: &str, port: u16) -> Target {
     Target::Tcp {
         host: host.into(),
         port,
+        tls: None,
+    }
+}
+
+fn https(host: &str, port: u16) -> Target {
+    Target::Tcp {
+        host: host.into(),
+        port,
+        tls: Some(ServerName::try_from(host.to_owned()).unwrap()),
     }
 }
 
@@ -28,6 +38,18 @@ fn an_address_is_a_url_a_host_and_port_or_a_path() {
         Some(tcp("::1", DEFAULT_PORT))
     );
     assert_eq!(
+        Target::parse("https://ai.example.com"),
+        Some(https("ai.example.com", HTTPS_PORT))
+    );
+    assert_eq!(
+        Target::parse("https://10.0.0.2:8443/"),
+        Some(https("10.0.0.2", 8443))
+    );
+    assert_eq!(
+        Target::parse("https://[::1]"),
+        Some(https("::1", HTTPS_PORT))
+    );
+    assert_eq!(
         Target::parse("/run/darkwire/darkwire.sock"),
         Some(Target::Unix(PathBuf::from("/run/darkwire/darkwire.sock")))
     );
@@ -36,8 +58,10 @@ fn an_address_is_a_url_a_host_and_port_or_a_path() {
 #[test]
 fn what_the_app_cannot_dial_is_refused() {
     for text in [
-        "https://example.com",
         "ws://example.com",
+        "https://",
+        "https://bad name",
+        "https://http://x",
         "example.com/path",
         "",
         "http://",
@@ -77,6 +101,18 @@ fn it_reads_back_as_typed_and_names_its_host() {
     assert_eq!(v6.host_header(), "[::1]:9");
     assert_eq!(v6.to_string(), "http://[::1]:9");
     assert_eq!(Target::parse("pi:1").unwrap().to_string(), "http://pi:1");
+    let secure = Target::parse("https://ai.example.com").unwrap();
+    assert_eq!(secure.host_header(), "ai.example.com");
+    assert_eq!(secure.to_string(), "https://ai.example.com");
+    assert_eq!(Target::parse(&secure.to_string()), Some(secure));
+    let other = Target::parse("https://[::1]:8443").unwrap();
+    assert_eq!(other.host_header(), "[::1]:8443");
+    assert_eq!(other.to_string(), "https://[::1]:8443");
+    assert_eq!(Target::parse(&other.to_string()), Some(other));
+    // Only https leaves its port out.
+    let plain = Target::parse("http://pi:443").unwrap();
+    assert_eq!(plain.host_header(), "pi:443");
+    assert_eq!(Target::parse(&plain.to_string()), Some(plain));
     let unix = Target::parse("/tmp/x.sock").unwrap();
     assert_eq!(unix.host_header(), "localhost");
     assert_eq!(unix.to_string(), "/tmp/x.sock");

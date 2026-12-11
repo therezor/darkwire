@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use darkwire_cardputer::app::{App, Memory, Shared, Status, Vault};
 use darkwire_cardputer::net::sock::{Addr, Target};
+use darkwire_cardputer::net::tls::Roots;
 use darkwire_cardputer::pages::approval::ARM_MS;
 use darkwire_cardputer::pages::context::Context;
 use darkwire_cardputer::pages::run::Run;
@@ -46,7 +47,7 @@ fn stored() -> serde_json::Value {
 }
 
 /// A server with one chat, `s1`, whose calls and turns refuse the token.
-fn server() -> Fake {
+pub(crate) fn server() -> Fake {
     scripted(401, 200)
 }
 
@@ -122,10 +123,16 @@ pub(crate) fn signed_in(fake: &Fake) -> (Driver, Shared) {
 /// As [`signed_in`], on a screen `h` tall.
 pub(crate) fn signed_in_at(fake: &Fake, h: i32) -> (Driver, Shared) {
     let address = format!("http://127.0.0.1:{}", fake.port);
+    signed_in_to(fake, &address, Roots::System, h)
+}
+
+/// As [`signed_in`], to `fake` at `address`, trusting `roots`.
+pub(crate) fn signed_in_to(fake: &Fake, address: &str, roots: Roots, h: i32) -> (Driver, Shared) {
     let mut vault = Memory::default();
-    vault.store(&address, "token");
+    vault.store(address, "token");
     let app = App::new(Box::new(vault)).shared();
-    app.borrow_mut().server = Target::parse(&address);
+    app.borrow_mut().server = Target::parse(address);
+    app.borrow_mut().roots = roots;
     fake.send(
         &json!({
             "type": "connected", "protocolVersion": 2, "sessionKey": "main",
@@ -210,7 +217,7 @@ fn a_refusal_three_pages_up_closes_each_and_opens_login() {
 }
 
 /// Opens `s1` and waits for its stored turn.
-fn opened(d: &mut Driver, app: &Shared) {
+pub(crate) fn opened(d: &mut Driver, app: &Shared) {
     d.keys("down\nenter");
     assert_eq!(d.depth(), 2);
     wait(d, app, "the stored turn", |a| {
