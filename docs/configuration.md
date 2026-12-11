@@ -421,7 +421,7 @@ again on the next connection. It stops once it has been quiet for this many minu
 Each socket opened or closed, turn ended and job started or ended starts the count again.
 The server stops within twice the time once it is quiet. A REST request alone does not
 count, since a client that stays connected keeps a socket open. Stopping is the same as
-`SIGTERM`: running requests finish first, and the process exits with `0`.
+`SIGTERM`, and the process exits with `0`.
 
 Only for a server started with its sockets handed over (`LISTEN_FDS`): set on any other,
 it refuses to start, since nothing would start it again. Read at startup.

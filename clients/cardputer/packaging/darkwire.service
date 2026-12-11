@@ -10,6 +10,9 @@ Type=exec
 ExecStart=/usr/lib/darkwire/darkwire serve --seed-config /usr/lib/darkwire/device.yaml
 DynamicUser=yes
 StateDirectory=darkwire
+# A dynamic user may have no passwd entry, so no home of its own. The
+# server and the commands its agents run both want one.
+Environment=HOME=/var/lib/darkwire
 Environment=DARKWIRE_HOME=/var/lib/darkwire
 Environment=DARKWIRE_WORKSPACES=/var/lib/darkwire/workspaces
 Environment=DARKWIRE_MAX_BLOCKING_THREADS=16

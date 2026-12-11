@@ -8,6 +8,7 @@ Description=DarkWire server socket
 ListenStream=/run/darkwire/darkwire.sock
 SocketMode=0666
 DirectoryMode=0755
+RemoveOnStop=yes
 
 [Install]
 WantedBy=sockets.target
