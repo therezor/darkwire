@@ -44,6 +44,7 @@ pub mod keychain;
 pub mod nonce;
 pub mod policy_store;
 pub mod random;
+pub mod tls;
 pub mod vault;
 
 #[cfg(feature = "testkit")]

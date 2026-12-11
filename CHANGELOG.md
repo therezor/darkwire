@@ -55,6 +55,8 @@ a test holds equal; what you install is one binary, `darkwire`.
 
 - The sandbox service no longer wakes every five seconds while no container is running.
 - `darkwire update` refuses a binary a Debian package installed, and names the package.
+- On a CPU without AES instructions, outgoing TLS offers ChaCha20-Poly1305 before AES-GCM,
+  which runs several times slower there in software.
 
 ### Fixed
 

@@ -17,6 +17,8 @@ use darkwire::threads::max_blocking_threads;
 use darkwire::{Streams, run};
 
 fn main() -> ExitCode {
+    // Before any HTTP client is built: each one takes the process's provider.
+    darkwire_security::tls::install();
     let env = Env::from_process();
     let mut builder = tokio::runtime::Builder::new_multi_thread();
     builder.enable_all();

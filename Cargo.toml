@@ -76,6 +76,9 @@ parking_lot = "=0.12.5"
 # source, and one missing encoding is a smaller cost than a C toolchain. `form`
 # because an OAuth token endpoint takes a form body.
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "stream", "json", "form", "http2", "gzip", "deflate", "brotli"] }
+# The provider reqwest already builds on, named so the suites can be ordered for
+# the CPU. The features are the ones reqwest turns on, so nothing else changes.
+rustls = { version = "=0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 hickory-resolver = "=0.26.4"
 axum = { version = "=0.8.9", features = ["ws", "macros"] }
 axum-extra = { version = "=0.12.6", features = ["cookie"] }

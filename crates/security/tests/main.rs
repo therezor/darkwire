@@ -27,4 +27,5 @@ mod keychain;
 mod nonce;
 mod policy_store;
 mod random;
+mod tls;
 mod vault;
