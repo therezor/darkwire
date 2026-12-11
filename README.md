@@ -142,6 +142,9 @@ codebase surgery, research sweeps, scheduled chores.
 
 More in [Web UI](docs/web-ui.md). Generated from the real app, not staged.
 
+On the go there is a native app for the M5Stack CardputerZero: see
+[CardputerZero](docs/cardputer.md).
+
 ## Loadout
 
 |                                                        |                                                                                                                                                                       |

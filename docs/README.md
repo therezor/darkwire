@@ -22,6 +22,7 @@ and everything else on this page is reference you can reach for afterwards.
 | [Sandbox service](sandbox-service.md) | Isolated container service, Compose deployment, lifecycle management.                  |
 | [Extensions](extensions.md)           | Third-party code an operator installs and approves, and the five things it may add.    |
 | [Web UI](web-ui.md)                   | The screens, and what each one lets you do.                                            |
+| [CardputerZero](cardputer.md)         | The native app for the M5Stack CardputerZero: install, servers, keys, limits.          |
 
 ## Understanding it
 

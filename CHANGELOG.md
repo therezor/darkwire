@@ -10,6 +10,10 @@ a test holds equal; what you install is one binary, `darkwire`.
 
 ### Added
 
+- **A CardputerZero app.** `clients/cardputer/` is a native app for the M5Stack
+  CardputerZero on Gh0st OS: chats, approvals, files, automation jobs, notifications,
+  the account and the settings, against a DarkWire server on another computer.
+  `build-deb.sh` packages it. See [CardputerZero](docs/cardputer.md).
 - **A socket can ask for a smaller stream.** Query parameters on `/ws` set a view:
   `clipChars` clips long strings and lists what it cut in `clipped`, `coalesceMs` merges
   deltas into one frame per window, `reasoning=false` and `subagents=summary` leave out
@@ -43,7 +47,8 @@ a test holds equal; what you install is one binary, `darkwire`.
   Schema of one subtree of the settings, a new automation job or an environment, at a JSON
   Pointer. Each node says which `web.json` key labels it, where its choices come from, the
   unit its label uses, how a patch writes it and which credential it stands for, so a
-  client can build its forms from the schema. See [API](docs/api.md#settings).
+  client can build its forms from the schema. A job's schedule and task are unions a form
+  can switch between, and its run time is marked as a time. See [API](docs/api.md#settings).
 - **`DARKWIRE_MAX_BLOCKING_THREADS`** caps the threads that run file and database work.
 
 ### Changed
