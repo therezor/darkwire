@@ -427,6 +427,33 @@ export const ListenConfigSchema = z.object({
   unix: z.string().default(''),
 });
 
+/**
+ * The one client trusted without a password: a process on the Unix socket, run
+ * by `uid`, in the cgroup named `cgroup` right under the first of `under` in
+ * its cgroup path.
+ *
+ * Only that position counts. A process can make cgroups under its own, so a
+ * name further down could be anyone's.
+ */
+export const LocalTrustConfigSchema = z.object({
+  /** The user the client runs as. */
+  uid: z.number().int().nonnegative().max(4_294_967_295),
+  /** The client's own cgroup, such as `app-darkwire`. */
+  cgroup: z
+    .string()
+    .min(1)
+    .regex(/^[^/]+$/),
+  /** The cgroups of the launcher that makes it, such as `gh0st.service`. */
+  under: z
+    .array(
+      z
+        .string()
+        .min(1)
+        .regex(/^[^/]+$/),
+    )
+    .min(1),
+});
+
 export const ServerConfigSchema = z.object({
   host: z.string().min(1).default('127.0.0.1'),
   /**
@@ -437,6 +464,8 @@ export const ServerConfigSchema = z.object({
   port: z.number().int().min(1).max(65_535).default(3000),
   /** Whether to listen on `host` and `port`, and on which Unix socket. */
   listen: ListenConfigSchema.prefault({}),
+  /** The client on the Unix socket that needs no password. Off when absent. */
+  localTrust: LocalTrustConfigSchema.optional(),
   /**
    * Host names the server answers to, beyond the ones it always does.
    *

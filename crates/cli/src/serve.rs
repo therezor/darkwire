@@ -58,7 +58,7 @@ use darkwire_security::CredentialVault;
 use darkwire_security::jail::JailCheck;
 use darkwire_security::random::{OsRandom, RandomSource};
 use darkwire_server::hub::{ConnectOptions, Frame, HubBounds, HubClient, HubEvent, OutboundStream};
-use darkwire_server::listen::{Listeners, UnixSocket};
+use darkwire_server::listen::{Listeners, LocalTrust, UnixSocket};
 use darkwire_server::runtime::DirectChatInput;
 use darkwire_server::scheduler::SchedulerPort;
 use darkwire_server::scheduler::{
@@ -1039,8 +1039,12 @@ pub async fn start(options: ServeOptions) -> Result<Arc<RunningServer>> {
 
     // After the server is built, which is where `--password` is applied:
     // minting a code for an install that was just given a password would print
-    // a credential nobody needs.
-    let setup_code = if config.server.auth.enabled && !built.auth.has_password()? {
+    // a credential nobody needs. The trusted local client needs none either, and
+    // sets the password itself.
+    let setup_code = if config.server.auth.enabled
+        && config.server.local_trust.is_none()
+        && !built.auth.has_password()?
+    {
         Some(built.auth.issue_setup_code()?)
     } else {
         None
@@ -1432,10 +1436,21 @@ async fn bind_listeners(
     } else {
         None
     };
+    let trust = config.server.local_trust.clone();
+    if trust.is_some() && listen.unix.is_empty() {
+        return Err(WireError::new(
+            ErrorKind::Config,
+            "server.localTrust trusts a client on the Unix socket, and server.listen names none.",
+        ));
+    }
     let unix = if listen.unix.is_empty() {
         None
     } else {
-        Some(UnixSocket::bind(Path::new(&listen.unix)).await?)
+        let socket = UnixSocket::bind(Path::new(&listen.unix)).await?;
+        Some(match trust {
+            Some(trust) => socket.trusting(LocalTrust::new(trust, PathBuf::from("/proc"))),
+            None => socket,
+        })
     };
     Ok(Listeners { tcp, unix })
 }

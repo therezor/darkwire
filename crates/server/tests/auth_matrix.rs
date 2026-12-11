@@ -16,8 +16,13 @@
     reason = "a fixture that cannot load is a failing test either way"
 )]
 
+use std::net::SocketAddr;
+
 use axum::body::Body;
+use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
+use darkwire_protocol::config::{Config, LocalTrustConfig};
+use darkwire_server::listen::UnixPeer;
 use darkwire_server::manifest::{ROUTE_MANIFEST, Route, RouteAuth, RouteMethod};
 use darkwire_server::testkit::{TestServer, TestServerOptions, start_test_server};
 use tower::ServiceExt as _;
@@ -75,6 +80,109 @@ async fn status_of(test: &TestServer, route: &Route, token: Option<&str>) -> Sta
         .await
         .expect("the router answered")
         .status()
+}
+
+/// How a request with no credential arrived.
+#[derive(Clone, Copy)]
+enum Peer {
+    /// Over TCP.
+    Tcp,
+    /// On the Unix socket, trusted by `server.localTrust` or not.
+    Unix { trusted: bool },
+}
+
+async fn status_from(test: &TestServer, route: &Route, peer: Peer) -> StatusCode {
+    let mut request = Request::builder()
+        .method(method_of(route.method))
+        .uri(concrete_path(route))
+        .header("content-type", "application/json")
+        .body(Body::from("{}"))
+        .expect("a well-formed request");
+    match peer {
+        Peer::Tcp => {
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 40_000))));
+        }
+        Peer::Unix { trusted } => {
+            request.extensions_mut().insert(ConnectInfo(UnixPeer {
+                uid: Some(1000),
+                trusted,
+            }));
+        }
+    }
+    test.router
+        .clone()
+        .oneshot(request)
+        .await
+        .expect("the router answered")
+        .status()
+}
+
+fn trusting() -> TestServer {
+    let mut config = Config::default();
+    "/run/darkwire/darkwire.sock".clone_into(&mut config.server.listen.unix);
+    config.server.local_trust = Some(LocalTrustConfig {
+        uid: 1000,
+        cgroup: "app-darkwire".to_owned(),
+        under: vec!["gh0st.service".to_owned()],
+    });
+    start_test_server(TestServerOptions {
+        config: Some(config),
+        ..TestServerOptions::default()
+    })
+    .expect("a test server")
+}
+
+#[tokio::test]
+async fn the_trusted_local_client_opens_every_required_route_with_no_credential() {
+    let test = trusting();
+    for route in ROUTE_MANIFEST {
+        if route.auth != RouteAuth::Required {
+            continue;
+        }
+        let status = status_from(&test, route, Peer::Unix { trusted: true }).await;
+        assert_ne!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "{} {} refused the trusted local client",
+            route.method.as_str(),
+            route.path
+        );
+    }
+}
+
+#[tokio::test]
+async fn any_other_peer_with_no_credential_is_refused_with_local_trust_on() {
+    let test = trusting();
+    for route in ROUTE_MANIFEST {
+        if route.auth != RouteAuth::Required {
+            continue;
+        }
+        for peer in [Peer::Unix { trusted: false }, Peer::Tcp] {
+            let status = status_from(&test, route, peer).await;
+            assert_eq!(
+                status,
+                StatusCode::UNAUTHORIZED,
+                "{} {} answered {status} to a peer local trust does not name",
+                route.method.as_str(),
+                route.path
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_trusted_local_client_does_not_widen_the_signed_route() {
+    let test = trusting();
+    let media = ROUTE_MANIFEST
+        .iter()
+        .find(|route| route.auth == RouteAuth::Signed)
+        .expect("one signed route");
+    assert_eq!(
+        status_from(&test, media, Peer::Unix { trusted: true }).await,
+        StatusCode::UNAUTHORIZED
+    );
 }
 
 #[tokio::test]

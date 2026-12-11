@@ -54,6 +54,11 @@ a test holds equal; what you install is one binary, `darkwire`.
   with `server.listen.tcp: false`, instead of it. A peer there is counted by its user for
   the throttle and the rate limits. The ready file's `port` is `null` with TCP off. See
   [Configuration](docs/configuration.md#serverlisten).
+- **A trusted local client.** `server.localTrust` lets one client on the Unix socket in
+  with no password: the process run by a named user, in a named cgroup right under its
+  launcher's. `/api/auth/me` answers it `trusted: true`, and it sets the first password
+  without the setup code. Off by default. See
+  [Configuration](docs/configuration.md#serverlocaltrust).
 
 ### Changed
 

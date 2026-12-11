@@ -1,8 +1,9 @@
 //! The sockets a server answers on: TCP, a Unix socket, or both.
 //!
 //! A Unix socket's peer is a process on this machine, and the kernel says
-//! which user runs it. That is decided once, when the connection is accepted,
-//! and travels with every request on it as [`UnixPeer`].
+//! which user and process it is. Who it is, and whether `server.localTrust`
+//! trusts it, is decided once, when the connection is accepted, and travels
+//! with every request on it as [`UnixPeer`].
 
 use std::io;
 use std::net::SocketAddr;
@@ -12,6 +13,7 @@ use std::time::Duration;
 use axum::extract::connect_info::Connected;
 use axum::serve::{IncomingStream, Listener};
 use darkwire_core::{ErrorKind, Result, WireError};
+use darkwire_protocol::config::LocalTrustConfig;
 use tokio::net::{TcpListener, UnixListener, UnixStream};
 
 /// Who is on the other end of a Unix socket connection.
@@ -19,6 +21,8 @@ use tokio::net::{TcpListener, UnixListener, UnixStream};
 pub struct UnixPeer {
     /// The peer's user, as the kernel reported it at connect.
     pub uid: Option<u32>,
+    /// Whether `server.localTrust` names it: it needs no credential.
+    pub trusted: bool,
 }
 
 impl UnixPeer {
@@ -29,9 +33,59 @@ impl UnixPeer {
     }
 }
 
+/// `server.localTrust`, ready to judge a peer.
+#[derive(Debug, Clone)]
+pub struct LocalTrust {
+    config: LocalTrustConfig,
+    /// Where `<pid>/cgroup` is read: `/proc`, or a test's folder.
+    proc_root: PathBuf,
+}
+
+impl LocalTrust {
+    /// The rule, reading each peer's cgroup under `proc_root`.
+    pub fn new(config: LocalTrustConfig, proc_root: PathBuf) -> LocalTrust {
+        LocalTrust { config, proc_root }
+    }
+
+    /// Whether the process `pid`, run by `uid`, is the trusted client.
+    ///
+    /// The cgroup is read after the connect, so a peer that exits and whose
+    /// pid is reused in between would be judged by the new process. Linux can
+    /// close that gap with a pidfd from the socket, which takes `unsafe` here.
+    pub async fn trusts(&self, uid: Option<u32>, pid: Option<i32>) -> bool {
+        if uid.map(u64::from) != Some(self.config.uid) {
+            return false;
+        }
+        let Some(pid) = pid else {
+            return false;
+        };
+        let file = self.proc_root.join(pid.to_string()).join("cgroup");
+        tokio::fs::read_to_string(file)
+            .await
+            .is_ok_and(|body| self.trusts_cgroup(&body))
+    }
+
+    /// The rule on a `/proc/<pid>/cgroup` body: the unified (`0::`) path has
+    /// `cgroup` right under the first of `under`.
+    pub fn trusts_cgroup(&self, body: &str) -> bool {
+        let Some(path) = body.lines().find_map(|line| line.strip_prefix("0::")) else {
+            return false;
+        };
+        let segments: Vec<&str> = path.split('/').collect();
+        let Some(at) = segments
+            .iter()
+            .position(|segment| self.config.under.iter().any(|unit| unit == segment))
+        else {
+            return false;
+        };
+        segments.get(at + 1) == Some(&self.config.cgroup.as_str())
+    }
+}
+
 /// A Unix listener that names each connection's peer.
 pub struct UnixAcceptor {
     listener: UnixListener,
+    trust: Option<LocalTrust>,
 }
 
 impl Listener for UnixAcceptor {
@@ -42,8 +96,13 @@ impl Listener for UnixAcceptor {
         loop {
             match self.listener.accept().await {
                 Ok((stream, _)) => {
-                    let uid = stream.peer_cred().ok().map(|cred| cred.uid());
-                    return (stream, UnixPeer { uid });
+                    let cred = stream.peer_cred().ok();
+                    let uid = cred.map(|cred| cred.uid());
+                    let trusted = match &self.trust {
+                        Some(trust) => trust.trusts(uid, cred.and_then(|cred| cred.pid())).await,
+                        None => false,
+                    };
+                    return (stream, UnixPeer { uid, trusted });
                 }
                 Err(error) if is_connection_error(&error) => {}
                 // Out of descriptors, most likely: waiting lets some close.
@@ -56,7 +115,10 @@ impl Listener for UnixAcceptor {
     }
 
     fn local_addr(&self) -> io::Result<UnixPeer> {
-        Ok(UnixPeer { uid: None })
+        Ok(UnixPeer {
+            uid: None,
+            trusted: false,
+        })
     }
 }
 
@@ -80,9 +142,28 @@ pub struct UnixSocket {
     listener: UnixListener,
     /// Removed on the way down. Only a path this process bound.
     owned: Option<PathBuf>,
+    trust: Option<LocalTrust>,
 }
 
 impl UnixSocket {
+    /// Trusts the peer `trust` names, with no credential.
+    #[must_use]
+    pub fn trusting(mut self, trust: LocalTrust) -> UnixSocket {
+        self.trust = Some(trust);
+        self
+    }
+
+    /// The acceptor axum serves, and the path to remove when it stops.
+    pub fn into_acceptor(self) -> (UnixAcceptor, Option<PathBuf>) {
+        (
+            UnixAcceptor {
+                listener: self.listener,
+                trust: self.trust,
+            },
+            self.owned,
+        )
+    }
+
     /// Binds `path`.
     ///
     /// A socket file nothing answers on is left from a server that stopped
@@ -112,6 +193,7 @@ impl UnixSocket {
         Ok(UnixSocket {
             listener,
             owned: Some(path.to_path_buf()),
+            trust: None,
         })
     }
 }
@@ -183,14 +265,6 @@ impl Listeners {
     pub(crate) fn into_parts(
         self,
     ) -> (Option<TcpListener>, Option<(UnixAcceptor, Option<PathBuf>)>) {
-        let unix = self.unix.map(|socket| {
-            (
-                UnixAcceptor {
-                    listener: socket.listener,
-                },
-                socket.owned,
-            )
-        });
-        (self.tcp, unix)
+        (self.tcp, self.unix.map(UnixSocket::into_acceptor))
     }
 }

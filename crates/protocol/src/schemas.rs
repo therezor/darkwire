@@ -340,6 +340,10 @@ pub static PROTOCOL_SCHEMAS: &[RegisteredSchema] = &[
         schema: schema_for::<config::ListenConfig>,
     },
     RegisteredSchema {
+        name: "LocalTrustConfig",
+        schema: schema_for::<config::LocalTrustConfig>,
+    },
+    RegisteredSchema {
         name: "ServerConfig",
         schema: schema_for::<config::ServerConfig>,
     },

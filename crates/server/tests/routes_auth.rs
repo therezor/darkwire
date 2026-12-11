@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
+use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode, header};
 use darkwire_core::testkit::ManualClock;
 use darkwire_core::{Clock, Database};
@@ -29,6 +30,7 @@ use darkwire_server::approvals::{HubApprovalGate, HubApprovalGateOptions};
 use darkwire_server::auth::SESSION_COOKIE;
 use darkwire_server::auth_store::AuthStore;
 use darkwire_server::hub::{AgentResolution, HubBounds, SessionHub, SessionHubOptions};
+use darkwire_server::listen::UnixPeer;
 use darkwire_server::runtime::ServerRuntime;
 use darkwire_server::testkit::{
     CountingRandom, FakeHasher, FakeRuntime, FakeRuntimeOptions, NOW, TestServer,
@@ -1009,4 +1011,87 @@ async fn a_claim_and_a_login_share_one_budget() {
         }
     }
     assert!(throttled, "the claim route is throttled like a login");
+}
+
+// The trusted local client
+
+fn on_the_socket(mut request: Request<Body>, trusted: bool) -> Request<Body> {
+    request.extensions_mut().insert(ConnectInfo(UnixPeer {
+        uid: Some(1000),
+        trusted,
+    }));
+    request
+}
+
+#[tokio::test]
+async fn the_trusted_local_client_has_nothing_to_claim() {
+    let server = unclaimed(Config::default());
+
+    let trusted = send(&server.router, on_the_socket(get("/api/setup"), true)).await;
+    assert_eq!(trusted.json(), json!({ "required": false }));
+    let other = send(&server.router, on_the_socket(get("/api/setup"), false)).await;
+    assert_eq!(other.json(), json!({ "required": true }));
+}
+
+#[tokio::test]
+async fn the_trusted_local_client_is_signed_in_with_no_session_and_no_expiry() {
+    let server = claimed();
+
+    let me = send(&server.router, on_the_socket(get("/api/auth/me"), true)).await;
+
+    assert_eq!(me.status, StatusCode::OK);
+    let body = me.json();
+    assert_eq!(body["authenticated"], json!(true));
+    assert_eq!(body["trusted"], json!(true));
+    assert!(body.get("expiresAtMs").is_none(), "{body}");
+    assert!(body["username"].is_string(), "{body}");
+    // A signed-in browser is not told it is trusted.
+    let browser = send(
+        &server.router,
+        with_bearer(get("/api/auth/me"), &server.token),
+    )
+    .await;
+    assert!(browser.json().get("trusted").is_none(), "{}", browser.body);
+}
+
+#[tokio::test]
+async fn the_trusted_local_client_sets_the_first_password_and_then_needs_it() {
+    let server = unclaimed(Config::default());
+
+    let set = send(
+        &server.router,
+        on_the_socket(
+            post(
+                "/api/setup/password",
+                &json!({ "password": "chosen-on-the-device" }),
+            ),
+            true,
+        ),
+    )
+    .await;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+
+    let login = send(
+        &server.router,
+        post(
+            "/api/auth/login",
+            &json!({ "username": "darkwire", "password": "chosen-on-the-device" }),
+        ),
+    )
+    .await;
+    assert_eq!(login.status, StatusCode::OK, "{}", login.body);
+
+    // Changing it now takes the current one, even from the trusted client.
+    let again = send(
+        &server.router,
+        on_the_socket(
+            post(
+                "/api/setup/password",
+                &json!({ "password": "another-long-password" }),
+            ),
+            true,
+        ),
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::BAD_REQUEST, "{}", again.body);
 }

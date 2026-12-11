@@ -25,11 +25,11 @@ should send `credentials: 'same-origin'` and nothing else.
 
 Three auth classes appear in the tables below:
 
-| Class      | Means                                                             |
-| ---------- | ----------------------------------------------------------------- |
-| `public`   | No credential.                                                    |
-| `required` | Cookie or bearer.                                                 |
-| `signed`   | An HMAC-signed, expiring URL rather than a session — for `<img>`. |
+| Class      | Means                                                                               |
+| ---------- | ----------------------------------------------------------------------------------- |
+| `public`   | No credential.                                                                      |
+| `required` | Cookie or bearer, or the [trusted local client](configuration.md#serverlocaltrust). |
+| `signed`   | An HMAC-signed, expiring URL rather than a session — for `<img>`.                   |
 
 Errors are always `{ "error": { "code", "message", "details?" } }` with `code` drawn from
 a fixed list: `unauthorized`, `bad_request`, `not_found`, `rate_limited`,
@@ -50,14 +50,14 @@ Listing endpoints use cursor pagination, never offset.
 
 ### Auth and first-run setup
 
-| Method | Path                  | Auth       | Notes                                                 |
-| ------ | --------------------- | ---------- | ----------------------------------------------------- |
-| POST   | `/api/auth/login`     | `public`   | Rate limited, and throttled in two scopes.            |
-| POST   | `/api/auth/logout`    | `required` |                                                       |
-| GET    | `/api/auth/me`        | `required` |                                                       |
-| GET    | `/api/setup`          | `public`   | Says only whether the install is claimed.             |
-| POST   | `/api/setup/claim`    | `public`   | Takes the one-time console code.                      |
-| POST   | `/api/setup/password` | `required` | The wizard's first password and every later rotation. |
+| Method | Path                  | Auth       | Notes                                                               |
+| ------ | --------------------- | ---------- | ------------------------------------------------------------------- |
+| POST   | `/api/auth/login`     | `public`   | Rate limited, and throttled in two scopes.                          |
+| POST   | `/api/auth/logout`    | `required` |                                                                     |
+| GET    | `/api/auth/me`        | `required` | `trusted: true` for the trusted local client.                       |
+| GET    | `/api/setup`          | `public`   | Whether the install is claimed. Never for the trusted local client. |
+| POST   | `/api/setup/claim`    | `public`   | Takes the one-time console code.                                    |
+| POST   | `/api/setup/password` | `required` | The wizard's first password and every later rotation.               |
 
 Passwords are at least 12 characters. The username defaults to `darkwire`, is lower-cased by
 the schema, and changing either revokes every other session.

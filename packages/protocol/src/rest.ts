@@ -1481,6 +1481,11 @@ export const AuthSessionResponseSchema = z.object({
    * `DEFAULT_USERNAME` and is wrong only on installs that changed it.
    */
   username: z.string().optional(),
+  /**
+   * `true` when the caller came in on the Unix socket as the client
+   * `server.localTrust` names, with no credential and no expiry.
+   */
+  trusted: z.boolean().optional(),
 });
 export type AuthSessionResponse = z.infer<typeof AuthSessionResponseSchema>;
 

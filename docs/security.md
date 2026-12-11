@@ -412,6 +412,25 @@ Workspace media is served through **short-lived HMAC-signed URLs** rather than a
 file endpoint, so an `<img>` tag can render a file without a credential and the URL stops
 working ten minutes later.
 
+### Local trust
+
+[`server.localTrust`](configuration.md#serverlocaltrust) lets one client on the Unix
+socket in with no password. The kernel names the peer's user (`SO_PEERCRED`), and the
+server reads the peer's cgroup from `/proc/<pid>/cgroup` when the connection is accepted.
+The rule is the CardputerZero launcher's own: the cgroup right under the launcher's. A
+process can make cgroups under its own, so a matching name further down counts for
+nothing.
+
+**What it rests on.** The launcher keeps a sandboxed app in its cgroup. A process of the
+same user outside the sandbox could move itself there, but such a process is that user
+already. Off by default, and only ever on the Unix socket: a TCP peer is never trusted.
+
+**The stated limit.** The cgroup is read after the connect, by process id. A peer that
+exits between its connect and that read, and whose id is taken by the trusted client in
+between, would be judged as the client. Closing the gap needs a pidfd from the socket
+(`SO_PEERPIDFD`), which this server cannot take without `unsafe` code. The window is the
+accept, and the id has to wrap around to be reused.
+
 ---
 
 ## Channels

@@ -326,19 +326,20 @@ See [Providers](providers.md) for the registry table and the resolution order.
 
 ## `server`
 
-| Key                       | Type        | Default       | Notes                                                                            |
-| ------------------------- | ----------- | ------------- | -------------------------------------------------------------------------------- |
-| `host`                    | string      | `'127.0.0.1'` | A non-loopback host with `auth.enabled: false` **refuses to start**.             |
-| `port`                    | int 1–65535 | `3000`        | One port for the API, the WebSocket and the UI.                                  |
-| `listen.tcp`              | boolean     | `true`        | Listen on `host` and `port`. See [below](#serverlisten).                         |
-| `listen.unix`             | string      | `''`          | A Unix socket to listen on, by path. Empty is none.                              |
-| `allowedHosts`            | string[]    | `[]`          | Extra `Host` names to answer to. See [below](#serverallowedhosts).               |
-| `trustedProxies`          | string[]    | `[]`          | Proxies whose `X-Forwarded-For` is believed. See [below](#servertrustedproxies). |
-| `auth.enabled`            | boolean     | `true`        |                                                                                  |
-| `auth.sessionTtlMs`       | int > 0     | 30 days       |                                                                                  |
-| `auth.rateLimitPerMinute` | int ≥ 0     | `0`           | `0` is off.                                                                      |
-| `auth.signedUrlTtlMs`     | int > 0     | 10 minutes    | Lifetime of the HMAC-signed URLs that serve workspace media to `<img>`.          |
-| `hub.*`                   | object      |               | What the server keeps in memory per conversation. See [below](#serverhub).       |
+| Key                       | Type        | Default       | Notes                                                                                |
+| ------------------------- | ----------- | ------------- | ------------------------------------------------------------------------------------ |
+| `host`                    | string      | `'127.0.0.1'` | A non-loopback host with `auth.enabled: false` **refuses to start**.                 |
+| `port`                    | int 1–65535 | `3000`        | One port for the API, the WebSocket and the UI.                                      |
+| `listen.tcp`              | boolean     | `true`        | Listen on `host` and `port`. See [below](#serverlisten).                             |
+| `listen.unix`             | string      | `''`          | A Unix socket to listen on, by path. Empty is none.                                  |
+| `localTrust`              | object      | absent        | The one client on the socket that needs no password. See [below](#serverlocaltrust). |
+| `allowedHosts`            | string[]    | `[]`          | Extra `Host` names to answer to. See [below](#serverallowedhosts).                   |
+| `trustedProxies`          | string[]    | `[]`          | Proxies whose `X-Forwarded-For` is believed. See [below](#servertrustedproxies).     |
+| `auth.enabled`            | boolean     | `true`        |                                                                                      |
+| `auth.sessionTtlMs`       | int > 0     | 30 days       |                                                                                      |
+| `auth.rateLimitPerMinute` | int ≥ 0     | `0`           | `0` is off.                                                                          |
+| `auth.signedUrlTtlMs`     | int > 0     | 10 minutes    | Lifetime of the HMAC-signed URLs that serve workspace media to `<img>`.              |
+| `hub.*`                   | object      |               | What the server keeps in memory per conversation. See [below](#serverhub).           |
 
 What a reconnecting tab gets back, and how a reload comes back to a running turn, is in
 [API](api.md#sequencing-and-replay).
@@ -369,6 +370,36 @@ server removes its socket when it stops. Read at startup.
 
 The login throttle and the rate limits count a Unix peer by its user, as `unix:<uid>`.
 `X-Forwarded-For` is never read from one.
+
+### `server.localTrust`
+
+One client on the Unix socket may come in with no password: the process run by `uid`
+whose cgroup is `cgroup`, right under the first of `under` in its cgroup path. Absent, no
+peer is trusted.
+
+```yaml
+server:
+  listen:
+    unix: /run/darkwire/darkwire.sock
+  localTrust:
+    uid: 1000
+    cgroup: app-darkwire
+    under: [gh0st.service, APPLaunch.service]
+```
+
+That is how the [CardputerZero](cardputer.md) launcher names each app: it runs one in
+`app-<name>` right under its own cgroup. Only that position counts. A process can make
+cgroups under its own, so `…/gh0st.service/app-term/gh0st.service/app-darkwire` is
+`app-term`. A cgroup the client makes under its own is still the client.
+
+A trusted peer has no session. Every route that needs one lets it in, `/api/auth/me`
+answers `trusted: true` with no expiry, and its socket is never closed for a lapsed or
+revoked login. It sets the first password without the setup code, and then has to give
+the current one to change it, as anyone does. With `localTrust` set the server prints no
+setup code, since the trusted client needs none and nobody else should spend one.
+
+`localTrust` needs `listen.unix`, or the server refuses to start. Read at startup. See
+[Security](security.md#local-trust) for what it rests on.
 
 ### `server.allowedHosts`
 

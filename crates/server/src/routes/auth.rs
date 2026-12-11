@@ -34,7 +34,7 @@ use darkwire_protocol::rest::{
 };
 
 use crate::auth::{
-    clear_session_cookie, cookie_secure, scheme_and_host, session_cookie, session_of,
+    clear_session_cookie, cookie_secure, is_trusted, scheme_and_host, session_cookie, session_of,
 };
 use crate::auth_store::IssuedToken;
 use crate::client_address::client_of;
@@ -238,6 +238,7 @@ pub async fn me(
 ) -> Result<Json<AuthSessionResponse>, HttpError> {
     let auth_enabled = state.config.server.auth.enabled;
     let session = session_of(&parts.extensions);
+    let trusted = is_trusted(&parts.extensions);
     Ok(Json(AuthSessionResponse {
         // Reaching this handler means the layer let the request through, which
         // is true either because a session checked out or because
@@ -252,17 +253,21 @@ pub async fn me(
         } else {
             None
         },
+        trusted: trusted.then_some(true),
     }))
 }
 
 /// Whether this install still has to be claimed.
 pub async fn setup_status(
     State(state): State<AppState>,
+    parts: Parts,
 ) -> Result<Json<SetupStatusResponse>, HttpError> {
     // With authentication off there is nothing to claim: the server is
     // reachable without a credential by design, and offering a setup screen
-    // would be asking for a password that would never be checked.
+    // would be asking for a password that would never be checked. A trusted
+    // peer is in already.
     let required = state.config.server.auth.enabled
+        && !is_trusted(&parts.extensions)
         && !on_store(&state, |deps| deps.auth.has_password()).await?;
     Ok(Json(SetupStatusResponse { required }))
 }

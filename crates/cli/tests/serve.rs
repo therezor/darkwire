@@ -780,3 +780,88 @@ async fn tcp_off_with_no_unix_socket_is_refused() {
     assert_eq!(error.kind, ErrorKind::Config);
     assert!(error.message.contains("server.listen"), "{}", error.message);
 }
+
+const TRUST: &str =
+    "  localTrust:\n    uid: 1000\n    cgroup: app-darkwire\n    under: [gh0st.service]\n";
+
+#[tokio::test]
+async fn local_trust_with_no_unix_socket_is_refused() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("config.yaml"), format!("server:\n{TRUST}")).unwrap();
+
+    let error = start(options(home.path(), ServeArgs::default()))
+        .await
+        .err()
+        .unwrap();
+
+    assert_eq!(error.kind, ErrorKind::Config);
+    assert!(
+        error.message.contains("server.localTrust"),
+        "{}",
+        error.message
+    );
+}
+
+#[tokio::test]
+async fn local_trust_mints_no_setup_code_for_anyone_else_to_spend() {
+    let home = tempfile::tempdir().unwrap();
+    let socket = home.path().join("d.sock");
+    std::fs::write(
+        home.path().join("config.yaml"),
+        format!(
+            "server:\n  listen:\n    tcp: false\n    unix: \"{}\"\n{TRUST}",
+            socket.display()
+        ),
+    )
+    .unwrap();
+
+    let running = start(options(home.path(), ServeArgs::default()))
+        .await
+        .unwrap();
+
+    assert_eq!(running.setup_code, None);
+    // Not the client it trusts: this process is in no such cgroup.
+    let (status, _) = over_unix(&socket, "/api/auth/me").await;
+    assert_eq!(status, 401);
+    let (_, setup) = over_unix(&socket, "/api/setup").await;
+    assert!(setup.contains("\"required\":true"), "{setup}");
+    running.close().await;
+}
+
+/// Trusts this test's own cgroup, so the real `/proc` read is what is tested.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_client_local_trust_names_is_signed_in_over_the_socket() {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let body = std::fs::read_to_string("/proc/self/cgroup").unwrap();
+    let path = body
+        .lines()
+        .find_map(|line| line.strip_prefix("0::"))
+        .unwrap();
+    let names: Vec<&str> = path.split('/').filter(|name| !name.is_empty()).collect();
+    // A container with its own cgroup namespace sees "/" alone: nothing to name.
+    let [.., under, cgroup] = names.as_slice() else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let uid = std::fs::metadata(home.path()).unwrap().uid();
+    let socket = home.path().join("d.sock");
+    std::fs::write(
+        home.path().join("config.yaml"),
+        format!(
+            "server:\n  listen:\n    tcp: false\n    unix: \"{}\"\n  localTrust:\n    uid: {uid}\n    cgroup: \"{cgroup}\"\n    under: [\"{under}\"]\n",
+            socket.display()
+        ),
+    )
+    .unwrap();
+
+    let running = start(options(home.path(), ServeArgs::default()))
+        .await
+        .unwrap();
+
+    let (status, me) = over_unix(&socket, "/api/auth/me").await;
+    assert_eq!(status, 200, "{me}");
+    assert!(me.contains("\"trusted\":true"), "{me}");
+    running.close().await;
+}

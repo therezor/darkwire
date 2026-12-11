@@ -511,6 +511,26 @@ impl Default for ListenConfig {
     }
 }
 
+/// The one client trusted without a password: a process on the Unix socket,
+/// run by `uid`, in the cgroup named `cgroup` right under the first of `under`
+/// in its cgroup path.
+///
+/// Only that position counts. A process can make cgroups under its own, so a
+/// name further down could be anyone's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalTrustConfig {
+    /// The user the client runs as.
+    #[garde(range(max = u64::from(u32::MAX)))]
+    pub uid: u64,
+    /// The client's own cgroup, such as `app-darkwire`.
+    #[garde(length(utf16, min = 1), pattern(r"^[^/]+$"))]
+    pub cgroup: String,
+    /// The cgroups of the launcher that makes it, such as `gh0st.service`.
+    #[garde(length(min = 1), inner(length(utf16, min = 1), pattern(r"^[^/]+$")))]
+    pub under: Vec<String>,
+}
+
 /// The HTTP and WebSocket server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Validate)]
 #[serde(rename_all = "camelCase")]
@@ -531,6 +551,10 @@ pub struct ServerConfig {
     #[schemars(transform = prefault)]
     #[garde(dive)]
     pub listen: ListenConfig,
+    /// The client on the Unix socket that needs no password. Off when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(dive)]
+    pub local_trust: Option<LocalTrustConfig>,
     /// Host names the server answers to, beyond the ones it always does.
     ///
     /// Every request's `Host` is checked, so a page on a name that was pointed
@@ -575,6 +599,7 @@ impl Default for ServerConfig {
             host: default_host(),
             port: default_port(),
             listen: ListenConfig::default(),
+            local_trust: None,
             allowed_hosts: Vec::new(),
             trusted_proxies: Vec::new(),
             auth: AuthConfig::default(),
@@ -1937,6 +1962,10 @@ pub struct ServerConfigPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[garde(dive)]
     pub listen: Option<ListenConfigPatch>,
+    /// See [`ServerConfig::local_trust`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(dive)]
+    pub local_trust: Option<LocalTrustConfig>,
     /// See [`ServerConfig::allowed_hosts`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_hosts: Option<Vec<String>>,

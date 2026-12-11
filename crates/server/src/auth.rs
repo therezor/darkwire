@@ -11,7 +11,7 @@
 //! not attached to a cross-site request, so a form on another origin cannot
 //! spend it, and there is no second secret to mint, store and rotate.
 
-use axum::extract::{FromRequestParts as _, RawPathParams, Request, State};
+use axum::extract::{ConnectInfo, FromRequestParts as _, RawPathParams, Request, State};
 use axum::http::request::Parts;
 use axum::http::{Extensions, HeaderMap, header};
 use axum::middleware::Next;
@@ -22,6 +22,7 @@ use darkwire_protocol::config::{Config, is_loopback_host};
 
 use crate::auth_store::{AuthSession, AuthStore};
 use crate::errors::HttpError;
+use crate::listen::UnixPeer;
 use crate::routes::{AppState, on_store};
 use crate::signing::{MEDIA_SECRET_NAME, MediaClaim, verify_media_token};
 
@@ -169,6 +170,13 @@ pub fn session_of(extensions: &Extensions) -> Option<&AuthSession> {
     extensions.get::<AuthSession>()
 }
 
+/// Whether the request came from the client `server.localTrust` names.
+pub fn is_trusted(extensions: &Extensions) -> bool {
+    extensions
+        .get::<ConnectInfo<UnixPeer>>()
+        .is_some_and(|ConnectInfo(peer)| peer.trusted)
+}
+
 /// The verified media claim for a request, if one was recorded.
 pub fn media_claim_of(extensions: &Extensions) -> Option<&MediaClaim> {
     extensions.get::<MediaClaim>()
@@ -245,7 +253,8 @@ pub async fn require_session(
     mut request: Request,
     next: Next,
 ) -> Result<Response, HttpError> {
-    if !state.config.server.auth.enabled {
+    // A trusted peer carries no session: nothing to expire or revoke.
+    if !state.config.server.auth.enabled || is_trusted(request.extensions()) {
         return Ok(next.run(request).await);
     }
     let headers = request.headers().clone();

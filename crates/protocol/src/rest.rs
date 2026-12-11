@@ -1975,6 +1975,10 @@ pub struct AuthSessionResponse {
     /// be handing out half of the credential to anyone who asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
+    /// `true` when the caller came in on the Unix socket as the client
+    /// `server.localTrust` names, with no credential and no expiry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trusted: Option<bool>,
 }
 
 // First-run setup

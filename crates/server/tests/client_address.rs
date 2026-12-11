@@ -159,9 +159,10 @@ async fn a_unix_peer_is_counted_by_its_user_whatever_it_forwards() {
         .header("x-forwarded-for", "203.0.113.9")
         .body(Body::empty())
         .unwrap();
-    request
-        .extensions_mut()
-        .insert(ConnectInfo(UnixPeer { uid: Some(501) }));
+    request.extensions_mut().insert(ConnectInfo(UnixPeer {
+        uid: Some(501),
+        trusted: false,
+    }));
 
     let response = router.oneshot(request).await.unwrap();
 
