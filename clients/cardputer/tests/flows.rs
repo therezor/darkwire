@@ -1,6 +1,11 @@
 //! The pages against a scripted server: sign-outs from any depth, and a
 //! frame too big to read.
 
+use std::io::copy;
+use std::net::{Shutdown, TcpStream};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use darkwire_cardputer::app::{App, Memory, Shared, Status, Vault};
@@ -974,6 +979,49 @@ fn a_link_over_the_network_has_a_ping_due() {
     let fake = server();
     let (_d, app) = signed_in(&fake);
     assert!(app.borrow().conn.deadline().is_some());
+}
+
+/// A Unix socket in `dir` that passes each connection to `fake`, as the
+/// device's own socket would reach its server.
+fn unix_before(fake: &Fake, dir: &std::path::Path) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join("darkwire.sock");
+    let _ = std::fs::remove_file(&path);
+    let listener = UnixListener::bind(&path).unwrap();
+    let port = fake.port;
+    thread::spawn(move || {
+        for client in listener.incoming().flatten() {
+            if let Ok(behind) = TcpStream::connect(("127.0.0.1", port)) {
+                relay(client, behind);
+            }
+        }
+    });
+    fake.reached_as("localhost".to_owned());
+    path
+}
+
+fn relay(client: UnixStream, behind: TcpStream) {
+    let (mut up, mut to) = (client.try_clone().unwrap(), behind.try_clone().unwrap());
+    thread::spawn(move || {
+        let _ = copy(&mut up, &mut to);
+        let _ = to.shutdown(Shutdown::Write);
+    });
+    let (mut down, mut from) = (client, behind);
+    thread::spawn(move || {
+        let _ = copy(&mut from, &mut down);
+        let _ = down.shutdown(Shutdown::Write);
+    });
+}
+
+#[test]
+fn the_devices_own_socket_has_no_ping_due() {
+    let fake = server();
+    let dir = std::env::temp_dir().join(format!("dw-cardputer-ping-{}", std::process::id()));
+    let path = unix_before(&fake, &dir);
+    let (_d, app) = signed_in_to(&fake, path.to_str().unwrap(), Roots::System, 170);
+    assert!(matches!(app.borrow().addr, Some(Addr::Unix(_))));
+    assert_eq!(app.borrow().conn.deadline(), None);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

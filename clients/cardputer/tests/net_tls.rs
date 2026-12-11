@@ -6,7 +6,7 @@ use std::net::TcpListener;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use darkwire_cardputer::app::{App, Memory};
+use darkwire_cardputer::app::{App, Load, Memory, Vault};
 use darkwire_cardputer::net::fetch::{NetError, SEND_MAX};
 use darkwire_cardputer::net::http::request;
 use darkwire_cardputer::net::sock::{Addr, Target};
@@ -265,10 +265,34 @@ fn a_refused_certificate_is_said_on_login_before_any_sign_in() {
         login_over(&elsewhere, trusting(&elsewhere), || elsewhere.ended() >= 2);
     assert_eq!(lint, Vec::<String>::new());
 
+    // The longest of the reasons, which must still fit.
+    let old = Front::expired(fake.port);
+    let (expired, lint) = login_over(&old, trusting(&old), || old.ended() >= 2);
+    assert_eq!(lint, Vec::<String>::new());
+
     assert!(untrusted != plain, "an untrusted certificate is said");
-    assert!(
-        wrong_name != plain,
-        "a certificate for another name is said"
-    );
+    assert!(wrong_name != plain, "another name is said");
+    assert!(expired != plain, "an expired certificate is said");
     assert!(untrusted != wrong_name, "each says its own reason");
+    assert!(expired != untrusted && expired != wrong_name);
+}
+
+#[test]
+fn a_refused_certificate_under_a_kept_session_is_why_the_list_failed() {
+    let fake = server();
+    let front = before(&fake);
+    let address = format!("https://127.0.0.1:{}", front.port);
+    let mut vault = Memory::default();
+    vault.store(&address, "token");
+    let app = App::new(Box::new(vault)).shared();
+    app.borrow_mut().server = Target::parse(&address);
+    let mut d = Driver::sized(Sessions::new(app.clone()), 320, 170);
+    let until = Instant::now() + Duration::from_secs(10);
+    while !matches!(app.borrow().sessions_load, Load::Failed(_)) {
+        assert!(Instant::now() < until, "the list read never failed");
+        d.pump(10);
+    }
+    let a = app.borrow();
+    assert_eq!(a.sessions_load, Load::Failed(a.tr("error.untrusted")));
+    assert_eq!(a.token.as_deref(), Some("token"), "kept for a fixed server");
 }

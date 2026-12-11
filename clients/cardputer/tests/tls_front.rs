@@ -34,7 +34,7 @@ impl Front {
 
     /// Before `to`, with a certificate that ran out in 2001.
     pub fn expired(to: u16) -> Self {
-        Self::with(to, &["localhost"], true, false)
+        Self::with(to, &["localhost", "127.0.0.1"], true, false)
     }
 
     /// As [`Front::start`], but it hangs up without TLS's goodbye.
