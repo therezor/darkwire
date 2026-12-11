@@ -476,6 +476,9 @@ from before this command existed has no `update` of its own, so coming back from
   the file does not touch a process that already started from it.
 - **A source build is refused.** A binary under cargo's `target/` belongs to
   `cargo build`, so pull and rebuild instead.
+- **A packaged binary is refused.** When a Debian package's file list names the binary,
+  that package owns it and its next upgrade would undo an update in place, so update the
+  package instead.
 
 This command is the only time DarkWire contacts GitHub. Nothing checks for updates in the
 background. See [Security](security.md#privacy).

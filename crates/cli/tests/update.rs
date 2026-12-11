@@ -148,6 +148,7 @@ fn options<'a>(
         arch: "x86_64",
         current: Version::new(0, 6, 0),
         probe: |_| Ok("0.7.0".to_owned()),
+        package_lists: PathBuf::new(),
     }
 }
 
@@ -584,6 +585,63 @@ async fn a_source_build_is_refused_before_any_request() {
     let (result, out) = updated(options(&server, &path, check(), &env)).await;
     assert_eq!(result.unwrap(), 0);
     assert!(out.contains("0.7.0 is available"), "{out}");
+}
+
+#[tokio::test]
+async fn a_packaged_binary_is_refused_before_any_request() {
+    let server = ScriptedServer::start().await;
+    let install = Install::new();
+    let lists = tempfile::tempdir().unwrap();
+    std::fs::write(
+        lists.path().join("darkwire:arm64.list"),
+        format!("/.\n/usr\n{}\n", install.path.display()),
+    )
+    .unwrap();
+    let env = Env::empty();
+    let mut packaged = options(&server, &install.path, UpdateCommand::default(), &env);
+    packaged.package_lists = lists.path().to_path_buf();
+
+    let (result, _) = updated(packaged).await;
+
+    let error = result.unwrap_err();
+    assert_eq!(error.kind, ErrorKind::InvalidInput);
+    assert!(
+        error.message.contains("came from the darkwire package."),
+        "{}",
+        error.message
+    );
+    assert!(server.calls().is_empty());
+    install.assert_untouched();
+
+    // Asking is still fine: `--check` writes nothing.
+    server.push(latest("v0.7.0"));
+    let mut asked = options(&server, &install.path, check(), &env);
+    asked.package_lists = lists.path().to_path_buf();
+    let (result, out) = updated(asked).await;
+    assert_eq!(result.unwrap(), 0);
+    assert!(out.contains("0.7.0 is available"), "{out}");
+}
+
+#[tokio::test]
+async fn a_package_that_lists_other_files_leaves_the_update_alone() {
+    let server = ScriptedServer::start().await;
+    let tarball = release(NEW);
+    server
+        .push(latest("v0.7.0"))
+        .push(text(sums_for(&tarball)))
+        .push(text(tarball));
+    let install = Install::new();
+    let lists = tempfile::tempdir().unwrap();
+    let elsewhere = format!("{}.old\n", install.path.display());
+    std::fs::write(lists.path().join("other.list"), elsewhere).unwrap();
+    let env = Env::empty();
+    let mut options = options(&server, &install.path, UpdateCommand::default(), &env);
+    options.package_lists = lists.path().to_path_buf();
+
+    let (result, _) = updated(options).await;
+
+    assert_eq!(result.unwrap(), 0);
+    assert_eq!(install.bytes(), NEW);
 }
 
 #[tokio::test]

@@ -369,6 +369,7 @@
     "replaceFailed": "could not replace {{path}}: {{reason}}",
     "restart": "A running `darkwire serve` keeps the old version until you restart it.",
     "sourceBuild": "{{path}} is a source build. Pull and rebuild it instead.",
+    "packaged": "{{path}} came from the {{package}} package. Update it with the package manager instead.",
     "tag": "a release tag such as v1.2.3 (default: the latest release)",
     "tooLarge": "{{url}} is larger than any release ({{limit}} MiB). Nothing has been installed.",
     "upToDate": "darkwire {{version}} is up to date.",

@@ -63,7 +63,12 @@ pub struct UpdateOptions<'a> {
     pub current: Version,
     /// Runs the staged binary with `--version` and returns what it printed.
     pub probe: fn(&Path) -> io::Result<String>,
+    /// Where dpkg lists each package's files: [`DPKG_LISTS`], or a test folder.
+    pub package_lists: PathBuf,
 }
+
+/// Where dpkg keeps a `<package>.list` of the files each package installed.
+pub const DPKG_LISTS: &str = "/var/lib/dpkg/info";
 
 /// The release asset's target for an OS and an architecture, as
 /// `std::env::consts` names them.
@@ -111,6 +116,7 @@ pub async fn run(command: &UpdateCommand, env: &Env, streams: &mut Streams) -> R
             arch: std::env::consts::ARCH,
             current,
             probe: probe_binary,
+            package_lists: PathBuf::from(DPKG_LISTS),
         },
         &cancel,
         streams,
@@ -152,6 +158,17 @@ pub async fn update(
             t.tr(
                 keys::update::SOURCE_BUILD,
                 args!["path" => options.install_path.display().to_string()],
+            ),
+        ));
+    } else if let Some(package) = package_of(&options.install_path, &options.package_lists) {
+        return Err(WireError::new(
+            ErrorKind::InvalidInput,
+            t.tr(
+                keys::update::PACKAGED,
+                args![
+                    "path" => options.install_path.display().to_string(),
+                    "package" => package,
+                ],
             ),
         ));
     } else {
@@ -357,6 +374,22 @@ fn is_source_build(path: &Path) -> bool {
     let target = parents.next().flatten();
     target == Some(OsStr::new("target"))
         && matches!(profile.and_then(OsStr::to_str), Some("debug" | "release"))
+}
+
+/// The Debian package whose file list names `path`. Its package manager owns
+/// the file: an update in place would be undone by the next upgrade.
+fn package_of(path: &Path, lists: &Path) -> Option<String> {
+    let wanted = path.to_str()?;
+    std::fs::read_dir(lists).ok()?.flatten().find_map(|entry| {
+        let name = entry.file_name();
+        let package = name.to_str()?.strip_suffix(".list")?;
+        let list = std::fs::read_to_string(entry.path()).ok()?;
+        // A package of another architecture is listed as `name:arch`.
+        let package = package.split_once(':').map_or(package, |(name, _)| name);
+        list.lines()
+            .any(|line| line == wanted)
+            .then(|| package.to_owned())
+    })
 }
 
 /// A file in the binary's own directory, so the swap is one rename on one
