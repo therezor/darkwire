@@ -71,6 +71,7 @@ sha2.workspace = true
 tar.workspace = true
 # The new binary is staged beside the old one, so the swap is one rename.
 tempfile.workspace = true
+listenfd.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true

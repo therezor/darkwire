@@ -371,6 +371,11 @@ server removes its socket when it stops. Read at startup.
 The login throttle and the rate limits count a Unix peer by its user, as `unix:<uid>`.
 `X-Forwarded-For` is never read from one.
 
+**Socket activation.** Started by systemd with sockets handed over (`LISTEN_FDS`), the
+server listens on those and binds nothing of its own, whatever `server.listen` says. It
+takes one TCP and one Unix stream socket at most, and refuses anything else. The socket
+file is the supervisor's, so the server leaves it in place when it stops.
+
 ### `server.localTrust`
 
 One client on the Unix socket may come in with no password: the process run by `uid`

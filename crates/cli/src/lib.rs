@@ -25,6 +25,7 @@ pub mod extension;
 pub mod header;
 pub mod history_cell;
 pub mod i18n;
+pub mod inherited;
 pub mod init;
 pub mod log_line;
 pub mod menu;
@@ -51,6 +52,7 @@ pub mod test_hooks;
 use std::io::Write;
 
 use darkwire_core::WireError;
+use darkwire_server::listen::Inherited;
 
 use crate::i18n::{Env, Translations, describe_error};
 use crate::program::{Invocation, Parsed, SandboxAction, Subcommand};
@@ -134,6 +136,15 @@ where
     I: IntoIterator<Item = S>,
     S: Into<std::ffi::OsString> + Clone,
 {
+    run_with(argv, env, streams, Inherited::default()).await
+}
+
+/// [`run`], with the sockets a supervisor handed this process.
+pub async fn run_with<I, S>(argv: I, env: &Env, streams: &mut Streams, inherited: Inherited) -> u8
+where
+    I: IntoIterator<Item = S>,
+    S: Into<std::ffi::OsString> + Clone,
+{
     // From the environment only. `--help` and a bad flag are both answered
     // before any subcommand has loaded a config, so `config.ui.locale` does not
     // exist yet — see the seam documented in `i18n.rs`.
@@ -156,7 +167,7 @@ where
             let _ = streams.err.flush();
             code
         }
-        Parsed::Run(invocation) => match dispatch(*invocation, env, streams).await {
+        Parsed::Run(invocation) => match dispatch(*invocation, env, streams, inherited).await {
             Ok(code) => code,
             Err(error) => {
                 let _ = writeln!(streams.err, "✖ {}", failure_text(&error, env));
@@ -189,12 +200,13 @@ async fn dispatch(
     invocation: Invocation,
     env: &Env,
     streams: &mut Streams,
+    inherited: Inherited,
 ) -> Result<u8, WireError> {
     let Invocation { globals, command } = invocation;
     match command {
         Subcommand::Chat(args) => chat::run(&globals, *args, env, streams).await,
         Subcommand::Init => init::run(&globals, env, streams).await,
-        Subcommand::Serve(args) => serve::run(&globals, *args, env, streams).await,
+        Subcommand::Serve(args) => serve::run(&globals, *args, env, streams, inherited).await,
         Subcommand::Environment => environment::run(&globals, env, streams),
         Subcommand::Sandbox {
             action,

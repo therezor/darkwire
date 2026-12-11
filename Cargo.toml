@@ -80,6 +80,9 @@ reqwest = { version = "=0.13.5", default-features = false, features = ["rustls",
 # the CPU. The features are the ones reqwest turns on, so nothing else changes.
 rustls = { version = "=0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 hickory-resolver = "=0.26.4"
+# Sockets systemd opened and handed over (`LISTEN_FDS`). Taking a descriptor
+# number as a socket is `unsafe`, which no crate here may write.
+listenfd = "=1.0.2"
 axum = { version = "=0.8.9", features = ["ws", "macros"] }
 axum-extra = { version = "=0.12.6", features = ["cookie"] }
 tower = "=0.5.3"

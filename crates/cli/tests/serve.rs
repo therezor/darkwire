@@ -36,6 +36,7 @@ use darkwire_channels::{Channel, ChannelFactory};
 use darkwire_core::message_bus::OutboundMessage;
 use darkwire_core::{ErrorKind, WireError};
 use darkwire_server::UiRoot;
+use darkwire_server::listen::Inherited;
 use darkwire_server::scheduler::ReadTaskFile;
 use futures::future::BoxFuture;
 
@@ -62,6 +63,7 @@ fn options(home: &Path, args: ServeArgs) -> ServeOptions {
         },
         env: Env::empty(),
         channels: Vec::new(),
+        inherited: Inherited::default(),
     }
 }
 
@@ -864,4 +866,130 @@ async fn the_client_local_trust_names_is_signed_in_over_the_socket() {
     assert_eq!(status, 200, "{me}");
     assert!(me.contains("\"trusted\":true"), "{me}");
     running.close().await;
+}
+
+fn handed(home: &Path, inherited: Inherited) -> ServeOptions {
+    ServeOptions {
+        inherited,
+        ..options(home, ServeArgs::default())
+    }
+}
+
+#[tokio::test]
+async fn an_inherited_unix_socket_is_all_it_listens_on_and_is_left_in_place() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("d.sock");
+    let supervisor = std::os::unix::net::UnixListener::bind(&path).unwrap();
+
+    let running = start(handed(
+        home.path(),
+        Inherited {
+            unix: vec![supervisor],
+            ..Inherited::default()
+        },
+    ))
+    .await
+    .unwrap();
+
+    // The config's own TCP listener is not bound beside it.
+    assert_eq!(running.address, None);
+    assert_eq!(running.socket.as_deref(), Some(path.as_path()));
+    assert_eq!(over_unix(&path, "/api/health").await.0, 200);
+    running.close().await;
+    // The supervisor's, not this server's, to remove.
+    assert!(path.exists());
+}
+
+#[tokio::test]
+async fn an_inherited_tcp_socket_is_served_on_its_own_address() {
+    let home = tempfile::tempdir().unwrap();
+    let supervisor = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = supervisor.local_addr().unwrap();
+
+    let running = start(handed(
+        home.path(),
+        Inherited {
+            tcp: vec![supervisor],
+            ..Inherited::default()
+        },
+    ))
+    .await
+    .unwrap();
+
+    assert_eq!(running.address, Some(address));
+    let health = reqwest::get(format!("http://{address}/api/health"))
+        .await
+        .unwrap();
+    assert_eq!(health.status(), 200);
+    running.close().await;
+}
+
+#[tokio::test]
+async fn inherited_sockets_it_cannot_serve_are_refused() {
+    let home = tempfile::tempdir().unwrap();
+    let one = std::os::unix::net::UnixListener::bind(home.path().join("a.sock")).unwrap();
+    let two = std::os::unix::net::UnixListener::bind(home.path().join("b.sock")).unwrap();
+
+    for inherited in [
+        Inherited {
+            other: 1,
+            ..Inherited::default()
+        },
+        Inherited {
+            unix: vec![one, two],
+            ..Inherited::default()
+        },
+        Inherited {
+            tcp: vec![
+                std::net::TcpListener::bind("127.0.0.1:0").unwrap(),
+                std::net::TcpListener::bind("127.0.0.1:0").unwrap(),
+            ],
+            ..Inherited::default()
+        },
+    ] {
+        let error = start(handed(home.path(), inherited)).await.err().unwrap();
+        assert_eq!(error.kind, ErrorKind::Config);
+        assert!(error.message.contains("handed"), "{}", error.message);
+    }
+}
+
+#[tokio::test]
+async fn local_trust_needs_the_inherited_set_to_hold_a_unix_socket() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("config.yaml"), format!("server:\n{TRUST}")).unwrap();
+
+    let error = start(handed(
+        home.path(),
+        Inherited {
+            tcp: vec![std::net::TcpListener::bind("127.0.0.1:0").unwrap()],
+            ..Inherited::default()
+        },
+    ))
+    .await
+    .err()
+    .unwrap();
+    assert_eq!(error.kind, ErrorKind::Config);
+    assert!(
+        error.message.contains("server.localTrust"),
+        "{}",
+        error.message
+    );
+
+    let path = home.path().join("d.sock");
+    let running = start(handed(
+        home.path(),
+        Inherited {
+            unix: vec![std::os::unix::net::UnixListener::bind(&path).unwrap()],
+            ..Inherited::default()
+        },
+    ))
+    .await
+    .unwrap();
+    assert_eq!(running.setup_code, None);
+    running.close().await;
+}
+
+#[test]
+fn nothing_is_inherited_when_no_supervisor_handed_anything() {
+    assert!(darkwire::inherited::take().is_empty());
 }

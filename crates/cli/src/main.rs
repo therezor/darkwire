@@ -14,11 +14,13 @@ use std::process::ExitCode;
 
 use darkwire::i18n::Env;
 use darkwire::threads::max_blocking_threads;
-use darkwire::{Streams, run};
+use darkwire::{Streams, run_with};
 
 fn main() -> ExitCode {
     // Before any HTTP client is built: each one takes the process's provider.
     darkwire_security::tls::install();
+    // Before the runtime: taking them clears `LISTEN_FDS` from the environment.
+    let inherited = darkwire::inherited::take();
     let env = Env::from_process();
     let mut builder = tokio::runtime::Builder::new_multi_thread();
     builder.enable_all();
@@ -43,6 +45,6 @@ fn main() -> ExitCode {
     };
 
     let mut streams = Streams::process();
-    let code = runtime.block_on(run(std::env::args_os(), &env, &mut streams));
+    let code = runtime.block_on(run_with(std::env::args_os(), &env, &mut streams, inherited));
     ExitCode::from(code)
 }

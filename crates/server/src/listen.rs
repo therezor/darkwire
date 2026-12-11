@@ -146,6 +146,37 @@ pub struct UnixSocket {
 }
 
 impl UnixSocket {
+    /// A listener a supervisor bound. Its path is the supervisor's, and is
+    /// left in place on the way down.
+    ///
+    /// # Errors
+    ///
+    /// The listener cannot be made non-blocking or registered with the
+    /// runtime.
+    pub fn inherited(listener: std::os::unix::net::UnixListener) -> Result<UnixSocket> {
+        let registered = listener
+            .set_nonblocking(true)
+            .and_then(|()| UnixListener::from_std(listener));
+        let listener = registered.map_err(|error| {
+            WireError::new(
+                ErrorKind::Internal,
+                "Could not take the inherited Unix socket",
+            )
+            .with_source(error)
+        })?;
+        Ok(UnixSocket {
+            listener,
+            owned: None,
+            trust: None,
+        })
+    }
+
+    /// Where the socket is, when it has a path.
+    pub fn path(&self) -> Option<PathBuf> {
+        let address = self.listener.local_addr().ok()?;
+        address.as_pathname().map(Path::to_path_buf)
+    }
+
     /// Trusts the peer `trust` names, with no credential.
     #[must_use]
     pub fn trusting(mut self, trust: LocalTrust) -> UnixSocket {
@@ -218,6 +249,26 @@ fn bind_error(path: &Path, error: io::Error) -> WireError {
     .with_source(error)
 }
 
+/// Sockets a supervisor opened and handed over, such as systemd's
+/// `LISTEN_FDS`. When there are any they are the whole set: nothing else is
+/// bound.
+#[derive(Debug, Default)]
+pub struct Inherited {
+    /// TCP listeners.
+    pub tcp: Vec<std::net::TcpListener>,
+    /// Unix stream listeners.
+    pub unix: Vec<std::os::unix::net::UnixListener>,
+    /// Descriptors that were neither.
+    pub other: usize,
+}
+
+impl Inherited {
+    /// Whether nothing was handed over.
+    pub fn is_empty(&self) -> bool {
+        self.tcp.is_empty() && self.unix.is_empty() && self.other == 0
+    }
+}
+
 /// What a server answers on. At least one of the two.
 #[derive(Default)]
 pub struct Listeners {
@@ -228,6 +279,25 @@ pub struct Listeners {
 }
 
 impl Listeners {
+    /// Takes a TCP listener a supervisor bound.
+    ///
+    /// # Errors
+    ///
+    /// The listener cannot be made non-blocking or registered with the
+    /// runtime.
+    pub fn inherited_tcp(listener: std::net::TcpListener) -> Result<TcpListener> {
+        listener
+            .set_nonblocking(true)
+            .and_then(|()| TcpListener::from_std(listener))
+            .map_err(|error| {
+                WireError::new(
+                    ErrorKind::Internal,
+                    "Could not take the inherited TCP socket",
+                )
+                .with_source(error)
+            })
+    }
+
     /// Binds `address` for TCP.
     ///
     /// # Errors

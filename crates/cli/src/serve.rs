@@ -58,7 +58,7 @@ use darkwire_security::CredentialVault;
 use darkwire_security::jail::JailCheck;
 use darkwire_security::random::{OsRandom, RandomSource};
 use darkwire_server::hub::{ConnectOptions, Frame, HubBounds, HubClient, HubEvent, OutboundStream};
-use darkwire_server::listen::{Listeners, LocalTrust, UnixSocket};
+use darkwire_server::listen::{Inherited, Listeners, LocalTrust, UnixSocket};
 use darkwire_server::runtime::DirectChatInput;
 use darkwire_server::scheduler::SchedulerPort;
 use darkwire_server::scheduler::{
@@ -889,6 +889,9 @@ pub struct ServeOptions {
     pub env: Env,
     /// Registered before the pumps start, ahead of the built-ins.
     pub channels: Vec<darkwire_channels::ChannelFactory>,
+    /// Sockets a supervisor handed over. When there are any they are all the
+    /// server listens on.
+    pub inherited: Inherited,
 }
 
 /// The install's paths and its open database, before anything else exists.
@@ -935,6 +938,7 @@ pub async fn start(options: ServeOptions) -> Result<Arc<RunningServer>> {
         globals,
         env,
         channels: injected,
+        inherited,
     } = options;
 
     // (1) Read once, here, only for the database path: the runtime loads it
@@ -1069,10 +1073,9 @@ pub async fn start(options: ServeOptions) -> Result<Arc<RunningServer>> {
 
     // (5) Bind, then write the ready file: the port is not knowable before the
     // bind when `--port 0` asked the OS for one.
-    let listeners = bind_listeners(&config, args.port).await?;
+    let listeners = bind_listeners(&config, args.port, inherited).await?;
     let bound = listeners.tcp_address()?;
-    let socket =
-        (!config.server.listen.unix.is_empty()).then(|| PathBuf::from(&config.server.listen.unix));
+    let socket = listeners.unix.as_ref().and_then(UnixSocket::path);
     let token = CancellationToken::new();
     let handle = built.serve(listeners, token.child_token());
 
@@ -1418,8 +1421,56 @@ fn channel_blocks(
         .unwrap_or_default()
 }
 
-/// Binds what `server.listen` names: TCP, a Unix socket, or both.
+/// What the server listens on: the sockets a supervisor handed over when
+/// there are any, or else what `server.listen` names.
 async fn bind_listeners(
+    config: &darkwire_protocol::Config,
+    port: Option<u16>,
+    inherited: Inherited,
+) -> Result<Listeners> {
+    let mut listeners = if inherited.is_empty() {
+        configured_listeners(config, port).await?
+    } else {
+        inherited_listeners(inherited)?
+    };
+    if let Some(trust) = config.server.local_trust.clone() {
+        let Some(socket) = listeners.unix.take() else {
+            return Err(WireError::new(
+                ErrorKind::Config,
+                "server.localTrust trusts a client on the Unix socket, and there is none.",
+            ));
+        };
+        listeners.unix = Some(socket.trusting(LocalTrust::new(trust, PathBuf::from("/proc"))));
+    }
+    Ok(listeners)
+}
+
+/// The sockets a supervisor opened: one of each kind at most, and nothing else.
+fn inherited_listeners(mut inherited: Inherited) -> Result<Listeners> {
+    if inherited.other > 0 || inherited.tcp.len() > 1 || inherited.unix.len() > 1 {
+        return Err(WireError::new(
+            ErrorKind::Config,
+            "The sockets handed to this server are not one TCP and one Unix stream socket at most.",
+        )
+        .with_detail("tcp", inherited.tcp.len())
+        .with_detail("unix", inherited.unix.len())
+        .with_detail("other", inherited.other));
+    }
+    let tcp = inherited
+        .tcp
+        .pop()
+        .map(Listeners::inherited_tcp)
+        .transpose()?;
+    let unix = inherited
+        .unix
+        .pop()
+        .map(UnixSocket::inherited)
+        .transpose()?;
+    Ok(Listeners { tcp, unix })
+}
+
+/// Binds what `server.listen` names: TCP, a Unix socket, or both.
+async fn configured_listeners(
     config: &darkwire_protocol::Config,
     port: Option<u16>,
 ) -> Result<Listeners> {
@@ -1436,21 +1487,10 @@ async fn bind_listeners(
     } else {
         None
     };
-    let trust = config.server.local_trust.clone();
-    if trust.is_some() && listen.unix.is_empty() {
-        return Err(WireError::new(
-            ErrorKind::Config,
-            "server.localTrust trusts a client on the Unix socket, and server.listen names none.",
-        ));
-    }
     let unix = if listen.unix.is_empty() {
         None
     } else {
-        let socket = UnixSocket::bind(Path::new(&listen.unix)).await?;
-        Some(match trust {
-            Some(trust) => socket.trusting(LocalTrust::new(trust, PathBuf::from("/proc"))),
-            None => socket,
-        })
+        Some(UnixSocket::bind(Path::new(&listen.unix)).await?)
     };
     Ok(Listeners { tcp, unix })
 }
@@ -1583,6 +1623,7 @@ pub async fn run(
     args: ServeArgs,
     env: &Env,
     streams: &mut Streams,
+    inherited: Inherited,
 ) -> Result<u8> {
     install_logger(globals.serve_log_level(), env);
 
@@ -1595,6 +1636,7 @@ pub async fn run(
         globals: globals.clone(),
         env: env.clone(),
         channels: Vec::new(),
+        inherited,
     })
     .await?;
 
