@@ -69,7 +69,7 @@ fn a_run_reads_whole_pages_on_and_opens_its_chat() {
     heard(
         &fake,
         &mut d,
-        "GET /api/automation/jobs/j1/runs?limit=10&cursor=rc2",
+        "GET /api/automation/jobs/j1/runs?limit=10&clip=4096&cursor=rc2",
     );
     d.keys("down\nenter");
     assert_eq!(d.title(), app.borrow().tr("runs.status.skipped"));

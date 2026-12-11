@@ -17,7 +17,8 @@ const READ: u32 = 1;
 const OPEN_CHAT: u32 = 2;
 const REFRESH: u32 = 3;
 
-/// Runs read at a time. Each holds the agent's whole answer until it is cut.
+/// Runs read at a time. The server clips each long answer to what the list
+/// keeps, so ten fit one read.
 const PAGE: u32 = 10;
 
 /// A read this page started.
@@ -73,7 +74,7 @@ impl Runs {
 
     fn send(&mut self, cx: &mut Cx, req: &Req, cursor: Option<&str>) {
         let mut path = format!(
-            "/api/automation/jobs/{}/runs?limit={PAGE}",
+            "/api/automation/jobs/{}/runs?limit={PAGE}&clip={KEPT}",
             encode(&self.job)
         );
         if let Some(cursor) = cursor {
@@ -134,9 +135,10 @@ impl Runs {
         let rows = page.runs.into_iter().map(|mut run| {
             let cut_output = run.output.as_mut().is_some_and(|o| cut(o, KEPT));
             let cut_error = run.error.as_mut().is_some_and(|e| cut(e, KEPT));
+            let clipped = !run.clipped.is_empty();
             Kept {
                 run,
-                cut: cut_output || cut_error,
+                cut: cut_output || cut_error || clipped,
             }
         });
         match (&mut self.rows, req) {

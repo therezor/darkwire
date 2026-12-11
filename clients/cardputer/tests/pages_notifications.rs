@@ -97,11 +97,11 @@ pub(crate) fn server(refused: &'static str) -> Fake {
                     .to_string(),
             ),
             ("PATCH", "/api/automation/jobs/j1") => ok(job("j1", "Nightly", false, 3, 0)),
-            ("GET", "/api/automation/jobs/j1/runs?limit=10") => ok(json!({
+            ("GET", "/api/automation/jobs/j1/runs?limit=10&clip=4096") => ok(json!({
                 "runs": [run("r1", "ok", Some("s1")), run("r2", "error", None)],
                 "nextCursor": "rc2", "total": 3,
             })),
-            ("GET", "/api/automation/jobs/j1/runs?limit=10&cursor=rc2") => ok(json!({
+            ("GET", "/api/automation/jobs/j1/runs?limit=10&clip=4096&cursor=rc2") => ok(json!({
                 "runs": [run("r3", "skipped", None)], "total": 3,
             })),
             _ => Reply::Http(404, "{}".to_owned()),
