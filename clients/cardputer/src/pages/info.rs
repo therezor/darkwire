@@ -148,7 +148,11 @@ impl Page for Info {
 
     fn start(&mut self, cx: &mut Cx) {
         self.app.borrow_mut().depth += 1;
-        let path = format!("/api/sessions/{}/turns", encode(&self.key));
+        let path = format!(
+            "/api/sessions/{}/turns?turnId={}",
+            encode(&self.key),
+            encode(&self.turn)
+        );
         let request = self.app.borrow().request("GET", &path, None);
         if let Some((addr, request)) = request
             && let Err(e) = self.fetches.start(cx, (), &addr, request)

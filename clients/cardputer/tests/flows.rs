@@ -283,7 +283,9 @@ fn a_refusal_on_the_turn_page_closes_it_and_opens_login() {
     assert!(
         fake.requests()
             .iter()
-            .any(|r| r.contains("/api/sessions/s1/turns"))
+            .any(|r| r.contains("/api/sessions/s1/turns?turnId=t0")),
+        "the turn is asked for by id: {:?}",
+        fake.requests()
     );
 }
 
