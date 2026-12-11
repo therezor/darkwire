@@ -123,6 +123,15 @@ impl Login {
         if trusted {
             self.app.borrow_mut().trusted = true;
             cx.back();
+        } else {
+            self.checked(cx);
+        }
+    }
+
+    /// The first reads are back: the form is the one to show.
+    fn checked(&self, cx: &mut Cx) {
+        if !self.fetches.any() {
+            cx.idle();
         }
     }
 
@@ -183,6 +192,7 @@ impl Login {
             }
             _ => {}
         }
+        self.checked(cx);
         self.list = List::new();
         cx.redraw();
     }
@@ -338,6 +348,12 @@ impl Page for Login {
         }
         self.read_me(cx);
         self.read_setup(cx);
+        // A trusted app never needs the form, so it is not shown while the
+        // server may still let the app in.
+        if self.fetches.any() {
+            let checking = self.app.borrow().tr(k::login::CHECKING);
+            cx.busy(&checking);
+        }
     }
 
     fn answer(&mut self, id: u32, answer: Answer, cx: &mut Cx) {

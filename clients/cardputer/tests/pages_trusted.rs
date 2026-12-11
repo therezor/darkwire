@@ -104,6 +104,93 @@ fn a_server_that_does_not_trust_the_app_keeps_login_open() {
     assert!(!app.borrow().trusted);
 }
 
+/// A server with no chats, trusting the app or not, whose answer to `slow`
+/// comes after a while.
+fn slow(slow: &'static str, trusts: bool) -> Fake {
+    Fake::start(move |method, path| {
+        let ok = |body: Value| Reply::Http(200, body.to_string());
+        if path == slow {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+        }
+        match (method, path) {
+            ("GET", p) if p.starts_with("/ws") => Reply::Socket,
+            ("GET", p) if p.starts_with("/api/sessions?") => {
+                ok(json!({"sessions": [], "total": 0}))
+            }
+            ("GET", "/api/notifications?limit=1") => {
+                ok(json!({"notifications": [], "unreadCount": 0, "total": 0}))
+            }
+            ("GET", "/api/status") => ok(json!({"configured": true})),
+            ("GET", "/api/setup") => ok(json!({"required": false})),
+            ("GET", "/api/auth/me") if trusts => {
+                ok(json!({"authenticated": true, "authEnabled": true, "trusted": true}))
+            }
+            ("GET", "/api/auth/me") => Reply::Http(401, UNAUTHORIZED.to_owned()),
+            _ => Reply::Http(404, "{}".to_owned()),
+        }
+    })
+}
+
+#[test]
+fn login_shows_no_form_while_the_server_may_still_trust_the_app() {
+    let fake = slow("/api/auth/me", true);
+    let (mut d, app) = first_start(&fake);
+    let checking = app.borrow().tr("login.checking");
+    crate::pages_notifications::heard(&fake, &mut d, "GET /api/auth/me");
+    d.wait(400);
+    assert_eq!(d.busy(), Some(checking.as_str()));
+    answered(&fake, &mut d, "GET /api/auth/me");
+    d.pump(100);
+    assert_eq!(d.busy(), None);
+    assert_eq!(d.depth(), 1, "Login closed itself");
+
+    // Not trusted: the card goes once both reads are back, in either order,
+    // and the form shows.
+    for (first, last) in [
+        ("/api/setup", "/api/auth/me"),
+        ("/api/auth/me", "/api/setup"),
+    ] {
+        let fake = slow(last, false);
+        let (mut d, app) = first_start(&fake);
+        crate::pages_notifications::heard(&fake, &mut d, &format!("GET {last}"));
+        answered(&fake, &mut d, &format!("GET {first}"));
+        d.wait(400);
+        assert_eq!(d.busy(), Some(checking.as_str()), "{first} alone keeps it");
+        answered(&fake, &mut d, &format!("GET {last}"));
+        d.pump(100);
+        assert_eq!(d.busy(), None, "{last} last");
+        at_login(&mut d, &app);
+    }
+}
+
+#[test]
+fn the_empty_list_names_the_key_that_starts_a_chat() {
+    let fake = slow("", true);
+    let (mut d, app) = first_start(&fake);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !(fake
+        .requests()
+        .iter()
+        .any(|r| r.starts_with("GET /api/sessions?"))
+        && fake.pending() == 0)
+    {
+        assert!(std::time::Instant::now() < until, "{:?}", fake.requests());
+        d.pump(10);
+    }
+    d.pump(50);
+    assert_eq!(d.depth(), 1);
+    assert!(app.borrow().sessions.is_empty());
+    let note = app.borrow().tr("sessions.emptyNote");
+    let key = note
+        .strip_prefix("Press ")
+        .and_then(|rest| rest.split(' ').next())
+        .unwrap_or_else(|| panic!("{note}"))
+        .to_lowercase();
+    d.keys(&key);
+    assert_eq!(d.depth(), 2, "{note}");
+    assert_eq!(d.title(), app.borrow().tr("sessions.untitled"));
+}
+
 #[test]
 fn the_trusted_app_sets_the_first_password_with_no_current_one_and_cannot_sign_out() {
     let (fake, _) = server(true);
