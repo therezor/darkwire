@@ -78,9 +78,18 @@ fn wrap_paragraph(
     for (offset, ch) in text[range.clone()].char_indices() {
         let at = range.start + offset;
         let w = advance(font, ch);
+        if ch == ' ' && used + w > width && at > start {
+            // A space past the edge hangs there, so the next line starts
+            // with its word.
+            lines.push(start..at + 1);
+            start = at + 1;
+            used = 0;
+            space = None;
+            continue;
+        }
         if used + w > width && at > start {
             match space {
-                Some((after, before)) if after > start && ch != ' ' => {
+                Some((after, before)) if after > start => {
                     lines.push(start..after);
                     start = after;
                     used -= before;

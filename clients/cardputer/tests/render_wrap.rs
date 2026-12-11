@@ -18,6 +18,15 @@ fn a_line_breaks_after_a_space_and_keeps_it() {
 }
 
 #[test]
+fn a_space_that_does_not_fit_ends_its_line() {
+    let font = Theme::default().f.small;
+    // The line is full just before the space: the next one starts with the
+    // word, not the space.
+    let width = font.measure("hello");
+    assert_eq!(lines("hello world", width), ["hello ", "world"]);
+}
+
+#[test]
 fn a_word_wider_than_the_line_breaks_between_characters() {
     let font = Theme::default().f.small;
     let width = font.measure("abcd");
