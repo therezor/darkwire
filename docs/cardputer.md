@@ -42,7 +42,7 @@ which the device lacks. The package holds the app only, and asks Gh0st for the n
 
 ## Keys
 
-Gh0st's own: Enter opens or confirms, Esc goes back, the menu lists every command a page
+Gh0st's own: Enter opens or confirms, Esc goes back, key 8 opens the menu, which lists every command a page
 has, and Fn+H shows its keys. A delete is held, not pressed. A letter in the table is a
 key on that page.
 

@@ -153,14 +153,14 @@ jobs:
         working-directory: clients/cardputer
     steps:
       - uses: actions/checkout@v7
+
+      # Installs what the toolchain file names: the compiler, rustfmt, clippy
+      # and the musl target. Before the cache, which keys on the compiler.
+      - name: Toolchain
+        run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: clients/cardputer
-
-      # Installs what the toolchain file names: the compiler, rustfmt, clippy
-      # and the musl target.
-      - name: Toolchain
-        run: rustup toolchain install
 
       - name: Format
         run: cargo fmt --check
