@@ -93,7 +93,11 @@ The device has 512 MB, so the app asks the server for less and keeps little:
 - Lists hold one page. A text file opens up to 64 KiB here; a larger one opens in the
   app Gh0st picks for it, from a copy, and text edited there is sent back.
 
-The app is 3.2 MB. Its memory on the device with a long chat open is not yet measured.
+The app is 3.2 MB. Its memory was measured under `--sim` on arm64 Linux, not yet on the
+device. A chat of 500 seeded messages was opened, then got a 2 MiB `write`, a compaction
+and a subagent run, and was read back with 3,000 presses of Up. Through all of it the
+app's PSS stayed between 3.3 and 4.6 MB, with a peak RSS of 5.5 MB. The simulator also
+encodes each frame as a PNG, which the device does not.
 
 ## Not on the device
 
