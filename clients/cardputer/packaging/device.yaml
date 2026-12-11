@@ -1,0 +1,20 @@
+# The first config of the server on the device, copied only when none exists.
+server:
+  listen:
+    # The socket is darkwire.socket's. Remote access needs a password first.
+    tcp: false
+  localTrust:
+    uid: 1000
+    cgroup: app-darkwire
+    under: [gh0st.service, APPLaunch.service]
+  idleExitMinutes: 15
+  hub:
+    maxSessions: 8
+    replayBytes: 524288
+    turnLogBytes: 4194304
+tools:
+  web:
+    # Eight parallel calls reading four pages each at the default 5 MiB
+    # would be 160 MiB on a 512 MB device.
+    maxBytes: 1048576
+    cacheEntries: 8

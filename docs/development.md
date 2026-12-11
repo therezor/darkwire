@@ -87,6 +87,7 @@ cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked                                           # live tests skip without a server
 cargo build --release --locked --target aarch64-unknown-linux-musl
+./build-deb.sh target/aarch64-unknown-linux-musl/release/darkwire dist   # layout only
 # the e2e job then runs its live tests against the server it built:
 DARKWIRE_BIN=../../target/release/darkwire cargo nextest run --locked --retries 1 -E 'test(/^live::/)'
 ```

@@ -183,10 +183,13 @@ jobs:
           echo "The device app is $size bytes."
           test "$size" -le 3500000
 
+      # The layout only: the app's own binary stands in for the server, which
+      # the release builds on an arm64 runner. Both are AArch64 Linux files,
+      # which is all the script checks.
       - name: Package
         run: |
-          shellcheck -s sh build-deb.sh
-          ./build-deb.sh dist
+          shellcheck -s sh build-deb.sh packaging/postinst packaging/prerm
+          ./build-deb.sh target/aarch64-unknown-linux-musl/release/darkwire dist
           dpkg-deb --contents dist/darkwire_*_arm64.deb
 
   e2e:

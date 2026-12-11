@@ -1,0 +1,24 @@
+# Started by darkwire.socket on the first connection, and stopped by the
+# server itself after server.idleExitMinutes with nothing open.
+[Unit]
+Description=DarkWire server
+Requires=darkwire.socket
+After=darkwire.socket
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/darkwire/darkwire serve --seed-config /usr/lib/darkwire/device.yaml
+DynamicUser=yes
+StateDirectory=darkwire
+Environment=DARKWIRE_HOME=/var/lib/darkwire
+Environment=DARKWIRE_WORKSPACES=/var/lib/darkwire/workspaces
+Environment=DARKWIRE_MAX_BLOCKING_THREADS=16
+Environment=TOKIO_WORKER_THREADS=2
+Environment=MALLOC_ARENA_MAX=2
+Environment=NO_COLOR=1
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+# Not ProtectProc=invisible: local trust reads the peer's /proc/<pid>/cgroup.
+Restart=on-failure

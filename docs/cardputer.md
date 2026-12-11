@@ -16,18 +16,28 @@ WireGuard link, or an SSH tunnel such as `ssh -L 3000:127.0.0.1:3000 you@host`. 
 in with the server's name and password. A server not yet claimed asks for the setup code
 its console printed, then a new password, then offers to add a provider and pick a model.
 
-**A server on the device itself** is not in this version. The Server page shows the row,
-switched off. It needs the server to listen on a Unix socket and to trust this app on it
-without a password, which waits on a test on the device.
+**The server on the device itself.** The package installs one. Pick "This device" on the
+Server page: the app connects to `/run/darkwire/darkwire.sock` and needs no sign-in, since
+the server trusts this app there by its user and cgroup (`server.localTrust`). Account
+sets a password, which you need before you turn on remote access.
+
+The server costs nothing while nobody uses it. systemd holds the socket and starts the
+server on the app's first connection, and the server stops itself after 15 minutes with
+nothing open (`server.idleExitMinutes`). It stays up while an automation job is scheduled
+or a channel is on. Its home is `/var/lib/darkwire`, and its first config comes from
+`/usr/lib/darkwire/device.yaml`: TCP off, small hub bounds, and web reads capped at 1 MiB.
+Add a provider from the app's Setup, or in Settings.
 
 ## Install
 
-Build the app for the device, then the package:
+Each release attaches `darkwire_<version>_arm64.deb`. To build one, take the release's
+`aarch64-unknown-linux-gnu` server (or build it on an arm64 Linux machine), build the app
+for the device, then the package:
 
 ```bash
 cd clients/cardputer
 cargo build --release --locked --target aarch64-unknown-linux-musl
-./build-deb.sh                     # darkwire_<version>_arm64.deb, needs dpkg-deb
+./build-deb.sh path/to/server        # darkwire_<version>_arm64.deb, needs dpkg-deb
 ```
 
 Copy the package to the device and install it:
@@ -36,9 +46,16 @@ Copy the package to the device and install it:
 sudo apt install ./darkwire_0.7.0_arm64.deb
 ```
 
-The binary is static (musl, linked by `rust-lld`), so it needs no cross compiler and no
+The app is static (musl, linked by `rust-lld`), so it needs no cross compiler and no
 libraries on the device. It is built for the Cortex-A53 without its crypto extension,
-which the device lacks. The package holds the app only, and asks Gh0st for the network.
+which the device lacks. It asks Gh0st for the network, used only for a server on another
+computer.
+
+The package also installs the server at `/usr/lib/darkwire/darkwire`, with
+`darkwire.socket` and `darkwire.service`. Installing enables the socket; removing the
+package stops and disables both. The service runs as a user systemd makes for it
+(`DynamicUser`), with two worker threads. `darkwire update` leaves this server alone:
+update it with the package.
 
 ## Keys
 

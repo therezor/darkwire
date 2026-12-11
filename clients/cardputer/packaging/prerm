@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+if [ -d /run/systemd/system ]; then
+  case "$1" in
+    remove | deconfigure)
+      systemctl disable --now darkwire.socket darkwire.service || true
+      ;;
+    upgrade)
+      # The next connection starts the new server.
+      systemctl stop darkwire.service darkwire.socket || true
+      ;;
+  esac
+fi

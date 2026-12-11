@@ -237,11 +237,49 @@ jobs:
           path: dist/${{ steps.package.outputs.asset }}.tar.gz
           retention-days: 1
 
+  # The CardputerZero package: the device app, built here for musl, and the
+  # server `build` made on the arm64 runner. Gh0st is Debian trixie, whose
+  # glibc is newer than that runner's.
+  deb:
+    needs: build
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: clients/cardputer
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: darkwire-aarch64-unknown-linux-gnu
+          path: server
+
+      - name: Toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: clients/cardputer
+
+      - name: Build the app
+        run: cargo build --release --locked --target aarch64-unknown-linux-musl
+
+      - name: Package
+        run: |
+          tar -xzf ../../server/darkwire-aarch64-unknown-linux-gnu.tar.gz -C ../../server
+          ./build-deb.sh "$(echo ../../server/darkwire-*/darkwire)" dist
+          dpkg-deb --contents dist/darkwire_*_arm64.deb
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: darkwire-deb
+          path: clients/cardputer/dist/darkwire_*_arm64.deb
+          retention-days: 1
+
   # Only a tag releases. A manual run has none, so it stops after `build`
-  # with the tarballs attached to the workflow run — which is what makes the
+  # with the tarballs attached to the workflow run, which is what makes the
   # rehearsal safe rather than merely quiet.
   release:
-    needs: build
+    needs: [build, deb]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-22.04
     steps:
@@ -257,7 +295,7 @@ jobs:
       - name: Checksums
         run: |
           cd dist
-          sha256sum *.tar.gz > SHA256SUMS
+          sha256sum *.tar.gz *.deb > SHA256SUMS
           cat SHA256SUMS
 
       # The release page is the one people read, and the generated notes are a
@@ -283,6 +321,7 @@ jobs:
         with:
           files: |
             dist/*.tar.gz
+            dist/*.deb
             dist/SHA256SUMS
           body_path: notes.md
           # A tag with a pre-release suffix — `v1.2.0-rc.1` — must not become

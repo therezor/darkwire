@@ -17,7 +17,7 @@
   "connect": {
     "title": "Server",
     "thisDevice": "This device",
-    "thisDeviceLater": "not in this version",
+    "inUse": "in use",
     "remote": "Another computer",
     "address": "Server address",
     "addressNote": "http://host:port, over your own network or a tunnel.",

@@ -1,5 +1,7 @@
 //! Which server: this device's, or another computer's by address.
 
+use std::path::PathBuf;
+
 use darkwire_i18n::device_keys as k;
 use darkwire_protocol::DEFAULT_WORKSPACE_ID;
 use gh0st_app::prelude::*;
@@ -10,6 +12,9 @@ use crate::net::sock::Target;
 use crate::pages::unwinding;
 
 const ADDRESS: u32 = 1;
+
+/// Where the server the package installs listens (`darkwire.socket`).
+pub const DEVICE_SOCKET: &str = "/run/darkwire/darkwire.sock";
 
 /// The server page.
 pub struct Connect {
@@ -41,34 +46,22 @@ impl Connect {
         drop(a);
         cx.ask(ADDRESS, dialog);
     }
-}
 
-impl Page for Connect {
-    fn title(&self) -> &str {
-        &self.title
+    /// The server in use is this device's.
+    fn on_device(&self) -> bool {
+        matches!(&self.app.borrow().server, Some(Target::Unix(path)) if path.as_os_str() == DEVICE_SOCKET)
     }
 
-    fn start(&mut self, _: &mut Cx) {
-        self.app.borrow_mut().depth += 1;
+    /// The address of the server in use, when it is not this device's.
+    fn remote(&self) -> Option<String> {
+        if self.on_device() {
+            return None;
+        }
+        self.app.borrow().server.as_ref().map(ToString::to_string)
     }
 
-    fn stop(&mut self, _: &mut Cx) {
-        self.app.borrow_mut().depth -= 1;
-    }
-
-    fn uncovered(&mut self, cx: &mut Cx) {
-        unwinding(&self.app, cx);
-    }
-
-    fn answer(&mut self, id: u32, answer: Answer, cx: &mut Cx) {
-        let (ADDRESS, Answer::Yes(text)) = (id, answer) else {
-            return;
-        };
-        let Some(target) = Target::parse(text.trim()) else {
-            let why = self.app.borrow().tr(k::connect::BAD_ADDRESS);
-            self.ask(cx, &text, Some(&why));
-            return;
-        };
+    /// Switches to `target`, keeping nothing of the server before it.
+    fn choose(&mut self, cx: &mut Cx, target: Target) {
         cx.settings().set_str(keys::SERVER, &target.to_string());
         cx.settings().set_str(keys::WORKSPACE, DEFAULT_WORKSPACE_ID);
         let link = {
@@ -98,37 +91,64 @@ impl Page for Connect {
         }
         cx.back();
     }
+}
+
+impl Page for Connect {
+    fn title(&self) -> &str {
+        &self.title
+    }
+
+    fn start(&mut self, _: &mut Cx) {
+        self.app.borrow_mut().depth += 1;
+    }
+
+    fn stop(&mut self, _: &mut Cx) {
+        self.app.borrow_mut().depth -= 1;
+    }
+
+    fn uncovered(&mut self, cx: &mut Cx) {
+        unwinding(&self.app, cx);
+    }
+
+    fn answer(&mut self, id: u32, answer: Answer, cx: &mut Cx) {
+        let (ADDRESS, Answer::Yes(text)) = (id, answer) else {
+            return;
+        };
+        let Some(target) = Target::parse(text.trim()) else {
+            let why = self.app.borrow().tr(k::connect::BAD_ADDRESS);
+            self.ask(cx, &text, Some(&why));
+            return;
+        };
+        self.choose(cx, target);
+    }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
         self.list.set_len(2);
-        if let Some(Action::Open(1)) = self.list.key(key) {
-            let current = self
-                .app
-                .borrow()
-                .server
-                .as_ref()
-                .map(ToString::to_string)
-                .unwrap_or_default();
-            self.ask(cx, &current, None);
+        match self.list.key(key) {
+            Some(Action::Open(0)) => {
+                self.choose(cx, Target::Unix(PathBuf::from(DEVICE_SOCKET)));
+            }
+            Some(Action::Open(1)) => {
+                let current = self.remote().unwrap_or_default();
+                self.ask(cx, &current, None);
+            }
+            _ => {}
         }
     }
 
     fn draw(&self, ui: &mut Ui) {
         let a = self.app.borrow();
-        let later = a.tr(k::connect::THIS_DEVICE_LATER);
-        let current = a
-            .server
-            .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_default();
+        let remote = self.remote().unwrap_or_default();
         let this_device = a.tr(k::connect::THIS_DEVICE);
-        let remote = a.tr(k::connect::REMOTE);
+        let in_use = a.tr(k::connect::IN_USE);
+        let another = a.tr(k::connect::REMOTE);
+        let mut device = Row::link(&this_device).icon("cpu");
+        if self.on_device() {
+            device = device.value(&in_use);
+        }
         ui.list(
             &self.list,
-            &[
-                Row::text(&this_device).icon("cpu").disabled(&later),
-                Row::link(&remote).value(&current).icon("globe"),
-            ],
+            &[device, Row::link(&another).value(&remote).icon("globe")],
         );
     }
 }

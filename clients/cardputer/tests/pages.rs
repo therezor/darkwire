@@ -35,6 +35,28 @@ fn https_is_refused_with_the_reason_under_the_field() {
 }
 
 #[test]
+fn this_device_dials_the_socket_the_package_installs() {
+    use darkwire_cardputer::net::sock::Target;
+    use darkwire_cardputer::pages::connect::DEVICE_SOCKET;
+
+    let (mut d, app) = first_run(320, 170);
+    assert_eq!(d.depth(), 2);
+    d.keys("enter");
+    assert_eq!(
+        app.borrow().server,
+        Some(Target::Unix(DEVICE_SOCKET.into()))
+    );
+    // No server answers there in a test, so Login asks.
+    assert_eq!(d.title(), app.borrow().tr("login.title"));
+    d.keys("esc");
+    assert_eq!(d.depth(), 1);
+    // Opened again, the device's row says it is the one in use.
+    d.keys("s");
+    assert_eq!(d.title(), app.borrow().tr("connect.title"));
+    assert_eq!(d.lint(), Vec::<String>::new());
+}
+
+#[test]
 fn esc_from_the_first_connect_leaves_the_list_saying_why() {
     let (mut d, app) = first_run(320, 240);
     d.keys("esc");
