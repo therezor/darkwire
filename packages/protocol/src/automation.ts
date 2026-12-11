@@ -16,6 +16,8 @@
 
 import { z } from 'zod';
 
+import { ClipSchema } from './messages.js';
+
 /**
  * The origin a scheduled run's session is recorded under.
  *
@@ -209,6 +211,8 @@ export const AutomationRunSchema = z.object({
    * annoyed to discover was silently dropped, and none of them is a failure.
    */
   warnings: z.array(z.string()).default([]),
+  /** Set when a client asked for long strings to be clipped. */
+  clipped: z.array(ClipSchema).optional(),
 });
 export type AutomationRun = z.infer<typeof AutomationRunSchema>;
 

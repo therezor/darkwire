@@ -33,6 +33,8 @@ use crate::version::SERVER_VERSION;
 pub enum QueryShape {
     /// A page of rows.
     PageQuery,
+    /// A page of runs, and how small they are.
+    RunsQuery,
     /// The session listing's filters.
     SessionListQuery,
     /// The notification listing's filters.
@@ -203,7 +205,7 @@ pub static ROUTE_DOCS: &[RouteDoc] = &[
         id: RouteId::AutomationRuns,
         summary: "One job's run history, newest first",
         body: None,
-        query: Some(QueryShape::PageQuery),
+        query: Some(QueryShape::RunsQuery),
         params: Some(PathShape::IdParams),
         responses: &[(200, "AutomationRunListResponse")],
     },
@@ -845,6 +847,7 @@ fn query_schema(shape: QueryShape) -> Value {
     let mut generator = darkwire_protocol::schemas::protocol_generator();
     match shape {
         QueryShape::PageQuery => schema_of::<PageQuery>(&mut generator),
+        QueryShape::RunsQuery => schema_of::<crate::queries::RunsQuery>(&mut generator),
         QueryShape::ContextQuery => {
             schema_of::<darkwire_protocol::rest::ContextQuery>(&mut generator)
         }

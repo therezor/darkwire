@@ -27,12 +27,13 @@ use darkwire_protocol::automation::{
 use darkwire_protocol::rest::{AutomationJobListResponse, AutomationRunListResponse};
 
 use crate::automation_store::{CreateJobInput, ListRuns, RunAfter, UpdateJobInput};
+use crate::clip::{MIN_CLIP_CHARS, clip_value};
 use crate::cursor::{
     AutomationRunCursor, assert_one_paging_mode, decode_automation_run_cursor,
     encode_automation_run_cursor, paginate,
 };
 use crate::errors::HttpError;
-use crate::queries::{IdParams, PageQuery};
+use crate::queries::{IdParams, RunsQuery};
 use crate::routes::{AppState, on_store};
 use crate::runtime::ServerRuntime;
 use crate::scheduler::{SchedulerPort, first_run_at};
@@ -283,7 +284,7 @@ pub async fn run(
 pub async fn runs(
     State(state): State<AppState>,
     Path(params): Path<IdParams>,
-    query: Result<Query<PageQuery>, QueryRejection>,
+    query: Result<Query<RunsQuery>, QueryRejection>,
 ) -> Result<Json<AutomationRunListResponse>, HttpError> {
     require_job(&state, &params.id).await?;
     let query = read_query(query)?;
@@ -329,8 +330,16 @@ pub async fn runs(
         true,
     );
 
+    let clip = match query.clip {
+        0 => 0,
+        chars => usize::try_from(chars.max(MIN_CLIP_CHARS)).unwrap_or(usize::MAX),
+    };
     Ok(Json(AutomationRunListResponse {
-        runs: page.rows,
+        runs: page
+            .rows
+            .into_iter()
+            .map(|run| clipped(run, clip))
+            .collect(),
         next_cursor: page.next_cursor,
         // The panel this feeds is a numbered pager: a job on a five-minute
         // schedule produces a few hundred runs a day, and "of 288" is the part
@@ -338,4 +347,23 @@ pub async fn runs(
         // the cursor stays valid whatever the caller asked for.
         total: as_u64(total),
     }))
+}
+
+/// `run` with each string longer than `limit` clipped, and listed.
+fn clipped(run: AutomationRun, limit: usize) -> AutomationRun {
+    if limit == 0 {
+        return run;
+    }
+    let Ok(value) = serde_json::to_value(&run) else {
+        return run;
+    };
+    match clip_value(&value, "", limit).and_then(|(value, clips)| {
+        Some((serde_json::from_value::<AutomationRun>(value).ok()?, clips))
+    }) {
+        Some((mut short, clips)) => {
+            short.clipped = clips;
+            short
+        }
+        None => run,
+    }
 }

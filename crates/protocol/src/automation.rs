@@ -19,6 +19,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::json::{MAX_SAFE_INTEGER, literal, positive, prefault, tagged_union};
+use crate::messages::Clip;
 
 /// The origin a scheduled run's session is recorded under.
 ///
@@ -411,6 +412,10 @@ pub struct AutomationRun {
     /// output truncated at the cap.
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// Set when a client asked for long strings to be clipped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[garde(dive)]
+    pub clipped: Vec<Clip>,
 }
 
 /// Job creation over REST. The server assigns `id`, timestamps and `state`.

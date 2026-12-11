@@ -275,6 +275,15 @@ describe('AutomationRunSchema', () => {
     expect(run).not.toHaveProperty('error');
     expect(run.warnings).toEqual(['deliver: true reached no channel']);
   });
+
+  it('lists what a clip cut, and is whole without one', () => {
+    expect(AutomationRunSchema.parse(base)).not.toHaveProperty('clipped');
+    const run = AutomationRunSchema.parse({
+      ...base,
+      clipped: [{ path: '/output', chars: 10_000 }],
+    });
+    expect(run.clipped).toEqual([{ path: '/output', chars: 10_000 }]);
+  });
 });
 
 describe('CreateAutomationJobSchema', () => {

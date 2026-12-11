@@ -95,6 +95,7 @@ impl SchedulerPort for FakeScheduler {
             output: None,
             session_key: None,
             warnings: Vec::new(),
+            clipped: Vec::new(),
         })
     }
 
@@ -661,6 +662,71 @@ fn seed_runs(
         ids.push(store.start_run(job_id, None).expect("a run").id);
     }
     ids
+}
+
+#[tokio::test]
+async fn run_history_clips_long_strings_when_asked_and_lists_them() {
+    let test = server();
+    let job = create_job(&test).await;
+    let id = job["id"].as_str().expect("an id").to_owned();
+    let store = automation_store(&test);
+    let run = seed_runs(&test, &store, &id, 1).remove(0);
+    let answer = format!("{}{}", "a".repeat(5_000), "z".repeat(5_000));
+    store
+        .finish_run(
+            &run,
+            &FinishRunInput {
+                status: RunStatus::Ok,
+                output: Some(answer.clone()),
+                error: None,
+                skip_reason: None,
+                warnings: vec!["short".to_owned()],
+            },
+        )
+        .expect("finished");
+    let runs = |query: &'static str| {
+        let path = format!("/api/automation/jobs/{id}/runs{query}");
+        let test = &test;
+        async move { send(test, Method::GET, &path, None).await }
+    };
+
+    let whole = runs("").await;
+    assert_eq!(whole.status, StatusCode::OK);
+    let row = &whole.json()["runs"][0];
+    assert_eq!(row["output"], json!(answer));
+    assert!(row.get("clipped").is_none(), "{row}");
+
+    let clipped = runs("?clip=1000").await;
+    assert_eq!(clipped.status, StatusCode::OK);
+    let row = &clipped.json()["runs"][0];
+    let output = row["output"].as_str().expect("an output");
+    assert!(output.len() < 1_200, "{}", output.len());
+    assert!(
+        output.starts_with('a') && output.ends_with('z'),
+        "head and tail kept"
+    );
+    assert_eq!(
+        row["clipped"],
+        json!([{"path": "/output", "chars": 10_000}])
+    );
+    assert_eq!(
+        row["warnings"],
+        json!(["short"]),
+        "short strings stay whole"
+    );
+    assert_eq!(row["id"], json!(run));
+
+    // Below the floor is the floor, as the transcript's clip is.
+    let floor = runs("?clip=1").await;
+    let output = floor.json()["runs"][0]["output"]
+        .as_str()
+        .expect("an output")
+        .to_owned();
+    let at_floor = runs("?clip=256").await;
+    assert_eq!(json!(output), at_floor.json()["runs"][0]["output"]);
+
+    let past = runs("?clip=1048577").await;
+    assert_eq!(past.status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 #[tokio::test]

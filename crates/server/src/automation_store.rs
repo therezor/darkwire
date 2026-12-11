@@ -262,6 +262,7 @@ fn row_to_run(row: &Row<'_>) -> Result<AutomationRun> {
         output: READ.optional_string(row, "output"),
         session_key: READ.optional_string(row, "session_key"),
         warnings: read_warnings(row),
+        clipped: Vec::new(),
     })
 }
 
@@ -676,6 +677,7 @@ impl AutomationStore {
             output: None,
             session_key,
             warnings: Vec::new(),
+            clipped: Vec::new(),
         })
     }
 

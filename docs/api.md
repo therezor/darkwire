@@ -239,13 +239,18 @@ Everything resolves inside the workspace jail.
 | PATCH  | `/api/automation/jobs/:id`      | `required` | Recomputes the next run when the schedule moves. |
 | DELETE | `/api/automation/jobs/:id`      | `required` | Cascades to the job's run history.               |
 | POST   | `/api/automation/jobs/:id/run`  | `required` | **202** with a `pending` run — see below.        |
-| GET    | `/api/automation/jobs/:id/runs` | `required` | Keyset-paged, newest first.                      |
+| GET    | `/api/automation/jobs/:id/runs` | `required` | Keyset-paged, newest first. Takes `clip`.        |
 
 `POST .../run` answers **202, not 200**. A turn takes minutes, and a handler that awaited
 one would hold the request open past every timeout between the browser and the server. The
 run row comes back `pending`; its result arrives later as a notification, and the client
 refreshes the run list. It is also the one route where a single HTTP call starts an
 unbounded agent turn, so it carries its own rate limit.
+
+The run list takes `clip=N` as [the transcript](#the-transcript) does: each string longer
+than `N` UTF-16 units keeps its head and tail, and the run lists the cut in `clipped`. A
+run's `output` is the agent's whole answer, so a client with little memory asks for a page
+of runs clipped and opens the run's session for the rest.
 
 A cron expression the scheduler cannot honour is a **422 naming the field**, not a 500:
 `parse_cron` answers with a `config` error, whose default mapping is a 500 because a config error

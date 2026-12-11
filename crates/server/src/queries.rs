@@ -69,6 +69,29 @@ pub struct PageQuery {
     pub offset: Option<u32>,
 }
 
+/// `GET /api/automation/jobs/:id/runs`.
+#[derive(Debug, Clone, Deserialize, JsonSchema, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct RunsQuery {
+    /// Rows per page.
+    #[serde(default = "default_page_limit")]
+    #[garde(range(min = 1, max = MAX_PAGE_LIMIT))]
+    pub limit: u32,
+    /// Opaque; echoed back from `nextCursor`.
+    #[serde(default)]
+    #[garde(skip)]
+    pub cursor: Option<String>,
+    /// Rows to skip from the top, for a numbered pager. See [`PageQuery`].
+    #[serde(default)]
+    #[garde(skip)]
+    pub offset: Option<u32>,
+    /// Clips each string longer than this many UTF-16 units, as the
+    /// transcript's `clip` does. `0` is off.
+    #[serde(default)]
+    #[garde(range(max = MAX_CLIP_CHARS))]
+    pub clip: u64,
+}
+
 /// The columns `GET /api/sessions` will order by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
