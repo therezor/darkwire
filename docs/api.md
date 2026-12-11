@@ -109,7 +109,7 @@ entry whether or not `x` exists. A path the schema does not reach is a 404.
 | GET / PATCH / DELETE | `/api/sessions/:key`               | `required` | `PATCH` renames, or moves the session to another agent or workspace.                        |
 | GET / DELETE         | `/api/sessions/:key/messages`      | `required` | [The transcript](#the-transcript). `order=desc` reads from the end.                         |
 | GET                  | `/api/sessions/:key/context`       | `required` | What would be sent to the model, and the token breakdown. `?summary=true`: totals only.     |
-| GET                  | `/api/sessions/:key/turns`         | `required` | Per-turn stats: model, provider, iterations, stop reason, tokens.                           |
+| GET                  | `/api/sessions/:key/turns`         | `required` | Per-turn stats: model, provider, iterations, stop reason, tokens. `turnId` reads one turn.  |
 | GET                  | `/api/sessions/:key/calls/:callId` | `required` | [One tool call](#one-tool-call), whole or a slice at a time.                                |
 | GET                  | `/api/sessions/:key/messages/:seq` | `required` | One row, or a slice of one string in it. [The transcript](#the-transcript).                 |
 | GET / DELETE         | `/api/sessions/:key/tasks`         | `required` | The plan the session is running on, as the `todo` tool left it. `DELETE` empties it.        |

@@ -450,7 +450,7 @@ pub struct DeleteQuery {
 
 /// `GET /api/sessions/:key/turns`.
 ///
-/// Deliberately not [`PageQuery`]. There is no turn cursor — `turn_stats` is
+/// Deliberately not [`PageQuery`]. There is no turn cursor: `turn_stats` is
 /// read newest-first off one index and a conversation has orders of magnitude
 /// fewer turns than messages. Accepting a `cursor` that is then ignored would
 /// put a parameter in the OpenAPI document that the server does not honour,
@@ -462,6 +462,10 @@ pub struct TurnsQuery {
     #[serde(default = "default_page_limit")]
     #[garde(range(min = 1, max = MAX_PAGE_LIMIT))]
     pub limit: u32,
+    /// Only this turn. None of the session's turns is an empty list.
+    #[serde(default)]
+    #[garde(length(min = 1))]
+    pub turn_id: Option<String>,
 }
 
 /// A route addressed by session key.

@@ -32,7 +32,8 @@ a test holds equal; what you install is one binary, `darkwire`.
   takes `order=desc` to page newest first, `clip` to clip long strings, and
   `reasoning=false` to leave reasoning out. `GET /api/sessions/:key/messages/:seq` reads
   back what was cut, a slice at a time. See [API](docs/api.md#the-transcript). The run list
-  (`GET /api/automation/jobs/:id/runs`) takes the same `clip`.
+  (`GET /api/automation/jobs/:id/runs`) takes the same `clip`, and
+  `GET /api/sessions/:key/turns?turnId=` reads one turn however old.
 - **One tool call, whole.** `GET /api/sessions/:key/calls/:callId` answers with a call's
   arguments or result, or a slice of one long string in them. It finds a call still
   waiting for approval or running, before it is stored. See

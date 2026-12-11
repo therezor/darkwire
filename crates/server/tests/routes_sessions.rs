@@ -1237,6 +1237,42 @@ async fn the_turn_listing_honours_its_limit() {
 }
 
 #[tokio::test]
+async fn one_turn_is_read_by_id_past_the_limit_and_in_its_session_only() {
+    let test = server();
+    seed_session(&test, "s-1", "Planning", 1);
+    seed_session(&test, "s-2", "Other", 1);
+    let store = store(&test);
+    store
+        .record_turn_stats(&turn_stats("s-1", "turn-1", 1_700_000_000_000))
+        .unwrap();
+    store
+        .record_turn_stats(&turn_stats("s-1", "turn-2", 1_700_000_100_000))
+        .unwrap();
+    store
+        .record_turn_stats(&turn_stats("s-2", "turn-3", 1_700_000_200_000))
+        .unwrap();
+    let ids = |answer: &Value| -> Vec<String> {
+        answer["turns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["turnId"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    let newest = get(&test, "/api/sessions/s-1/turns?limit=1").await;
+    assert_eq!(ids(newest.json()), ["turn-2"]);
+    let older = get(&test, "/api/sessions/s-1/turns?limit=1&turnId=turn-1").await;
+    assert_eq!(older.status, StatusCode::OK);
+    assert_eq!(ids(older.json()), ["turn-1"]);
+    let elsewhere = get(&test, "/api/sessions/s-1/turns?turnId=turn-3").await;
+    assert_eq!(elsewhere.status, StatusCode::OK);
+    assert!(ids(elsewhere.json()).is_empty());
+    let empty = get(&test, "/api/sessions/s-1/turns?turnId=").await;
+    assert_eq!(empty.status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
 async fn the_turn_listing_takes_no_cursor() {
     let test = server();
     seed_session(&test, "s-1", "Planning", 1);

@@ -1711,6 +1711,26 @@ fn records_and_reads_back_a_turn() {
 }
 
 #[test]
+fn reads_one_turn_of_its_own_session_only() {
+    let store = store_with_session();
+    store
+        .ensure_session("other", CreateSession::default())
+        .unwrap();
+    store.record_turn_stats(&stats("t1")).unwrap();
+    store.record_turn_stats(&stats("t2")).unwrap();
+    store
+        .record_turn_stats(&TurnStatsRecord {
+            session_key: "other".to_owned(),
+            ..stats("t3")
+        })
+        .unwrap();
+
+    assert_eq!(store.turn_stat("s", "t1").unwrap(), Some(stats("t1")));
+    assert_eq!(store.turn_stat("s", "t3").unwrap(), None);
+    assert_eq!(store.turn_stat("s", "nope").unwrap(), None);
+}
+
+#[test]
 fn leaves_the_timings_absent_rather_than_zero_when_nothing_measured_them() {
     let store = store_with_session();
     store.record_turn_stats(&stats("t1")).unwrap();

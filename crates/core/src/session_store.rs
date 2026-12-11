@@ -1644,6 +1644,17 @@ impl SessionStore {
         rows.collect()
     }
 
+    /// One of a session's turns. `None` when the session has no such turn,
+    /// including a turn of another session.
+    pub fn turn_stat(&self, session_key: &str, turn_id: &str) -> Result<Option<TurnStatsRecord>> {
+        let guard = self.db.lock();
+        let mut statement = guard
+            .prepare_cached("SELECT * FROM turn_stats WHERE session_key = ? AND turn_id = ?")?;
+        let mut rows =
+            statement.query_and_then(params![session_key, turn_id], row_to_turn_stats)?;
+        rows.next().transpose()
+    }
+
     /// The question that started the session's latest turn: that turn's
     /// earliest user row.
     ///

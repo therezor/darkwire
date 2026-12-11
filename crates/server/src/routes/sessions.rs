@@ -837,7 +837,11 @@ pub async fn turns(
     require_session(&store, &params.key).await?;
     let key = params.key.clone();
     let limit = usize::try_from(query.limit).unwrap_or(usize::MAX);
-    let turns = blocking(move || store.turn_stats(&key, Some(limit))).await?;
+    let turns = blocking(move || match &query.turn_id {
+        Some(turn) => Ok(store.turn_stat(&key, turn)?.into_iter().collect()),
+        None => store.turn_stats(&key, Some(limit)),
+    })
+    .await?;
 
     Ok(Json(TurnStatsResponse {
         session_key: params.key.clone(),
