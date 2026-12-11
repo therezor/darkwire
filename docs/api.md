@@ -247,10 +247,12 @@ run row comes back `pending`; its result arrives later as a notification, and th
 refreshes the run list. It is also the one route where a single HTTP call starts an
 unbounded agent turn, so it carries its own rate limit.
 
-The run list takes `clip=N` as [the transcript](#the-transcript) does: each string longer
-than `N` UTF-16 units keeps its head and tail, and the run lists the cut in `clipped`. A
-run's `output` is the agent's whole answer, so a client with little memory asks for a page
-of runs clipped and opens the run's session for the rest.
+The run list takes `clip=N` as [the transcript](#the-transcript) does: each of a run's
+`output`, `error`, `skipReason` and `warnings` longer than `N` UTF-16 units keeps its head
+and tail, and the run lists the cut in `clipped`. Its ids are never clipped. A run's
+`output` is the agent's whole answer, so a client with little memory asks for a page of
+runs clipped. The rest is in the run's session when it has one, and in the list read
+without `clip`.
 
 A cron expression the scheduler cannot honour is a **422 naming the field**, not a 500:
 `parse_cron` answers with a `config` error, whose default mapping is a 500 because a config error

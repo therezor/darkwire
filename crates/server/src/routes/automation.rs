@@ -24,10 +24,11 @@ use darkwire_protocol::automation::{
     AutomationJob, AutomationPayload, AutomationRun, AutomationSchedule, CreateAutomationJob,
     UpdateAutomationJob,
 };
+use darkwire_protocol::messages::Clip;
 use darkwire_protocol::rest::{AutomationJobListResponse, AutomationRunListResponse};
 
 use crate::automation_store::{CreateJobInput, ListRuns, RunAfter, UpdateJobInput};
-use crate::clip::{MIN_CLIP_CHARS, clip_value};
+use crate::clip::{MIN_CLIP_CHARS, clip_text};
 use crate::cursor::{
     AutomationRunCursor, assert_one_paging_mode, decode_automation_run_cursor,
     encode_automation_run_cursor, paginate,
@@ -330,16 +331,18 @@ pub async fn runs(
         true,
     );
 
-    let clip = match query.clip {
-        0 => 0,
-        chars => usize::try_from(chars.max(MIN_CLIP_CHARS)).unwrap_or(usize::MAX),
+    let runs = match query.clip {
+        0 => page.rows,
+        chars => {
+            let limit = usize::try_from(chars.max(MIN_CLIP_CHARS)).unwrap_or(usize::MAX);
+            page.rows
+                .into_iter()
+                .map(|run| clipped(run, limit))
+                .collect()
+        }
     };
     Ok(Json(AutomationRunListResponse {
-        runs: page
-            .rows
-            .into_iter()
-            .map(|run| clipped(run, clip))
-            .collect(),
+        runs,
         next_cursor: page.next_cursor,
         // The panel this feeds is a numbered pager: a job on a five-minute
         // schedule produces a few hundred runs a day, and "of 288" is the part
@@ -349,21 +352,28 @@ pub async fn runs(
     }))
 }
 
-/// `run` with each string longer than `limit` clipped, and listed.
-fn clipped(run: AutomationRun, limit: usize) -> AutomationRun {
-    if limit == 0 {
-        return run;
-    }
-    let Ok(value) = serde_json::to_value(&run) else {
-        return run;
-    };
-    match clip_value(&value, "", limit).and_then(|(value, clips)| {
-        Some((serde_json::from_value::<AutomationRun>(value).ok()?, clips))
-    }) {
-        Some((mut short, clips)) => {
-            short.clipped = clips;
-            short
+/// `run` with its long text clipped, and listed. Its ids are left whole, so
+/// a clipped run still opens its chat.
+fn clipped(mut run: AutomationRun, limit: usize) -> AutomationRun {
+    let mut clips = Vec::new();
+    let mut take = |path: String, text: &mut String| {
+        if let Some((short, chars)) = clip_text(text, limit) {
+            *text = short;
+            clips.push(Clip { path, chars });
         }
-        None => run,
+    };
+    for (path, text) in [
+        ("/output", run.output.as_mut()),
+        ("/error", run.error.as_mut()),
+        ("/skipReason", run.skip_reason.as_mut()),
+    ] {
+        if let Some(text) = text {
+            take(path.to_owned(), text);
+        }
     }
+    for (at, warning) in run.warnings.iter_mut().enumerate() {
+        take(format!("/warnings/{at}"), warning);
+    }
+    run.clipped = clips;
+    run
 }

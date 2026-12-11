@@ -678,9 +678,9 @@ async fn run_history_clips_long_strings_when_asked_and_lists_them() {
             &FinishRunInput {
                 status: RunStatus::Ok,
                 output: Some(answer.clone()),
-                error: None,
-                skip_reason: None,
-                warnings: vec!["short".to_owned()],
+                error: Some("e".repeat(3_000)),
+                skip_reason: Some("s".repeat(2_000)),
+                warnings: vec!["short".to_owned(), "w".repeat(1_500)],
             },
         )
         .expect("finished");
@@ -707,13 +707,18 @@ async fn run_history_clips_long_strings_when_asked_and_lists_them() {
     );
     assert_eq!(
         row["clipped"],
-        json!([{"path": "/output", "chars": 10_000}])
+        json!([
+            {"path": "/output", "chars": 10_000},
+            {"path": "/error", "chars": 3_000},
+            {"path": "/skipReason", "chars": 2_000},
+            {"path": "/warnings/1", "chars": 1_500},
+        ])
     );
-    assert_eq!(
-        row["warnings"],
-        json!(["short"]),
-        "short strings stay whole"
-    );
+    for field in ["error", "skipReason"] {
+        assert!(row[field].as_str().expect("text").len() < 1_200, "{field}");
+    }
+    assert_eq!(row["warnings"][0], "short", "short strings stay whole");
+    assert!(row["warnings"][1].as_str().expect("text").len() < 1_200);
     assert_eq!(row["id"], json!(run));
 
     // Below the floor is the floor, as the transcript's clip is.
