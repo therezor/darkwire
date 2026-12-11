@@ -175,6 +175,7 @@
     "subagentsEmpty": "No subagents. This agent does all its own work.",
     "subagentsNoneAvailable": "There is no other agent to delegate to yet. Create one, and it can be added here.",
     "subagentsSection": "Subagents",
+    "subagentTimeout": "Subagent timeout (seconds)",
     "summaryAsking": "{{count}} asks first",
     "summaryAsking_one": "",
     "summaryAsking_other": "",
@@ -860,6 +861,7 @@
       "authTitle": "Authorization",
       "authUrl": "Authorization URL",
       "backToExtensions": "Back to Extensions",
+      "callbackTimeout": "Sign-in wait (seconds)",
       "clientId": "Client ID",
       "clientIdHint": "Leave as issued if the server registers clients dynamically.",
       "command": "Command",
@@ -956,6 +958,11 @@
         "label": "Tools",
         "summary": "How this install reaches the web, for the web_fetch and web_search tools."
       }
+    },
+    "server": {
+      "mediaLinkLifetime": "Media links last (minutes)",
+      "mediaLinkLifetimeHint": "How long a link that shows a workspace file keeps working.",
+      "sessionLifetime": "A sign-in lasts (days)"
     },
     "title": "Settings",
     "tools": {

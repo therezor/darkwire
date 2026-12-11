@@ -277,6 +277,53 @@ fn form_schemas() -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// Every property named `*Ms` in `schema`, with the path to it.
+fn millisecond_fields(
+    schema: &serde_json::Value,
+    at: &str,
+    out: &mut Vec<(String, serde_json::Value)>,
+) {
+    match schema {
+        serde_json::Value::Object(map) => {
+            if let Some(serde_json::Value::Object(props)) = map.get("properties") {
+                for (name, prop) in props {
+                    if name.ends_with("Ms") {
+                        out.push((format!("{at}/{name}"), prop.clone()));
+                    }
+                }
+            }
+            for (key, value) in map {
+                millisecond_fields(value, &format!("{at}/{key}"), out);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for (i, value) in items.iter().enumerate() {
+                millisecond_fields(value, &format!("{at}/{i}"), out);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn a_millisecond_field_is_shown_in_a_unit_people_type() {
+    let mut fields = Vec::new();
+    for schema in form_schemas() {
+        millisecond_fields(&schema, "", &mut fields);
+    }
+    assert!(fields.len() > 3, "{}", fields.len());
+    let bare: Vec<_> = fields
+        .into_iter()
+        .filter(|(_, field)| {
+            let shown = field.get("x-darkwire-scale").is_some()
+                || field.get("x-darkwire-instant").is_some();
+            !shown || field.get("x-darkwire-label").is_none()
+        })
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(bare, Vec::<String>::new(), "no label and scale");
+}
+
 #[test]
 fn every_label_and_help_names_a_web_key() {
     let path = concat!(

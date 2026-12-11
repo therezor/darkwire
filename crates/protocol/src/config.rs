@@ -185,6 +185,7 @@ pub struct AgentSettings {
     /// Cap on one delegated run. `0` disables it.
     #[serde(default)]
     #[garde(range(max = MAX_SAFE_INTEGER))]
+    #[schemars(extend("x-darkwire-label" = "agents.subagentTimeout", "x-darkwire-help" = "agents.zeroDisablesHint", "x-darkwire-scale" = 1000))]
     pub subagent_timeout_ms: u64,
     /// Background jobs one session may run at once. `0` turns them off.
     #[serde(default = "default_background_jobs")]
@@ -387,6 +388,7 @@ pub struct AuthConfig {
     #[serde(default = "default_session_ttl_ms")]
     #[garde(range(min = 1, max = MAX_SAFE_INTEGER))]
     #[schemars(transform = positive)]
+    #[schemars(extend("x-darkwire-label" = "settings.server.sessionLifetime", "x-darkwire-scale" = 86_400_000))]
     pub session_ttl_ms: u64,
     /// Login attempts per minute. `0` disables the limit.
     #[serde(default)]
@@ -396,6 +398,7 @@ pub struct AuthConfig {
     #[serde(default = "default_signed_url_ttl_ms")]
     #[garde(range(min = 1, max = MAX_SAFE_INTEGER))]
     #[schemars(transform = positive)]
+    #[schemars(extend("x-darkwire-label" = "settings.server.mediaLinkLifetime", "x-darkwire-help" = "settings.server.mediaLinkLifetimeHint", "x-darkwire-scale" = 60_000))]
     pub signed_url_ttl_ms: u64,
 }
 
@@ -730,6 +733,7 @@ pub struct McpOAuthConfig {
     /// How long to wait for the browser to come back. `0` disables the limit.
     #[serde(default)]
     #[garde(range(max = MAX_SAFE_INTEGER))]
+    #[schemars(extend("x-darkwire-label" = "settings.mcp.callbackTimeout", "x-darkwire-help" = "agents.zeroDisablesHint", "x-darkwire-scale" = 1000))]
     pub callback_timeout_ms: u64,
 }
 
