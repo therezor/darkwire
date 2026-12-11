@@ -7,7 +7,7 @@ use std::os::unix::net::UnixListener;
 use std::rc::Rc;
 use std::thread;
 
-use darkwire_cardputer::net::fetch::Fetches;
+use darkwire_cardputer::net::fetch::{ANSWER_MS, Fetches, SLOWEST_SEND_BYTES_PER_S};
 use darkwire_cardputer::net::http::request;
 use darkwire_cardputer::net::sock::Addr;
 use gh0st_app::prelude::*;
@@ -75,16 +75,22 @@ fn probe(addr: Addr) -> (Outcome, Driver, Rc<RefCell<u32>>) {
     probe_with(addr, None)
 }
 
-fn probe_with(addr: Addr, body: Option<Vec<u8>>) -> (Outcome, Driver, Rc<RefCell<u32>>) {
+/// A probe started against `addr`, and where its answer lands.
+fn started(addr: Addr, body: Option<Vec<u8>>) -> (Driver, Answer, Rc<RefCell<u32>>) {
     let answer: Answer = Rc::default();
     let wakes = Rc::new(RefCell::new(0));
-    let mut d = Driver::new(Probe {
+    let d = Driver::new(Probe {
         addr,
         body,
         fetches: Fetches::default(),
         answer: answer.clone(),
         wakes: wakes.clone(),
     });
+    (d, answer, wakes)
+}
+
+fn probe_with(addr: Addr, body: Option<Vec<u8>>) -> (Outcome, Driver, Rc<RefCell<u32>>) {
+    let (mut d, answer, wakes) = started(addr, body);
     for _ in 0..200 {
         if answer.borrow().is_some() {
             break;
@@ -180,4 +186,114 @@ fn a_request_past_what_the_sdk_queues_is_refused_before_it_connects() {
     let (result, _d, _) = probe_with(Addr::Tcp(addr), Some(body));
     assert_eq!(result.unwrap_err(), "TooLarge");
     assert!(listener.accept().is_err(), "nothing connected");
+}
+
+/// Reads one request's head, and its body when it names one.
+fn read_request(stream: &mut impl Read) -> usize {
+    let mut seen = Vec::new();
+    let mut buf = [0; 16 * 1024];
+    let head = loop {
+        let n = stream.read(&mut buf).unwrap();
+        assert!(n > 0, "the request ended early");
+        seen.extend_from_slice(&buf[..n]);
+        if let Some(i) = seen.windows(4).position(|w| w == b"\r\n\r\n") {
+            break i + 4;
+        }
+    };
+    let text = String::from_utf8_lossy(&seen[..head]).to_lowercase();
+    let length: usize = text
+        .lines()
+        .find_map(|l| l.strip_prefix("content-length:"))
+        .map_or(0, |v| v.trim().parse().unwrap());
+    while seen.len() < head + length {
+        let n = stream.read(&mut buf).unwrap();
+        assert!(n > 0, "the body ended early");
+        seen.extend_from_slice(&buf[..n]);
+    }
+    length
+}
+
+#[test]
+fn an_answer_still_coming_after_the_wait_is_not_cut_off() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (more, next) = std::sync::mpsc::channel::<&'static [u8]>();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        read_request(&mut stream);
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nab")
+            .unwrap();
+        for part in next {
+            stream.write_all(part).unwrap();
+        }
+    });
+    let (mut d, answer, _) = started(Addr::Tcp(addr), None);
+    d.pump(300);
+    // Each part comes within the wait, and together they take longer.
+    d.wait(ANSWER_MS - 5_000);
+    more.send(b"cd").unwrap();
+    d.pump(300);
+    d.wait(ANSWER_MS - 5_000);
+    assert!(answer.borrow().is_none(), "{:?}", answer.borrow());
+    more.send(b"ef").unwrap();
+    drop(more);
+    for _ in 0..40 {
+        if answer.borrow().is_some() {
+            break;
+        }
+        d.pump(25);
+    }
+    assert_eq!(
+        answer.borrow_mut().take(),
+        Some(Ok((200, b"abcdef".to_vec())))
+    );
+    server.join().unwrap();
+}
+
+#[test]
+fn an_answer_that_goes_quiet_times_out() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop, stopped) = std::sync::mpsc::channel::<()>();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        read_request(&mut stream);
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nab")
+            .unwrap();
+        let _ = stopped.recv();
+    });
+    let (mut d, answer, _) = started(Addr::Tcp(addr), None);
+    d.pump(300);
+    d.wait(ANSWER_MS - 1_000);
+    assert!(answer.borrow().is_none());
+    d.wait(2_000);
+    assert_eq!(answer.borrow_mut().take(), Some(Err("Timeout".to_owned())));
+    stop.send(()).unwrap();
+    server.join().unwrap();
+}
+
+#[test]
+fn a_large_body_gets_longer_for_its_answer() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop, stopped) = std::sync::mpsc::channel::<()>();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let length = read_request(&mut stream);
+        let _ = stopped.recv();
+        length
+    });
+    let body = vec![b'x'; 512 * 1024];
+    let (mut d, answer, _) = started(Addr::Tcp(addr), Some(body));
+    d.pump(300);
+    // 512 KiB at the slowest rate is 32 s more than an empty request gets.
+    let more = 512 * 1024 * 1000 / SLOWEST_SEND_BYTES_PER_S;
+    d.wait(ANSWER_MS + more - 1_000);
+    assert!(answer.borrow().is_none(), "{:?}", answer.borrow());
+    d.wait(2_000);
+    assert_eq!(answer.borrow_mut().take(), Some(Err("Timeout".to_owned())));
+    stop.send(()).unwrap();
+    assert_eq!(server.join().unwrap(), 512 * 1024);
 }

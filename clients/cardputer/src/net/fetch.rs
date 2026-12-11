@@ -12,8 +12,14 @@ use super::sock::{Addr, ReadEnd, Sock};
 /// How long a connect may take.
 pub const CONNECT_MS: u64 = 10_000;
 
-/// How long an answer may take once the request is out.
+/// How long an answer may go quiet once the request is out. Bytes coming in
+/// start the wait again, so a large answer on a slow link is not cut off.
 pub const ANSWER_MS: u64 = 30_000;
+
+/// The slowest a request body is expected to go out. The SDK says nothing
+/// as a body leaves, so the first wait grows by the time this rate takes to
+/// send it.
+pub const SLOWEST_SEND_BYTES_PER_S: u64 = 16 * 1024;
 
 /// The most a response body may be.
 pub const MAX_BODY: usize = 2 * 1024 * 1024;
@@ -193,6 +199,12 @@ impl Fetch {
             cx.unwatch(watch);
             cx.cancel(timer);
         } else {
+            let timer = if bytes.is_empty() {
+                timer
+            } else {
+                cx.cancel(timer);
+                cx.after(ANSWER_MS)
+            };
             self.stage = Some(Stage::Waiting {
                 sock,
                 watch,
@@ -241,10 +253,12 @@ impl Fetch {
             }
             (_, Connect::Done(sock, watch)) => {
                 cx.write(watch, &request);
+                let sending = u64::try_from(request.len()).unwrap_or(u64::MAX);
                 self.stage = Some(Stage::Waiting {
                     sock,
                     watch,
-                    timer: cx.after(ANSWER_MS),
+                    timer: cx
+                        .after(ANSWER_MS + sending.saturating_mul(1000) / SLOWEST_SEND_BYTES_PER_S),
                     reader: Reader::new(MAX_BODY),
                 });
                 None
