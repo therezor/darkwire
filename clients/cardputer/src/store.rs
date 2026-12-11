@@ -12,7 +12,7 @@ use darkwire_protocol::subagent::SubagentRunRef;
 use darkwire_protocol::tasks::TaskItem;
 use darkwire_protocol::tools::ToolRisk;
 use darkwire_protocol::ws::{
-    NestedAgentEvent, PendingApproval, RunningJob, ServerMessage, ToolApprovalRequest,
+    NestedAgentEvent, PendingApproval, Posted, RunningJob, ServerMessage, ToolApprovalRequest,
 };
 use serde_json::Value;
 
@@ -128,6 +128,8 @@ pub struct Transcript {
     pub live: Vec<Entry>,
     /// The running turn's id.
     pub turn: Option<String>,
+    /// The message this app sent that the running turn answers.
+    pub question: Option<String>,
     /// Sent messages not stored yet.
     pub pending: Vec<Pending>,
     /// The newest stored row read: where a branch after the last entry ends.
@@ -322,6 +324,38 @@ impl Transcript {
         })
     }
 
+    /// A turn started, or a resume replayed its start.
+    fn start_turn(&mut self, turn: &str, posted: Option<&Posted>) {
+        // A replayed start keeps the question it already took.
+        if self.turn.as_deref() != Some(turn) {
+            self.question = if posted.is_some() {
+                None
+            } else {
+                self.take_question()
+            };
+        }
+        self.turn = Some(turn.to_owned());
+        self.live.clear();
+        if let Some(question) = self.question.clone() {
+            self.push_live(Item::User(question));
+        }
+        if let Some(posted) = posted {
+            self.push_live(Item::Note(Tone::Info, posted.text.clone()));
+        }
+    }
+
+    /// The oldest message the server took and has not answered: the server
+    /// runs a conversation's messages in the order it took them. A turn
+    /// another client started while this one's message waited takes it
+    /// early, until the tail is read again.
+    fn take_question(&mut self) -> Option<String> {
+        let at = self
+            .pending
+            .iter()
+            .position(|p| p.acked && p.refused.is_none())?;
+        Some(self.pending.remove(at).text)
+    }
+
     fn push_live(&mut self, item: Item) {
         self.live.push(Entry {
             seq: 0,
@@ -498,11 +532,7 @@ impl Store {
         match message {
             ServerMessage::TurnStart(start) => {
                 if let Some(t) = self.open_on(&start.event.session_key) {
-                    t.turn = Some(start.event.turn_id.clone());
-                    t.live.clear();
-                    if let Some(posted) = &start.event.posted {
-                        t.push_live(Item::Note(Tone::Info, posted.text.clone()));
-                    }
+                    t.start_turn(&start.event.turn_id, start.event.posted.as_ref());
                     self.busy = true;
                     self.queued = self.queued.saturating_sub(1);
                 }

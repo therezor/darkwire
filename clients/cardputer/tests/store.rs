@@ -256,6 +256,66 @@ fn errors_land_on_the_message_the_turn_or_a_toast() {
     assert_eq!(effects, vec![Effect::Toast("huh".into())]);
 }
 
+fn start(turn: &str, posted: bool) -> ServerMessage {
+    let mut v = json!({"type": "turn.start", "seq": 2, "sessionKey": "s1", "turnId": turn, "agentId": "a", "model": "m", "provider": "p"});
+    if posted {
+        v["posted"] = json!({"text": "A job finished.", "from": {"kind": "exec", "id": "j1", "label": "build", "status": "ok"}});
+    }
+    frame(v)
+}
+
+fn ack(id: &str) -> ServerMessage {
+    frame(
+        json!({"type": "message.ack", "seq": 1, "sessionKey": "s1", "messageId": "x", "clientMessageId": id}),
+    )
+}
+
+#[test]
+fn a_turn_shows_the_message_it_answers_above_its_frames() {
+    let end = |turn: &str| {
+        frame(
+            json!({"type": "turn.end", "seq": 4, "sessionKey": "s1", "turnId": turn, "stopReason": "complete"}),
+        )
+    };
+    let pending = |store: &Store| -> Vec<String> {
+        let t = store.transcript.as_ref().unwrap();
+        t.pending.iter().map(|p| p.text.clone()).collect()
+    };
+    let mut store = opened();
+    store.sent("m1", "first");
+    store.sent("m2", "second");
+    store.sent("m3", "third");
+    store.apply(&ack("m1"), 0);
+    store.apply(&start("t1", false), 0);
+    store.apply(&frame(json!({"type": "assistant.delta", "seq": 3, "sessionKey": "s1", "turnId": "t1", "text": "Hi"})), 0);
+    assert_eq!(
+        shown(&store),
+        [Item::User("first".into()), Item::Answer("Hi".into())]
+    );
+    assert_eq!(pending(&store), ["second", "third"]);
+
+    // A resume replays the start: the question stays, once.
+    store.apply(&start("t1", false), 0);
+    assert_eq!(shown(&store), [Item::User("first".into())]);
+
+    // Not one the server has not taken.
+    store.apply(&end("t1"), 0);
+    store.apply(&start("t2", false), 0);
+    assert_eq!(pending(&store), ["second", "third"]);
+
+    // Not one it refused, nor for a turn it opened with a result.
+    store.apply(&ack("m2"), 0);
+    store.apply(&frame(json!({"type": "error", "code": "bad_request", "message": "no", "clientMessageId": "m2"})), 0);
+    store.apply(&ack("m3"), 0);
+    store.apply(&end("t2"), 0);
+    store.apply(&start("t3", true), 0);
+    assert_eq!(pending(&store), ["second", "third"]);
+    store.apply(&end("t3"), 0);
+    store.apply(&start("t4", false), 0);
+    assert_eq!(shown(&store).first(), Some(&Item::User("third".into())));
+    assert_eq!(pending(&store), ["second"]);
+}
+
 #[test]
 fn a_sent_message_stays_until_its_row_is_read() {
     let mut store = opened();

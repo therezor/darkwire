@@ -363,12 +363,12 @@ fn a_message_gets_an_answer() {
     assert_eq!(d.depth(), 2, "Enter on an empty list starts a chat");
     d.keys("enter\ntype hello\nenter");
     until(&mut d, &app, "the answer", |a| {
-        let sent = a
-            .store
-            .transcript
-            .as_ref()
-            .is_some_and(|t| t.pending.is_empty());
-        !a.store.busy && sent && answers(a).iter().any(|t| t.trim() == ANSWER)
+        // The question's row read back: a seq of its own.
+        let stored = a.store.transcript.as_ref().is_some_and(|t| {
+            t.entries()
+                .any(|e| e.seq > 0 && e.item == Item::User("hello".into()))
+        });
+        !a.store.busy && stored && answers(a).iter().any(|t| t.trim() == ANSWER)
     });
     {
         let a = app.borrow();
@@ -407,12 +407,11 @@ fn a_message_gets_an_answer() {
     until(&mut d, &app, "the stored chat", |a| answers(a).len() == 1);
     d.keys("enter\ntype again\nenter");
     until(&mut d, &app, "the second answer", |a| {
-        let sent = a
-            .store
-            .transcript
-            .as_ref()
-            .is_some_and(|t| t.pending.is_empty());
-        !a.store.busy && sent && answers(a).len() == 2
+        let stored = a.store.transcript.as_ref().is_some_and(|t| {
+            t.entries()
+                .any(|e| e.seq > 0 && e.item == Item::User("again".into()))
+        });
+        !a.store.busy && stored && answers(a).len() == 2
     });
 
     // Signed out elsewhere: the chat closes and Login opens over the list.
