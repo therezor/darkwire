@@ -54,6 +54,8 @@ a test holds equal; what you install is one binary, `darkwire`.
   with `server.listen.tcp: false`, instead of it. A peer there is counted by its user for
   the throttle and the rate limits. The ready file's `port` is `null` with TCP off. See
   [Configuration](docs/configuration.md#serverlisten).
+- **Idle exit.** `server.idleExitMinutes` stops a socket-activated server once nothing has
+  used it for that long. See [Configuration](docs/configuration.md#serveridleexitminutes).
 - **Socket activation.** Started with sockets handed over (`LISTEN_FDS`), `darkwire
 serve` listens on those alone: one TCP and one Unix stream socket at most. See
   [Configuration](docs/configuration.md#serverlisten).

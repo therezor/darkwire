@@ -207,6 +207,7 @@
     "description": "Serve the web UI and the API on one port.",
     "firstRun": "First run.",
     "firstRunBody": "Open the URL above and enter this one-time code:",
+    "firstRunBodySocket": "Enter this one-time code in the app that connects to the socket above:",
     "listening": "DarkWire is listening.",
     "options": {
       "host": "bind address, overriding the configured default",

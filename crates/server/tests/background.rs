@@ -257,3 +257,35 @@ async fn a_reconnecting_tab_is_told_about_running_jobs() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn a_live_job_keeps_the_hub_busy_and_its_start_and_end_count() {
+    let h = with_jobs();
+    let runner = HeldRunner::printing("built");
+    let before = h.hub.changes();
+
+    port(&h, SESSION).start(job(&runner, 4)).unwrap();
+    assert!(!h.hub.quiet());
+    for _ in 0..500 {
+        if h.hub.changes() != before {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    let started = h.hub.changes();
+    assert_ne!(started, before);
+
+    runner.release.notify_one();
+    until_idle(&h).await;
+    // Its result wakes the session; that turn is its own reason to stay up.
+    until_turns(&h, 1).await;
+    h.runner.turn(0).end();
+    for _ in 0..2_000 {
+        if h.hub.quiet() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert!(h.hub.quiet());
+    assert_ne!(h.hub.changes(), started);
+}

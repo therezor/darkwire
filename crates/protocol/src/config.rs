@@ -555,6 +555,11 @@ pub struct ServerConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[garde(dive)]
     pub local_trust: Option<LocalTrustConfig>,
+    /// Minutes with nothing open after which a socket-activated server exits.
+    /// `0` is off. Read at start.
+    #[serde(default)]
+    #[garde(range(max = MAX_SAFE_INTEGER))]
+    pub idle_exit_minutes: u64,
     /// Host names the server answers to, beyond the ones it always does.
     ///
     /// Every request's `Host` is checked, so a page on a name that was pointed
@@ -600,6 +605,7 @@ impl Default for ServerConfig {
             port: default_port(),
             listen: ListenConfig::default(),
             local_trust: None,
+            idle_exit_minutes: 0,
             allowed_hosts: Vec::new(),
             trusted_proxies: Vec::new(),
             auth: AuthConfig::default(),
@@ -1966,6 +1972,10 @@ pub struct ServerConfigPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[garde(dive)]
     pub local_trust: Option<LocalTrustConfig>,
+    /// See [`ServerConfig::idle_exit_minutes`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(range(max = MAX_SAFE_INTEGER))]
+    pub idle_exit_minutes: Option<u64>,
     /// See [`ServerConfig::allowed_hosts`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_hosts: Option<Vec<String>>,

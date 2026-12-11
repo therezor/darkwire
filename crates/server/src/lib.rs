@@ -37,6 +37,7 @@ pub mod exec_rules;
 pub mod heartbeat;
 pub mod hosts;
 pub mod hub;
+pub mod idle;
 pub mod listen;
 pub mod login_throttle;
 pub mod manifest;

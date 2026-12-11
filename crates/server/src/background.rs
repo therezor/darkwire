@@ -106,6 +106,11 @@ impl BackgroundJobs {
             .unwrap_or_default()
     }
 
+    /// Whether no session runs a job.
+    pub fn is_empty(&self) -> bool {
+        self.inner.boards.lock().is_empty()
+    }
+
     /// Stops one job. `false` when the session runs no job with that id.
     pub fn stop(&self, session_key: &str, id: &str) -> bool {
         let boards = self.inner.boards.lock();

@@ -993,3 +993,145 @@ async fn local_trust_needs_the_inherited_set_to_hold_a_unix_socket() {
 fn nothing_is_inherited_when_no_supervisor_handed_anything() {
     assert!(darkwire::inherited::take().is_empty());
 }
+
+const IDLE: &str = "  idleExitMinutes: 15\n";
+
+fn handed_a_socket(home: &Path) -> ServeOptions {
+    let socket = std::os::unix::net::UnixListener::bind(home.join("d.sock")).unwrap();
+    handed(
+        home,
+        Inherited {
+            unix: vec![socket],
+            ..Inherited::default()
+        },
+    )
+}
+
+#[tokio::test]
+async fn idle_exit_is_refused_when_nothing_would_start_the_server_again() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("config.yaml"), format!("server:\n{IDLE}")).unwrap();
+    let error = start(options(home.path(), ServeArgs::default()))
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(error.kind, ErrorKind::Config);
+    assert!(
+        error.message.contains("server.idleExitMinutes"),
+        "{}",
+        error.message
+    );
+}
+
+#[tokio::test]
+async fn idle_exit_waits_the_configured_minutes_and_is_off_at_zero() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("config.yaml"), format!("server:\n{IDLE}")).unwrap();
+    let running = start(handed_a_socket(home.path())).await.unwrap();
+    assert_eq!(running.idle_exit, Some(std::time::Duration::from_mins(15)));
+    running.close().await;
+
+    let home = tempfile::tempdir().unwrap();
+    let running = start(options(home.path(), ServeArgs::default()))
+        .await
+        .unwrap();
+    assert_eq!(running.idle_exit, None);
+    let off = tokio::time::timeout(std::time::Duration::from_millis(200), running.until_idle());
+    assert!(off.await.is_err());
+    running.close().await;
+}
+
+#[tokio::test]
+async fn a_server_with_nothing_open_stops_waiting_once_quiet_for_the_window() {
+    let home = tempfile::tempdir().unwrap();
+    let running = start(options(home.path(), ServeArgs::default()))
+        .await
+        .unwrap();
+    assert!(running.quiet().await);
+    let quiet = running.quiet_for(std::time::Duration::from_millis(50));
+    tokio::time::timeout(std::time::Duration::from_secs(10), quiet)
+        .await
+        .unwrap();
+
+    let socket = running
+        .hub()
+        .connect(darkwire_server::hub::ConnectOptions::default())
+        .0;
+    assert!(!running.quiet().await);
+    socket.close();
+    running.close().await;
+}
+
+#[tokio::test]
+async fn a_channel_that_is_up_keeps_the_server_up() {
+    let home = tempfile::tempdir().unwrap();
+    let (factory, _) = counting_factory("loopback", false);
+    let running = start(ServeOptions {
+        channels: vec![factory],
+        ..options(home.path(), ServeArgs::default())
+    })
+    .await
+    .unwrap();
+    assert!(!running.quiet().await);
+    running.close().await;
+}
+
+#[tokio::test]
+async fn a_scheduled_job_keeps_the_server_up_while_the_engine_runs() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join("config.yaml"),
+        "server:\n  auth:\n    enabled: false\n",
+    )
+    .unwrap();
+    let running = start(options(home.path(), ServeArgs::default()))
+        .await
+        .unwrap();
+    let base = running.url.clone().unwrap();
+    let client = reqwest::Client::new();
+    assert!(running.quiet().await);
+
+    let made = client
+        .post(format!("{base}/api/automation/jobs"))
+        .json(&serde_json::json!({
+            "name": "Morning",
+            "schedule": {"kind": "cron", "expr": "0 9 * * *"},
+            "payload": {"kind": "scheduled", "message": "check the build"},
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert!(made.status().is_success(), "{}", made.status());
+    assert!(!running.quiet().await);
+
+    let off = client
+        .patch(format!("{base}/api/settings"))
+        .json(&serde_json::json!({"scheduler": {"enabled": false}}))
+        .send()
+        .await
+        .unwrap();
+    assert!(off.status().is_success(), "{}", off.status());
+    assert!(running.quiet().await);
+    running.close().await;
+}
+
+#[tokio::test]
+async fn a_socket_only_first_run_says_where_the_code_goes_without_a_url() {
+    let home = tempfile::tempdir().unwrap();
+    let socket = home.path().join("d.sock");
+    listen(home.path(), false, &socket.display().to_string());
+    let running = start(options(home.path(), ServeArgs::default()))
+        .await
+        .unwrap();
+    let t = Translations::default();
+    let text = banner(&running, Some(false), &t);
+    assert!(
+        text.contains(&t.t(darkwire_i18n::keys::serve::FIRST_RUN_BODY_SOCKET)),
+        "{text}"
+    );
+    assert!(
+        !text.contains(&t.t(darkwire_i18n::keys::serve::FIRST_RUN_BODY)),
+        "{text}"
+    );
+    running.close().await;
+}

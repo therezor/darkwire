@@ -683,6 +683,9 @@ struct HubInner {
     clock: Arc<dyn Clock>,
     /// Cleared for a session whose state is dropped.
     approvals: Arc<HubApprovalGate>,
+    /// Moves when a socket opens or closes, a turn ends, or a background job
+    /// starts or ends. Idle exit reads it.
+    changes: u64,
 }
 
 // Options
@@ -1051,6 +1054,7 @@ impl SessionHub {
                 bounds: options.bounds,
                 clock: Arc::clone(&clock),
                 approvals: Arc::clone(&options.approvals),
+                changes: 0,
             }),
             bounds: options.bounds,
             loop_for: options.loop_for,
@@ -1198,7 +1202,25 @@ impl SessionHub {
     /// Says a session's background jobs changed, so the strip above every
     /// open composer redraws.
     pub async fn jobs_changed(&self, session_key: &str) {
+        self.inner.lock().changed();
         self.announce_status(session_key).await;
+    }
+
+    /// No socket is open, no turn runs, waits or rewinds, and no background
+    /// job lives.
+    pub fn quiet(&self) -> bool {
+        let inner = self.inner.lock();
+        // Both: a socket waiting to resume is in no session's clients yet.
+        let still =
+            inner.connections.is_empty() && inner.sessions.iter().all(|(_, state)| state.unused());
+        drop(inner);
+        still && self.jobs.as_ref().is_none_or(BackgroundJobs::is_empty)
+    }
+
+    /// A count that moves on each change [`Self::quiet`] reads, so a quiet
+    /// hub that was busy a moment ago can be told from one that was not.
+    pub fn changes(&self) -> u64 {
+        self.inner.lock().changes
     }
 
     /// Stops the background jobs of a session that was deleted. Their results
@@ -1389,7 +1411,11 @@ impl SessionHub {
             closing: false,
             view: view.map(ViewState::new),
         };
-        self.inner.lock().connections.insert(id.clone(), connection);
+        {
+            let mut inner = self.inner.lock();
+            inner.connections.insert(id.clone(), connection);
+            inner.changed();
+        }
         if signed_in {
             self.watch_expiry();
         }
@@ -2713,6 +2739,7 @@ impl SessionHub {
                 }
                 _ => Vec::new(),
             };
+            inner.changed();
             // Whatever the turn ended on, a steer it never read is still owed
             // an answer, so it runs next rather than vanishing with the turn.
             // Under the lock that took them, so the room each was counted
@@ -3340,6 +3367,10 @@ impl SessionHub {
 }
 
 impl HubInner {
+    fn changed(&mut self) {
+        self.changes = self.changes.wrapping_add(1);
+    }
+
     /// Stamps the session's counter on an event and sends it everywhere it
     /// belongs.
     /// Emits `event` on every session somebody is in. See
@@ -3614,6 +3645,7 @@ impl HubInner {
         let Some(connection) = self.connections.remove(connection_id) else {
             return;
         };
+        self.changed();
         let key = connection.session_key();
         self.remove_client(&key, connection_id);
         tracing::debug!(connection_id, session_key = %key, "hub connection closed");

@@ -326,20 +326,21 @@ See [Providers](providers.md) for the registry table and the resolution order.
 
 ## `server`
 
-| Key                       | Type        | Default       | Notes                                                                                |
-| ------------------------- | ----------- | ------------- | ------------------------------------------------------------------------------------ |
-| `host`                    | string      | `'127.0.0.1'` | A non-loopback host with `auth.enabled: false` **refuses to start**.                 |
-| `port`                    | int 1–65535 | `3000`        | One port for the API, the WebSocket and the UI.                                      |
-| `listen.tcp`              | boolean     | `true`        | Listen on `host` and `port`. See [below](#serverlisten).                             |
-| `listen.unix`             | string      | `''`          | A Unix socket to listen on, by path. Empty is none.                                  |
-| `localTrust`              | object      | absent        | The one client on the socket that needs no password. See [below](#serverlocaltrust). |
-| `allowedHosts`            | string[]    | `[]`          | Extra `Host` names to answer to. See [below](#serverallowedhosts).                   |
-| `trustedProxies`          | string[]    | `[]`          | Proxies whose `X-Forwarded-For` is believed. See [below](#servertrustedproxies).     |
-| `auth.enabled`            | boolean     | `true`        |                                                                                      |
-| `auth.sessionTtlMs`       | int > 0     | 30 days       |                                                                                      |
-| `auth.rateLimitPerMinute` | int ≥ 0     | `0`           | `0` is off.                                                                          |
-| `auth.signedUrlTtlMs`     | int > 0     | 10 minutes    | Lifetime of the HMAC-signed URLs that serve workspace media to `<img>`.              |
-| `hub.*`                   | object      |               | What the server keeps in memory per conversation. See [below](#serverhub).           |
+| Key                       | Type        | Default       | Notes                                                                                    |
+| ------------------------- | ----------- | ------------- | ---------------------------------------------------------------------------------------- |
+| `host`                    | string      | `'127.0.0.1'` | A non-loopback host with `auth.enabled: false` **refuses to start**.                     |
+| `port`                    | int 1–65535 | `3000`        | One port for the API, the WebSocket and the UI.                                          |
+| `listen.tcp`              | boolean     | `true`        | Listen on `host` and `port`. See [below](#serverlisten).                                 |
+| `listen.unix`             | string      | `''`          | A Unix socket to listen on, by path. Empty is none.                                      |
+| `localTrust`              | object      | absent        | The one client on the socket that needs no password. See [below](#serverlocaltrust).     |
+| `idleExitMinutes`         | int ≥ 0     | `0`           | Stop after this long with nothing open. `0` is off. See [below](#serveridleexitminutes). |
+| `allowedHosts`            | string[]    | `[]`          | Extra `Host` names to answer to. See [below](#serverallowedhosts).                       |
+| `trustedProxies`          | string[]    | `[]`          | Proxies whose `X-Forwarded-For` is believed. See [below](#servertrustedproxies).         |
+| `auth.enabled`            | boolean     | `true`        |                                                                                          |
+| `auth.sessionTtlMs`       | int > 0     | 30 days       |                                                                                          |
+| `auth.rateLimitPerMinute` | int ≥ 0     | `0`           | `0` is off.                                                                              |
+| `auth.signedUrlTtlMs`     | int > 0     | 10 minutes    | Lifetime of the HMAC-signed URLs that serve workspace media to `<img>`.                  |
+| `hub.*`                   | object      |               | What the server keeps in memory per conversation. See [below](#serverhub).               |
 
 What a reconnecting tab gets back, and how a reload comes back to a running turn, is in
 [API](api.md#sequencing-and-replay).
@@ -403,8 +404,27 @@ revoked login. It sets the first password without the setup code, and then has t
 the current one to change it, as anyone does. With `localTrust` set the server prints no
 setup code, since the trusted client needs none and nobody else should spend one.
 
-`localTrust` needs `listen.unix`, or the server refuses to start. Read at startup. See
-[Security](security.md#local-trust) for what it rests on.
+`localTrust` needs a Unix socket, named in `listen.unix` or handed over by systemd, or
+the server refuses to start. Read at startup. See [Security](security.md#local-trust) for
+what it rests on.
+
+### `server.idleExitMinutes`
+
+A server systemd starts on demand can stop when nobody needs it, and systemd starts it
+again on the next connection. It stops once it has been quiet for this many minutes:
+
+- no socket is open, and no turn runs or waits;
+- no background job is running;
+- no channel is up;
+- no automation job is scheduled while the engine (`scheduler.enabled`) is on.
+
+Each socket opened or closed, turn ended and job started or ended starts the count again.
+The server stops within twice the time once it is quiet. A REST request alone does not
+count, since a client that stays connected keeps a socket open. Stopping is the same as
+`SIGTERM`: running requests finish first, and the process exits with `0`.
+
+Only for a server started with its sockets handed over (`LISTEN_FDS`): set on any other,
+it refuses to start, since nothing would start it again. Read at startup.
 
 ### `server.allowedHosts`
 

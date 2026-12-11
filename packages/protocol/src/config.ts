@@ -467,6 +467,11 @@ export const ServerConfigSchema = z.object({
   /** The client on the Unix socket that needs no password. Off when absent. */
   localTrust: LocalTrustConfigSchema.optional(),
   /**
+   * Minutes with nothing open after which a socket-activated server exits.
+   * `0` is off. Read at start.
+   */
+  idleExitMinutes: z.number().int().nonnegative().default(0),
+  /**
    * Host names the server answers to, beyond the ones it always does.
    *
    * Every request's `Host` is checked, so a page on a name that was pointed at

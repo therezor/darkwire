@@ -33,6 +33,7 @@ use std::io::Write;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use darkwire_channels::{
     ChannelFactory, ChannelHub, ChannelHubConnectOptions, ChannelHubConnection, ChannelManager,
@@ -65,9 +66,10 @@ use darkwire_server::scheduler::{
     DirectChat, ReadTaskFile, SchedulerConnectOptions, SchedulerConnection, SchedulerOptions,
 };
 use darkwire_server::{
-    BackgroundJobs, CreateNotificationInput, HubApprovalGate, HubApprovalGateOptions,
-    NotificationStore, Scheduler, ServerAutomationResolver, ServerOptions, ServerRuntime,
-    SessionHub, SessionHubOptions, UiRoot, UnattendedApproval, WireServer, create_server,
+    AutomationStore, BackgroundJobs, CreateNotificationInput, HubApprovalGate,
+    HubApprovalGateOptions, NotificationStore, Scheduler, ServerAutomationResolver, ServerOptions,
+    ServerRuntime, SessionHub, SessionHubOptions, UiRoot, UnattendedApproval, WireServer,
+    create_server,
 };
 use darkwire_tools::{ListenerId, ToolRegistry};
 use darkwire_tui::palette_for;
@@ -702,6 +704,17 @@ impl ChannelSet {
         }
     }
 
+    /// The channels that are up, waiting out a rebuild rather than reading
+    /// none while one runs.
+    async fn live(&self) -> Vec<String> {
+        let state = self.state.lock().await;
+        state
+            .manager
+            .as_ref()
+            .map(|manager| manager.channel_ids())
+            .unwrap_or_default()
+    }
+
     fn channel_ids(&self) -> Vec<String> {
         self.state
             .try_lock()
@@ -788,6 +801,8 @@ pub struct RunningServer {
     pub address: Option<SocketAddr>,
     /// The Unix socket it listens on, when it has one.
     pub socket: Option<PathBuf>,
+    /// How long it may sit quiet before it stops itself, when it may.
+    pub idle_exit: Option<Duration>,
     /// The one-time code that claims an install with no password.
     pub setup_code: Option<String>,
     /// Where the UI is served from.
@@ -796,6 +811,7 @@ pub struct RunningServer {
     pub runtime: Arc<WireRuntime>,
     hub: Arc<SessionHub>,
     scheduler: Arc<Scheduler>,
+    automation: Arc<AutomationStore>,
     channels: Arc<ChannelSet>,
     /// Detaches the `tools.changed` producer on the way down.
     tools: (Arc<ToolRegistry>, ListenerId),
@@ -837,6 +853,31 @@ impl RunningServer {
     /// The channels that are up, which is empty when a rebuild failed.
     pub fn channel_ids(&self) -> Vec<String> {
         self.channels.channel_ids()
+    }
+
+    /// Nothing would notice the server stop: the hub is quiet, no channel is
+    /// up, and no automation job is due to fire. A store that cannot answer
+    /// counts as a job due.
+    pub async fn quiet(&self) -> bool {
+        if !self.hub.quiet() || !self.channels.live().await.is_empty() {
+            return false;
+        }
+        !self.runtime.config().scheduler.enabled
+            || matches!(self.automation.earliest_due_ms(), Ok(None))
+    }
+
+    /// Returns once the server has been [`Self::quiet`] for `server.idleExitMinutes`,
+    /// and never when that is off.
+    pub async fn until_idle(&self) {
+        match self.idle_exit {
+            Some(after) => self.quiet_for(after).await,
+            None => std::future::pending().await,
+        }
+    }
+
+    /// Returns once the server has been [`Self::quiet`] for `after`.
+    pub async fn quiet_for(&self, after: Duration) {
+        darkwire_server::idle::quiet_for(after, || self.hub.changes(), || self.quiet()).await;
     }
 
     /// Idempotent, and safe to call from a signal handler.
@@ -1073,10 +1114,13 @@ pub async fn start(options: ServeOptions) -> Result<Arc<RunningServer>> {
 
     // (5) Bind, then write the ready file: the port is not knowable before the
     // bind when `--port 0` asked the OS for one.
+    let idle_exit = (config.server.idle_exit_minutes > 0)
+        .then(|| Duration::from_mins(config.server.idle_exit_minutes));
     let listeners = bind_listeners(&config, args.port, inherited).await?;
     let bound = listeners.tcp_address()?;
     let socket = listeners.unix.as_ref().and_then(UnixSocket::path);
     let token = CancellationToken::new();
+    let automation_jobs = Arc::clone(&built.automation);
     let handle = built.serve(listeners, token.child_token());
 
     // (6) The channels, last, over the hub every other transport shares. Fatal
@@ -1092,11 +1136,13 @@ pub async fn start(options: ServeOptions) -> Result<Arc<RunningServer>> {
         url: bound.map(|bound| format!("http://{bound}")),
         address: bound,
         socket,
+        idle_exit,
         setup_code,
         ui,
         runtime,
         hub,
         scheduler,
+        automation: automation_jobs,
         channels,
         tools: (registry, listener),
         database: parking_lot::Mutex::new(Some(database)),
@@ -1428,6 +1474,12 @@ async fn bind_listeners(
     port: Option<u16>,
     inherited: Inherited,
 ) -> Result<Listeners> {
+    if config.server.idle_exit_minutes > 0 && inherited.is_empty() {
+        return Err(WireError::new(
+            ErrorKind::Config,
+            "server.idleExitMinutes stops the server when it is idle, and only a supervisor that hands it its sockets would start it again.",
+        ));
+    }
     let mut listeners = if inherited.is_empty() {
         configured_listeners(config, port).await?
     } else {
@@ -1601,7 +1653,11 @@ pub fn banner(running: &RunningServer, colors: Option<bool>, t: &Translations) -
         Some(code) => format!(
             "\n{} {}\n\n      {}\n\n  {}\n",
             c.bold.apply(&t.t(keys::serve::FIRST_RUN)),
-            t.t(keys::serve::FIRST_RUN_BODY),
+            t.t(if running.url.is_some() {
+                keys::serve::FIRST_RUN_BODY
+            } else {
+                keys::serve::FIRST_RUN_BODY_SOCKET
+            }),
             c.cyan.apply(&c.bold.apply(code)),
             c.dim.apply(&t.t(keys::serve::CODE_ONCE))
         ),
@@ -1664,7 +1720,10 @@ pub async fn run(
     }
     streams.out.flush().map_err(WireError::from)?;
 
-    wait_for_stop().await;
+    tokio::select! {
+        () = wait_for_stop() => {}
+        () = running.until_idle() => tracing::info!("idle, so stopping"),
+    }
     // A newline first: Ctrl-C echoes `^C` at the cursor, and the shutdown line
     // would otherwise be appended to it.
     if !json {
