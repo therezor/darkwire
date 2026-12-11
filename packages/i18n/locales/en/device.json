@@ -49,6 +49,12 @@
     "settingPassword": "Setting the password…",
     "ended": "The setup session ended. Restart the server for a new code."
   },
+  "home": {
+    "title": "DarkWire",
+    "newChat": "New chat",
+    "allChats": "All chats",
+    "notLoaded": "not loaded"
+  },
   "sessions": {
     "title": "Chats",
     "new": "New",

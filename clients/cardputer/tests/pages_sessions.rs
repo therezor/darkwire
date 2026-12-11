@@ -100,9 +100,9 @@ fn a_search_shows_its_matches_pages_on_and_esc_brings_the_list_back() {
     heard(&fake, &mut d, "q=plan&cursor=c2");
     d.keys("esc");
     assert_eq!(d.depth(), 1);
-    assert_eq!(d.title(), app.borrow().tr("sessions.title"));
-    // And the list is the whole one again: Enter opens `s1`.
-    d.keys("enter");
+    assert_eq!(d.title(), app.borrow().tr("home.title"));
+    // And the first page is back: its newest chat is `s1`.
+    d.keys("down\nenter");
     assert_eq!(app.borrow().store.transcript.as_ref().unwrap().key, "s1");
 }
 
@@ -308,7 +308,7 @@ fn a_list_read_cut_off_by_a_sign_out_is_made_again_after_signing_in() {
 fn a_chat_being_deleted_is_not_deleted_again_renamed_or_opened() {
     let fake = server();
     let (mut d, _app) = signed_in(&fake);
-    d.keys("d");
+    d.keys("down\nd");
     crate::pages_files::hold_yes(&mut d);
     heard(&fake, &mut d, "DELETE /api/sessions/s1");
     d.keys("d");
@@ -355,7 +355,7 @@ fn a_late_answer_from_the_server_left_behind_changes_nothing_on_the_new_one() {
         .to_string(),
     );
     // The next page, still out when the server changes.
-    d.keys("down");
+    d.keys("down\ndown\nenter\ndown");
     heard(&old, &mut d, "cursor=c2");
     let more = old.requests().pop().unwrap();
     d.keys("s\ndown\nenter");
@@ -407,7 +407,7 @@ fn a_chat_being_renamed_takes_no_other_change_and_its_neighbour_does() {
     wait(&mut d, &app, "the list", |a| {
         a.status == Status::Online && a.sessions.len() == 2
     });
-    d.keys("r\ntype !\nenter");
+    d.keys("down\nr\ntype !\nenter");
     heard(&fake, &mut d, "PATCH /api/sessions/s1");
     d.keys("r");
     assert!(d.dialog().is_none(), "no second rename");

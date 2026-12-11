@@ -402,7 +402,7 @@ fn a_message_gets_an_answer() {
     });
 
     // A listed chat opens on the open socket and takes another message.
-    d.keys("enter");
+    d.keys("down\nenter");
     assert_eq!(d.depth(), 2);
     until(&mut d, &app, "the stored chat", |a| answers(a).len() == 1);
     d.keys("enter\ntype again\nenter");
@@ -872,7 +872,7 @@ fn a_new_chat_starts_in_the_chosen_workspace_and_a_stored_one_moves_only_when_as
             .iter()
             .any(|s| s.key == key && s.workspace_id == "acme")
     });
-    d.keys("enter");
+    d.keys("down\nenter");
     press(&mut d, "w");
     let reading = d.frame().pixels().to_vec();
     let deadline = Instant::now() + Duration::from_secs(15);

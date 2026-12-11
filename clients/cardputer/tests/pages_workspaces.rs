@@ -421,7 +421,7 @@ fn esc_closes_the_chat_s_pick_while_only_its_row_is_read() {
         _ => Reply::Http(404, "{}".to_owned()),
     });
     let (mut d, _app) = crate::flows::signed_in(&fake);
-    d.keys("enter");
+    d.keys("down\nenter");
     assert_eq!(d.depth(), 2);
     d.keys("w");
     crate::pages_notifications::answered(&fake, &mut d, "GET /api/workspaces");

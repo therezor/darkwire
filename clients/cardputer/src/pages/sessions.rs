@@ -1,4 +1,5 @@
-//! The conversation list, and the first page: it owns the connection.
+//! The first page: the newest chats and every section, and the whole list
+//! of chats behind "All chats". It owns the connection.
 //!
 //! A watch reports to the page that made it, so every dial and every read
 //! that a frame starts is made here. Pages above send through the link and
@@ -53,6 +54,53 @@ const ACCOUNT: u32 = 13;
 const FILES: u32 = 14;
 const SETTINGS: u32 = 15;
 
+/// The newest chats the first page lists.
+const RECENT: usize = 3;
+
+/// The sections the first page lists under the chats, in the menu's order.
+const SECTIONS: [u32; 7] = [
+    NOTIFICATIONS,
+    AUTOMATION,
+    FILES,
+    WORKSPACES,
+    SETTINGS,
+    ACCOUNT,
+    SERVER,
+];
+
+/// What the first page shows when no search is up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum View {
+    Home,
+    Chats,
+}
+
+/// A row of the first page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Home {
+    New,
+    /// The chat at this place in the list.
+    Recent(usize),
+    All,
+    /// A section, by the command that opens it.
+    Section(u32),
+}
+
+fn home_icon(row: Home) -> &'static str {
+    match row {
+        Home::New => "plus",
+        Home::Recent(_) => "sparkles",
+        Home::All => "list",
+        Home::Section(NOTIFICATIONS) => "bell",
+        Home::Section(AUTOMATION) => "clock",
+        Home::Section(FILES) => "folder",
+        Home::Section(WORKSPACES) => "layout-grid",
+        Home::Section(SETTINGS) => "settings",
+        Home::Section(ACCOUNT) => "user",
+        Home::Section(_) => "server",
+    }
+}
+
 /// A read this page started.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Req {
@@ -94,6 +142,9 @@ pub struct Sessions {
     rewound: Option<String>,
     /// The chat a dialog was opened for.
     target: Option<SessionSummary>,
+    view: View,
+    /// The first page's rows.
+    home: List,
     /// A search, while one is up. The app's own list stays whole: other
     /// pages read titles from it.
     search: Option<Search>,
@@ -123,10 +174,12 @@ impl Search {
 impl Sessions {
     /// The first page over `app`.
     pub fn new(app: Shared) -> Self {
-        let title = app.borrow().tr(k::sessions::TITLE);
+        let title = app.borrow().tr(k::home::TITLE);
         Self {
             app,
             title,
+            view: View::Home,
+            home: List::stopping(),
             list: List::stopping(),
             fetches: Fetches::default(),
             lookup: None,
@@ -204,10 +257,122 @@ impl Sessions {
 
     fn stop_finding(&mut self, cx: &mut Cx) {
         if self.search.take().is_some() {
-            self.title = self.app.borrow().tr(k::sessions::TITLE);
-            self.list.select(0);
-            cx.redraw();
+            self.show(self.view, cx);
         }
+    }
+
+    /// Shows the first page's rows, or the whole list.
+    fn show(&mut self, view: View, cx: &mut Cx) {
+        self.view = view;
+        self.title = self.app.borrow().tr(match view {
+            View::Home => k::home::TITLE,
+            View::Chats => k::sessions::TITLE,
+        });
+        self.list.select(0);
+        cx.redraw();
+    }
+
+    /// The first page's rows are up: no search, and signed in. Before that
+    /// it says what is missing, as the list does.
+    fn on_home(&self, a: &App) -> bool {
+        self.search.is_none() && self.view == View::Home && a.signed_in()
+    }
+
+    fn home_rows(a: &App) -> Vec<Home> {
+        let mut rows = vec![Home::New];
+        rows.extend((0..a.sessions.len().min(RECENT)).map(Home::Recent));
+        rows.push(Home::All);
+        rows.extend(SECTIONS.map(Home::Section));
+        rows
+    }
+
+    fn home_key(&mut self, key: Key, cx: &mut Cx) {
+        let rows = Self::home_rows(&self.app.borrow());
+        self.home.set_len(rows.len());
+        let Some(Action::Open(i)) = self.home.key(key) else {
+            return;
+        };
+        match rows.get(i) {
+            Some(Home::New) => self.new_chat(cx),
+            Some(Home::Recent(at)) => {
+                let session = self.app.borrow().sessions.get(*at).cloned();
+                if let Some(s) = session {
+                    self.open_listed(cx, s);
+                }
+            }
+            Some(Home::All) => self.show(View::Chats, cx),
+            Some(Home::Section(id)) => self.command(*id, Step::Run, cx),
+            None => {}
+        }
+    }
+
+    fn draw_home(&self, ui: &mut Ui, a: &App) {
+        let rows = Self::home_rows(a);
+        let now = a.server_ms();
+        let waiting = a.tr(k::sessions::WAITING);
+        let new = a.tr(k::home::NEW_CHAT);
+        let untitled = a.tr(k::sessions::UNTITLED);
+        let all = a.tr(k::home::ALL_CHATS);
+        let count = match &a.sessions_load {
+            Load::Loading if a.sessions.is_empty() => a.tr(k::sessions::LOADING),
+            Load::Failed(_) => a.tr(k::home::NOT_LOADED),
+            _ if a.sessions_more.is_some() => format!("{}+", a.sessions.len()),
+            _ => a.sessions.len().to_string(),
+        };
+        let server = match &a.server {
+            Some(Target::Unix(_)) => a.tr(k::connect::THIS_DEVICE),
+            Some(target) => target.host_header(),
+            None => String::new(),
+        };
+        let labels: Vec<(String, String)> = rows
+            .iter()
+            .map(|row| match *row {
+                Home::Recent(at) => {
+                    let s = &a.sessions[at];
+                    let title = if s.title.is_empty() {
+                        untitled.clone()
+                    } else {
+                        s.title.clone()
+                    };
+                    (title, a.ago(now, s.updated_at_ms))
+                }
+                Home::Section(id) => {
+                    let (name, value) = match id {
+                        NOTIFICATIONS => (k::sessions::NOTIFICATIONS, self.bell.clone()),
+                        AUTOMATION => (k::sessions::AUTOMATION, String::new()),
+                        FILES => (k::sessions::FILES, String::new()),
+                        WORKSPACES => (k::workspaces::TITLE, String::new()),
+                        SETTINGS => (k::settings::TITLE, String::new()),
+                        ACCOUNT => (k::sessions::ACCOUNT, String::new()),
+                        _ => (k::sessions::SERVER, server.clone()),
+                    };
+                    (a.tr(name), value)
+                }
+                Home::New | Home::All => (String::new(), String::new()),
+            })
+            .collect();
+        let list: Vec<Row> = rows
+            .iter()
+            .zip(&labels)
+            .map(|(row, (label, value))| {
+                let shown = match *row {
+                    Home::New => Row::text(&new),
+                    Home::All => Row::link(&all).value(&count),
+                    Home::Recent(at)
+                        if a.store
+                            .waiting
+                            .iter()
+                            .any(|w| w.session_key == a.sessions[at].key) =>
+                    {
+                        Row::tag(label, &waiting, Tone::Warning)
+                    }
+                    Home::Recent(_) => Row::info(label, value),
+                    Home::Section(_) => Row::link(label).value(value),
+                };
+                shown.icon(home_icon(*row))
+            })
+            .collect();
+        ui.list(&self.home, &list);
     }
 
     /// Works out what is missing and goes for it. `first` opens the page
@@ -851,7 +1016,27 @@ impl Sessions {
 
     fn selected(&self) -> Option<SessionSummary> {
         let a = self.app.borrow();
+        if self.on_home(&a) {
+            return match Self::home_rows(&a).get(self.home.selected()) {
+                Some(Home::Recent(at)) => a.sessions.get(*at).cloned(),
+                _ => None,
+            };
+        }
         self.shown(&a).get(self.list.selected()).cloned()
+    }
+
+    /// Opens a listed chat, unless it is being deleted: a message would
+    /// make it again.
+    fn open_listed(&mut self, cx: &mut Cx, s: SessionSummary) {
+        if self.fetches.pending(&Req::Delete(s.key.clone())) {
+            return;
+        }
+        let title = if s.title.is_empty() {
+            self.app.borrow().tr(k::sessions::UNTITLED)
+        } else {
+            s.title
+        };
+        self.open(cx, &s.key, &title);
     }
 
     /// The selected chat, unless a rename or delete of it is out: another
@@ -958,12 +1143,16 @@ impl Page for Sessions {
     }
 
     fn can_back(&self) -> bool {
-        self.search.is_some()
+        self.search.is_some() || self.view == View::Chats
     }
 
     fn back(&mut self, cx: &mut Cx) -> bool {
         if self.search.is_some() {
             self.stop_finding(cx);
+            return false;
+        }
+        if self.view == View::Chats {
+            self.show(View::Home, cx);
             return false;
         }
         true
@@ -977,7 +1166,7 @@ impl Page for Sessions {
     fn commands(&self, c: &mut Commands) {
         let a = self.app.borrow();
         let signed_in = a.signed_in();
-        let picked = !self.shown(&a).is_empty();
+        let picked = self.selected().is_some();
         c.add(
             Command::action(NEW, a.tr(k::sessions::NEW))
                 .keys("n")
@@ -1317,6 +1506,9 @@ impl Page for Sessions {
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
+        if self.on_home(&self.app.borrow()) {
+            return self.home_key(key, cx);
+        }
         let len = self.shown(&self.app.borrow()).len();
         self.list.set_len(len);
         if len == 0 && self.search.is_some() {
@@ -1340,15 +1532,8 @@ impl Page for Sessions {
         }
         if let Some(Action::Open(i)) = self.list.key(key) {
             let session = self.shown(&self.app.borrow()).get(i).cloned();
-            // A chat being deleted is not opened: a message would make it again.
-            if let Some(s) = session.filter(|s| !self.fetches.pending(&Req::Delete(s.key.clone())))
-            {
-                let title = if s.title.is_empty() {
-                    self.app.borrow().tr(k::sessions::UNTITLED)
-                } else {
-                    s.title
-                };
-                self.open(cx, &s.key, &title);
+            if let Some(s) = session {
+                self.open_listed(cx, s);
             }
         }
         if self.list.selected() + 1 == len {
@@ -1362,6 +1547,9 @@ impl Page for Sessions {
 
     fn draw(&self, ui: &mut Ui) {
         let a = self.app.borrow();
+        if self.on_home(&a) {
+            return self.draw_home(ui, &a);
+        }
         if let Some(search) = &self.search {
             let (icon, text) = match &search.rows {
                 None => ("search", a.tr(k::sessions::LOADING)),

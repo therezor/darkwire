@@ -161,7 +161,7 @@ pub(crate) fn wait(d: &mut Driver, app: &Shared, what: &str, done: impl Fn(&App)
 
 /// Opens `s1` and has its turn wait on an approval with a long argument.
 fn waiting_on_approval(fake: &Fake, d: &mut Driver, app: &Shared) {
-    d.keys("enter");
+    d.keys("down\nenter");
     assert_eq!(d.depth(), 2);
     fake.send(&json!({"type": "turn.start", "seq": 1, "sessionKey": "s1", "turnId": "t", "agentId": "a", "model": "m", "provider": "p"}).to_string());
     fake.send(
@@ -211,7 +211,7 @@ fn a_refusal_three_pages_up_closes_each_and_opens_login() {
 
 /// Opens `s1` and waits for its stored turn.
 fn opened(d: &mut Driver, app: &Shared) {
-    d.keys("enter");
+    d.keys("down\nenter");
     assert_eq!(d.depth(), 2);
     wait(d, app, "the stored turn", |a| {
         a.store
@@ -303,7 +303,7 @@ fn a_sign_out_close_under_open_pages_lands_on_login() {
 fn a_sign_out_close_with_a_dialog_up_says_so_then_opens_login() {
     let fake = server();
     let (mut d, app) = signed_in(&fake);
-    d.keys("r");
+    d.keys("down\nr");
     assert!(d.dialog().is_some(), "rename asks for the title");
     fake.close(4401);
     wait(&mut d, &app, "the close", |a| a.status == Status::SignedOut);
@@ -320,7 +320,7 @@ fn a_sign_out_close_with_a_dialog_up_says_so_then_opens_login() {
 fn a_frame_too_big_to_read_asks_for_the_turn_again_once_per_turn() {
     let fake = server();
     let (mut d, app) = signed_in(&fake);
-    d.keys("enter");
+    d.keys("down\nenter");
     fake.send(&json!({"type": "turn.start", "seq": 1, "sessionKey": "s1", "turnId": "t", "agentId": "a", "model": "m", "provider": "p"}).to_string());
     wait(&mut d, &app, "the turn", |a| a.store.busy);
     let resumes = |fake: &Fake| {
@@ -715,7 +715,7 @@ fn after_side_reads(fake: &Fake, d: &mut Driver) {
 fn a_late_window_is_dropped_once_a_turn_runs() {
     let fake = slow(300, 200);
     let (mut d, app) = signed_in(&fake);
-    d.keys("enter");
+    d.keys("down\nenter");
     fake.send(
         &json!({"type": "session.status", "seq": 9, "sessionKey": "s1", "busy": true, "queueDepth": 0, "jobs": []})
             .to_string(),
@@ -731,7 +731,7 @@ fn a_late_window_is_dropped_once_a_turn_runs() {
 fn a_late_plan_and_window_are_dropped_once_the_chat_moved() {
     let fake = slow(300, 200);
     let (mut d, app) = signed_in(&fake);
-    d.keys("enter");
+    d.keys("down\nenter");
     app.borrow_mut().store.open("s2");
     after_side_reads(&fake, &mut d);
     let a = app.borrow();
@@ -807,7 +807,7 @@ fn the_window_is_not_measured_beside_a_turn_nor_again_once_known() {
 fn a_plan_that_cannot_be_read_says_nothing() {
     let fake = slow(0, 500);
     let (mut d, app) = signed_in(&fake);
-    d.keys("enter");
+    d.keys("down\nenter");
     after_side_reads(&fake, &mut d);
     assert_eq!(d.toast(), None);
     assert_eq!(d.depth(), 2);
@@ -1034,7 +1034,7 @@ fn a_second_tap_never_answers_the_approval_that_opens_next() {
 fn an_approval_waits_behind_the_composer_and_opens_when_typing_stops() {
     let fake = server();
     let (mut d, app) = signed_in(&fake);
-    d.keys("enter");
+    d.keys("down\nenter");
     assert_eq!(d.depth(), 2);
     d.keys("tab\ntype so");
     fake.send(&json!({"type": "turn.start", "seq": 1, "sessionKey": "s1", "turnId": "t", "agentId": "a", "model": "m", "provider": "p"}).to_string());
@@ -1063,7 +1063,7 @@ fn an_approval_waits_behind_the_composer_and_opens_when_typing_stops() {
 fn a_turn_that_ends_behind_says_whether_it_answered() {
     let fake = server();
     let (mut d, app) = signed_in(&fake);
-    d.keys("enter");
+    d.keys("down\nenter");
     assert_eq!(d.depth(), 2);
     for (turn, seq, reason, title) in [
         ("t", 1, "complete", "Answer ready"),

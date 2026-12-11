@@ -408,7 +408,7 @@ impl Page for Workspaces {
     }
 
     fn icon(&self) -> &'static str {
-        "folder"
+        "layout-grid"
     }
 
     fn status(&self) -> Option<(&str, Tone)> {

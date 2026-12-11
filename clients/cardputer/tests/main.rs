@@ -30,6 +30,7 @@ mod pages_document;
 mod pages_files;
 mod pages_files_save;
 mod pages_files_transfer;
+mod pages_home;
 mod pages_job_form;
 mod pages_jobs;
 mod pages_notifications;
