@@ -55,7 +55,30 @@ The package also installs the server at `/usr/lib/darkwire/darkwire`, with
 `darkwire.socket` and `darkwire.service`. Installing enables the socket; removing the
 package stops and disables both. The service runs as a user systemd makes for it
 (`DynamicUser`), with two worker threads. `darkwire update` leaves this server alone:
-update it with the package.
+update it with the package. Removing the package keeps the server's chats and settings in
+`/var/lib/darkwire`.
+
+### If the app asks for a code
+
+The server lets the app in by its user and the cgroup Gh0st starts it in. If Gh0st's
+names differ from what `device.yaml` expects, "This device" opens Login and asks for a
+setup code that was never printed. Read the app's cgroup while it is open:
+
+```bash
+cat /proc/$(pgrep -f APPLaunch/bin/darkwire)/cgroup
+```
+
+Then, with `sudo`, make `server.localTrust` in `/var/lib/darkwire/config.yaml` match it:
+`under` names the shell's unit (`gh0st.service`), and `cgroup` the segment right after it
+(`app-darkwire`). The server reads the file when it starts, so stop it and the next
+connection starts it with the change:
+
+```bash
+sudo systemctl stop darkwire.service
+```
+
+Or remove `server.localTrust` instead. The server then prints a one-time setup code to its
+journal (`sudo journalctl -u darkwire.service`), and Login claims the server with it.
 
 ## Keys
 
