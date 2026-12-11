@@ -22,9 +22,9 @@ the server trusts this app there by its user and cgroup (`server.localTrust`). A
 sets a password, which you need before you turn on remote access.
 
 The server costs nothing while nobody uses it. systemd holds the socket and starts the
-server on the app's first connection, and the server stops itself after 15 minutes with
-nothing open (`server.idleExitMinutes`). It stays up while an automation job is scheduled
-or a channel is on. Its home is `/var/lib/darkwire`, and its first config comes from
+server on the app's first connection. The server stops itself once nothing has been open
+for 15 minutes (`server.idleExitMinutes`); it checks once per 15 minutes, so it goes
+within 30. It stays up while an automation job is scheduled or a channel is on. Its home is `/var/lib/darkwire`, and its first config comes from
 `/usr/lib/darkwire/device.yaml`: TCP off, small hub bounds, and web reads capped at 1 MiB.
 Add a provider from the app's Setup, or in Settings.
 
@@ -78,7 +78,10 @@ sudo systemctl stop darkwire.service
 ```
 
 Or remove `server.localTrust` instead. The server then prints a one-time setup code to its
-journal (`sudo journalctl -u darkwire.service`), and Login claims the server with it.
+journal, and Login claims the server with it. Gh0st OS keeps no logs until Settings,
+Privacy, Keep logs is RAM only or Persistent, so set that first. Then stop the server as
+above, open the app, and read the code with `sudo journalctl -u darkwire.service`. Set Keep
+logs back afterwards.
 
 ## Keys
 
@@ -116,11 +119,20 @@ The device has 512 MB, so the app asks the server for less and keeps little:
 - Lists hold one page. A text file opens up to 64 KiB here; a larger one opens in the
   app Gh0st picks for it, from a copy, and text edited there is sent back.
 
-The app is 3.2 MB. Its memory was measured under `--sim` on arm64 Linux, not yet on the
-device. A chat of 500 seeded messages was opened, then got a 2 MiB `write`, a compaction
-and a subagent run, and was read back with 3,000 presses of Up. Through all of it the
-app's PSS stayed between 3.3 and 4.6 MB, with a peak RSS of 5.5 MB. The simulator also
-encodes each frame as a PNG, which the device does not.
+The app is 3.2 MB. On a CardputerZero running Gh0st OS 0.7.0, with the server on the
+device and a chat open:
+
+|                                              | PSS             | CPU  |
+| -------------------------------------------- | --------------- | ---- |
+| The app, idle                                | 3.2 MB          | 0.0% |
+| The app, streaming a long answer             | 3.3 MB at most  | 1.2% |
+| The server, idle, 3 threads                  | 23.4 MB         | 0.0% |
+| The server, through a turn with a web search | 32.9 MB at most |      |
+
+Under `--sim` on arm64 Linux, a chat of 500 seeded messages was opened, then got a 2 MiB
+`write`, a compaction and a subagent run, and was read with 3,000 presses of Up. The app's
+PSS stayed between 3.3 and 4.6 MB, with a peak RSS of 5.5 MB; the simulator also encodes
+each frame as a PNG, which the device does not.
 
 ## Not on the device
 
