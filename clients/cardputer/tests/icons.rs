@@ -6,8 +6,8 @@ use std::path::Path;
 
 use gh0st_ui::icon::{IconSize, icon};
 
-/// The string literals in icon positions: a page's `icon`, a notice, a row's
-/// icon and a chip.
+/// The string literals in icon positions: a page's `icon`, a notice, a
+/// message, a row's icon and a chip.
 fn named(source: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut take = |after: &str, from: usize| {
@@ -19,7 +19,7 @@ fn named(source: &str) -> Vec<String> {
             out.push(rest[..end].to_owned());
         }
     };
-    for marker in ["notice(", ".icon(", "-> &'static str {"] {
+    for marker in ["notice(", "ui.message(", ".icon(", "-> &'static str {"] {
         for (at, _) in source.match_indices(marker) {
             take(marker, at);
         }
@@ -96,6 +96,7 @@ fn the_scan_finds_each_position() {
             "cpu"
         }
         ui.notice("triangle-alert", None, "", "", &[]);
+        ui.message("folder-open", "Nothing here");
         Row::link("x").icon("list");
         Command::action(1, "x").chip(5, "square", "Stop");
         fn level_icon(level: Level) -> &'static str {
@@ -110,6 +111,7 @@ fn the_scan_finds_each_position() {
         named(source),
         [
             "triangle-alert",
+            "folder-open",
             "list",
             "cpu",
             "info",

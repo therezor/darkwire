@@ -17,6 +17,7 @@ const ODD_QUERY: &str = "a%20b%26c%23d%2Be%25f%20%C3%BC";
 
 const ROOT: &str = "GET /api/files?path=.&workspace=default";
 const DOCS: &str = "GET /api/files?path=docs&workspace=default";
+const OLD: &str = "GET /api/files?path=docs%2Fold&workspace=default";
 
 fn entry(path: &str, directory: bool, size: u64) -> Value {
     let name = path.rsplit('/').next().unwrap_or(path);
@@ -49,6 +50,8 @@ struct Plan {
     move_ms: u64,
     /// A move's destination is taken.
     taken: bool,
+    /// `docs/old` cannot be read.
+    old_fails: bool,
 }
 
 fn server(plan: Plan) -> Fake {
@@ -92,6 +95,8 @@ fn server(plan: Plan) -> Fake {
                     entry("docs/readme.txt", false, 10),
                 ],
             ),
+            _ if line == OLD && plan.old_fails => Reply::Http(500, "{}".to_owned()),
+            _ if line == OLD => listing("docs/old", &[]),
             _ if line == odd => listing(ODD, &[entry(&format!("{ODD}/x.txt"), false, 3)]),
             ("POST", "/api/files/directory") => {
                 Reply::Http(201, entry("docs/new", true, 0).to_string())
@@ -438,4 +443,100 @@ fn files_fit_both_screens() {
         d.keys("up\nup\nd");
         lint(&mut d, "the delete");
     }
+}
+
+fn delete_of(app: &Shared, name: &str) -> String {
+    app.borrow()
+        .tr_with("files.deleteTitle", darkwire_i18n::args!["name" => name])
+}
+
+#[test]
+fn a_folder_opens_on_its_first_entry_under_an_up_row_that_goes_up() {
+    let fake = server(Plan::default());
+    let (mut d, app) = files(&fake);
+    d.keys("enter");
+    answered(&fake, &mut d, DOCS);
+    d.keys("d");
+    assert_eq!(dialog_title(&d), Some(delete_of(&app, "old")));
+    d.keys("esc");
+
+    // ".." is above it, with nothing there to rename, move or delete.
+    d.keys("up\nd\nr\nm");
+    assert_eq!(d.dialog(), None);
+    assert_eq!(d.depth(), 2);
+    // Open, the menu's first command, goes up from there as Enter does.
+    d.keys("8\nenter");
+    answered_times(&fake, &mut d, ROOT, 2);
+    assert_eq!(d.title(), app.borrow().tr("files.title"));
+
+    // Up there, the folder it left is selected.
+    d.keys("enter");
+    answered_times(&fake, &mut d, DOCS, 2);
+    assert_eq!(d.title(), "docs");
+}
+
+#[test]
+fn coming_up_into_a_folder_selects_the_one_left_past_its_up_row() {
+    let fake = server(Plan::default());
+    let (mut d, _app) = files(&fake);
+    d.keys("enter");
+    answered(&fake, &mut d, DOCS);
+    d.keys("enter");
+    answered(&fake, &mut d, OLD);
+    assert_eq!(d.title(), "old");
+    d.keys("esc");
+    answered_times(&fake, &mut d, DOCS, 2);
+    d.keys("enter");
+    answered_times(&fake, &mut d, OLD, 2);
+    assert_eq!(d.title(), "old");
+}
+
+#[test]
+fn an_empty_folder_keeps_its_way_up() {
+    for h in [170, 240] {
+        let fake = server(Plan::default());
+        let (mut d, _app) = files_at(&fake, h);
+        d.keys("enter");
+        answered(&fake, &mut d, DOCS);
+        d.keys("enter");
+        answered(&fake, &mut d, OLD);
+        lint(&mut d, "an empty folder");
+        // ".." is selected as it opens: a key that cannot move it changes
+        // nothing on screen.
+        let opened = d.frame().pixels().to_vec();
+        d.keys("down");
+        let changed = d
+            .frame()
+            .pixels()
+            .iter()
+            .zip(&opened)
+            .filter(|(now, then)| now != then)
+            .count();
+        assert_eq!(changed, 0);
+        d.keys("d");
+        assert_eq!(d.dialog(), None);
+        d.keys("enter");
+        answered_times(&fake, &mut d, DOCS, 2);
+        assert_eq!(d.title(), "docs");
+    }
+}
+
+#[test]
+fn a_folder_that_failed_to_read_goes_back_on_esc_alone() {
+    let fake = server(Plan {
+        old_fails: true,
+        ..Plan::default()
+    });
+    let (mut d, _app) = files(&fake);
+    d.keys("enter");
+    answered(&fake, &mut d, DOCS);
+    d.keys("enter");
+    answered(&fake, &mut d, OLD);
+    lint(&mut d, "a failed folder");
+    d.keys("enter");
+    d.pump(200);
+    assert_eq!(count(&fake, DOCS), 1, "no row to go up from");
+    d.keys("esc");
+    answered_times(&fake, &mut d, DOCS, 2);
+    assert_eq!(d.title(), "docs");
 }

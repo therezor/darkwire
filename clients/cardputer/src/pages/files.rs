@@ -1,5 +1,6 @@
-//! Files: the chosen workspace's tree, one folder at a time. Esc goes up a
-//! level, and the page closes from the top. Enter opens a file of 64 KiB or
+//! Files: the chosen workspace's tree, one folder at a time, drawn as Gh0st
+//! Files draws a folder. Esc or ".." goes up a level, and Esc closes the page
+//! from the top. Enter opens a file of 64 KiB or
 //! less here and a larger one in its app; "e" opens any file in its app,
 //! from a copy on the device.
 //!
@@ -28,6 +29,7 @@ use crate::net::sock::Addr;
 use crate::pages::document::{self, Document};
 use crate::pages::pick::{Choice, Pick, Picked};
 use crate::pages::{KEPT_NOTICE, failed, keep_notice, kept_told, status_word, unwinding};
+use crate::render::kind::{Kind, kind_icon};
 
 const OPEN: u32 = 1;
 const NEW_FOLDER: u32 = 2;
@@ -75,6 +77,8 @@ pub struct Files {
     /// The folder's name, or the page's at the root.
     heading: String,
     rows: Option<Result<Vec<FileEntry>, String>>,
+    /// Each row's icon, worked out once per listing.
+    icons: Vec<&'static str>,
     /// Entries past [`KEPT_ROWS`], not kept.
     hidden: usize,
     list: List,
@@ -86,6 +90,8 @@ pub struct Files {
     places: Vec<String>,
     /// The folder Esc came up from, selected once its parent is read.
     from: Option<String>,
+    /// A folder just opened: the cursor goes to its first entry, past "..".
+    top: bool,
     /// Set by a file opened from here once it is saved.
     saved: Rc<Cell<bool>>,
     /// The file to send, and its folder, once Replace is answered.
@@ -105,6 +111,7 @@ impl Files {
             path: String::new(),
             heading,
             rows: None,
+            icons: Vec::new(),
             hidden: 0,
             list: List::new(),
             fetches: Fetches::default(),
@@ -112,6 +119,7 @@ impl Files {
             picked: Picked::default(),
             places: Vec::new(),
             from: None,
+            top: false,
             saved: Rc::default(),
             sending: None,
         }
@@ -124,8 +132,25 @@ impl Files {
         }
     }
 
+    /// A ".." row heads a folder below the root once it is read. A failed
+    /// read says Esc goes back, and nothing else does.
+    fn up_row(&self) -> bool {
+        !self.path.is_empty() && matches!(self.rows, Some(Ok(_)))
+    }
+
+    /// Rows above the entries.
+    fn offset(&self) -> usize {
+        usize::from(self.up_row())
+    }
+
+    /// The cursor is on "..".
+    fn on_up(&self) -> bool {
+        self.up_row() && self.list.selected() == 0
+    }
+
     fn selected(&self) -> Option<FileEntry> {
-        self.entries().get(self.list.selected()).cloned()
+        let i = self.list.selected().checked_sub(self.offset())?;
+        self.entries().get(i).cloned()
     }
 
     fn send(&mut self, cx: &mut Cx, req: Req, method: &str, path: &str, body: Option<&Value>) {
@@ -172,8 +197,16 @@ impl Files {
         self.rows = None;
         self.hidden = 0;
         self.list = List::new();
+        self.top = true;
         self.load(cx);
         cx.redraw();
+    }
+
+    /// To the parent, with the folder left selected there.
+    fn up(&mut self, cx: &mut Cx) {
+        self.from = Some(self.path.clone());
+        let up = parent(&self.path);
+        self.go(cx, up);
     }
 
     fn done(&mut self, cx: &mut Cx, req: Req, result: Result<Response, NetError>) {
@@ -247,11 +280,21 @@ impl Files {
             .from
             .take()
             .and_then(|from| entries.iter().position(|e| e.path == from));
-        self.list.set_len(entries.len());
-        if let Some(i) = came_from {
-            self.list.select(i);
-        }
+        self.icons = entries
+            .iter()
+            .map(|e| kind_icon(Kind::of(&e.name, e.is_directory)))
+            .collect();
+        let len = entries.len();
         self.rows = Some(Ok(entries));
+        let up = self.offset();
+        self.list.set_len(len + up);
+        let top = std::mem::take(&mut self.top);
+        if let Some(i) = came_from {
+            self.list.select(i + up);
+        } else if top {
+            // Past "..": in an empty folder the list keeps it in range.
+            self.list.select(up);
+        }
     }
 
     fn note(&self, key: &str, name: &str) -> String {
@@ -260,10 +303,13 @@ impl Files {
             .tr_with(key, darkwire_i18n::args!["name" => name])
     }
 
-    /// Enter: into a folder, or a text file open.
+    /// Enter: up on "..", into a folder, or a text file open.
     fn open(&mut self, cx: &mut Cx) {
         if self.fetches.any() {
             return;
+        }
+        if self.on_up() {
+            return self.up(cx);
         }
         let Some(entry) = self.selected() else { return };
         if entry.is_directory {
@@ -749,9 +795,7 @@ impl Page for Files {
         if self.path.is_empty() {
             return true;
         }
-        self.from = Some(self.path.clone());
-        let up = parent(&self.path);
-        self.go(cx, up);
+        self.up(cx);
         false
     }
 
@@ -765,7 +809,7 @@ impl Page for Files {
         c.add(
             Command::action(OPEN, a.tr(k::chat::OPEN))
                 .keys("enter")
-                .enabled(picked.is_some()),
+                .enabled(picked.is_some() || self.on_up()),
         );
         c.add(
             Command::action(NEW_FOLDER, a.tr(k::files::NEW_FOLDER))
@@ -884,7 +928,7 @@ impl Page for Files {
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
-        self.list.set_len(self.entries().len());
+        self.list.set_len(self.entries().len() + self.offset());
         if let Some(Action::Open(_)) = self.list.key(key) {
             self.open(cx);
         }
@@ -905,15 +949,28 @@ impl Page for Files {
     fn draw(&self, ui: &mut Ui) {
         let a = self.app.borrow();
         let entries = match &self.rows {
-            None => return ui.notice("folder", None, &a.tr(k::files::LOADING), "", &[]),
+            None => return ui.message("refresh-cw", &a.tr(k::files::LOADING)),
             Some(Err(why)) => {
-                return ui.notice("triangle-alert", None, &a.tr(k::files::FAILED), why, &[]);
-            }
-            Some(Ok(entries)) if entries.is_empty() => {
-                return ui.notice("folder", None, &a.tr(k::files::EMPTY), "", &[]);
+                let back = a.tr(k::files::BACK);
+                return ui.notice(
+                    "triangle-alert",
+                    Some(Tone::Critical),
+                    &a.tr(k::files::FAILED),
+                    why,
+                    &[("Esc", &back)],
+                );
             }
             Some(Ok(entries)) => entries,
         };
+        // Plain icons, with no tile behind each: a tile on every row of a
+        // long list is noise.
+        let up = Row::text("..").icon("folder-up").plain();
+        if entries.is_empty() {
+            if self.up_row() {
+                ui.list(&self.list, &[up]);
+            }
+            return ui.message("folder-open", &a.tr(k::files::EMPTY));
+        }
         let sizes: Vec<String> = entries
             .iter()
             .map(|e| {
@@ -928,19 +985,26 @@ impl Page for Files {
             k::files::MORE,
             darkwire_i18n::args!["count" => i64::try_from(self.hidden).unwrap_or(i64::MAX)],
         );
-        let mut rows: Vec<Row> = entries
-            .iter()
-            .zip(&sizes)
-            .map(|(e, size)| {
-                if e.is_directory {
-                    Row::link(&e.name).icon("folder")
-                } else {
-                    Row::info(&e.name, size).icon("file")
-                }
-            })
-            .collect();
+        let mut rows: Vec<Row> = Vec::with_capacity(entries.len() + 2);
+        if self.up_row() {
+            rows.push(up);
+        }
+        rows.extend(
+            entries
+                .iter()
+                .zip(&sizes)
+                .zip(&self.icons)
+                .map(|((e, size), icon)| {
+                    let row = if e.is_directory {
+                        Row::link(&e.name)
+                    } else {
+                        Row::info(&e.name, size)
+                    };
+                    row.icon(icon).plain()
+                }),
+        );
         if self.hidden > 0 {
-            rows.push(Row::text(&more).disabled(""));
+            rows.push(Row::text(&more).icon("info").dim().plain());
         }
         ui.list(&self.list, &rows);
     }

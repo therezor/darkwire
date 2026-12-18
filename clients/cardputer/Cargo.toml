@@ -22,6 +22,8 @@ path = "tests/main.rs"
 
 [dependencies]
 gh0st-app = { git = "https://github.com/therezor/CardPuterZeroOS", branch = "sdk-v1" }
+# The file types Gh0st Files reads names by. Built under gh0st-app already.
+gh0st-core = { git = "https://github.com/therezor/CardPuterZeroOS", branch = "sdk-v1" }
 darkwire-protocol = { path = "../../crates/protocol" }
 # The zones come from the device's own database.
 darkwire-i18n = { path = "../../crates/i18n", default-features = false }

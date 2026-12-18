@@ -220,6 +220,7 @@ dependencies = [
  "darkwire-i18n",
  "darkwire-protocol",
  "gh0st-app",
+ "gh0st-core",
  "gh0st-ui",
  "libc",
  "rcgen",

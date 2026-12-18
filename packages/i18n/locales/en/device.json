@@ -336,6 +336,7 @@
     "title": "Files",
     "loading": "Loading files…",
     "failed": "Couldn't load files",
+    "back": "back",
     "empty": "This folder is empty.",
     "more_one": "{{count}} more not shown",
     "more_other": "{{count}} more not shown",

@@ -103,14 +103,15 @@ in the table is a key on that page.
 
 The first page lists New chat, the three newest chats, All chats, then Notifications,
 Automation, Files, Workspaces, Settings, Account and Server. All chats shows the whole list
-in its place, and Esc comes back.
+in its place, and Esc comes back. Files lists a folder as Gh0st Files does: an icon for
+each kind of file, and `..` above the entries in any folder below the top.
 
 | Page          | Keys                                                                                                                                                                                                                                                                        |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | First page    | `n` new, `r` rename, `d` delete, `/` search, `m` load more, `g` refresh, `w` workspaces, `b` notifications, `a` automation, `o` files, `u` account, `p` settings, `s` server                                                                                                |
 | Chat          | `i` write (Enter sends, Fn+Enter a new line, Ctrl+V pastes), Up selects an entry and Enter opens it, End back to the latest, Ctrl+C stop, `/` first in a message opens the commands, `r` reasoning, `t` tasks, `j` jobs, `u` context, `w` workspace, `a` review an approval |
 | Approval      | `o` once, `s` this session, `a` always (a command pattern), held Deny, Enter reads the call whole                                                                                                                                                                           |
-| Files         | Enter opens a folder or a text file, `n` new folder, `r` rename, `m` move, `d` delete, `u` upload, `e` open in its app, `g` refresh                                                                                                                                         |
+| Files         | Enter opens a folder or a text file, or goes up on `..`, `n` new folder, `r` rename, `m` move, `d` delete, `u` upload, `e` open in its app, `g` refresh                                                                                                                     |
 | A text file   | `i` edit, Ctrl+S save, `g` reload, `y` copy it all                                                                                                                                                                                                                          |
 | Automation    | Enter runs, `r` run now, `n` new, `i` edit, `y` duplicate, `e` switch on or off, `d` delete, `g` refresh                                                                                                                                                                    |
 | Notifications | Enter reads one, `o` opens its chat, `a` all read, `d` delete, `e` clear all                                                                                                                                                                                                |
@@ -135,7 +136,7 @@ The device has 512 MB, so the app asks the server for less and keeps little:
 - Lists hold one page. A text file opens up to 64 KiB here; a larger one opens in the
   app Gh0st picks for it, from a copy, and text edited there is sent back.
 
-The app is 3.9 MB. On a CardputerZero running Gh0st OS 0.7.0, with the server on the
+The app is 4.0 MB. On a CardputerZero running Gh0st OS 0.7.0, with the server on the
 device and a chat open:
 
 |                                              | PSS             | CPU  |
