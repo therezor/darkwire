@@ -215,7 +215,7 @@ dependencies = [
 
 [[package]]
 name = "darkwire-cardputer"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "darkwire-i18n",
  "darkwire-protocol",
@@ -234,7 +234,7 @@ dependencies = [
 
 [[package]]
 name = "darkwire-i18n"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "icu_locale_core",
  "icu_plurals",
@@ -244,7 +244,7 @@ dependencies = [
 
 [[package]]
 name = "darkwire-protocol"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "garde",
  "indexmap 2.14.2",

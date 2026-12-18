@@ -10,9 +10,10 @@ SDK (`gh0st-app`).
 
 ## What it reaches
 
-**A server on another computer.** Type its address as `https://name` for a server behind
-TLS, such as a reverse proxy or a tunnel service, or `http://host:port` on your own
-network: a WireGuard link, or an SSH tunnel such as
+**A server on another computer.** It must run DarkWire 0.8.0 or later: with an older one
+the app signs in, but its chats stay offline. Type its address as `https://name` for a
+server behind TLS, such as a reverse proxy or a tunnel service, or `http://host:port` on
+your own network: a WireGuard link, or an SSH tunnel such as
 `ssh -L 3000:127.0.0.1:3000 you@host`. With no port named, `https` uses 443 and `http`
 uses 3000. Over TLS the server's certificate must chain to one the device trusts (its
 `ca-certificates` list) and carry the name you typed. A private CA or a self-signed
@@ -50,7 +51,7 @@ cargo build --release --locked --target aarch64-unknown-linux-musl
 Copy the package to the device and install it:
 
 ```bash
-sudo apt install ./darkwire_0.7.0_arm64.deb
+sudo apt install ./darkwire_0.8.0_arm64.deb
 ```
 
 The app is static (musl, linked by `rust-lld`), so it needs no libraries on the device.

@@ -6,7 +6,13 @@ uses [semantic versioning](https://semver.org/spec/v2.0.0.html). There is one ve
 the whole repository, carried by the root `Cargo.toml` and the root `package.json`, which
 a test holds equal; what you install is one binary, `darkwire`.
 
-## [Unreleased]
+## [0.8.0]
+
+DarkWire runs on the M5Stack CardputerZero. One package carries a native app and a server
+that starts when the app needs it. The server learned what a small client needs: smaller
+socket streams, transcripts read from their end, and settings that describe themselves.
+It also listens on a Unix socket, trusts a named local client, and caps what it keeps in
+memory.
 
 ### Added
 
@@ -15,7 +21,8 @@ a test holds equal; what you install is one binary, `darkwire`.
   the account and the settings, against a DarkWire server on another computer (over
   HTTPS, or plain HTTP on your own network) or the device's own. Its package, `darkwire_<version>_arm64.deb`, carries the app and a server
   that systemd starts on the app's first connection and that stops itself when idle. Each
-  release attaches it. See [CardputerZero](docs/cardputer.md).
+  release attaches it. A server on another computer must be this release or later: the app
+  reads the `epoch` an older one does not send. See [CardputerZero](docs/cardputer.md).
 - **A socket can ask for a smaller stream.** Query parameters on `/ws` set a view:
   `clipChars` clips long strings and lists what it cut in `clipped`, `coalesceMs` merges
   deltas into one frame per window, `reasoning=false` and `subagents=summary` leave out
