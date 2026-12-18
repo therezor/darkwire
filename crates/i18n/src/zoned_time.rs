@@ -26,7 +26,7 @@ use std::str::FromStr;
 
 use jiff::Timestamp;
 use jiff::civil::{Date, DateTime, Time};
-use jiff::tz::{AmbiguousOffset, TimeZone};
+use jiff::tz::{AmbiguousOffset, TimeZone, TimeZoneDatabase};
 
 /// The zone this IANA name names, spelt exactly as the database spells it.
 ///
@@ -34,8 +34,21 @@ use jiff::tz::{AmbiguousOffset, TimeZone};
 /// folded is refused, so a config value means one zone however it is compared.
 #[must_use]
 pub fn time_zone(name: &str) -> Option<TimeZone> {
-    TimeZone::get(name)
+    lookup(jiff::tz::db(), name)
+}
+
+/// The system's copy first, then the compiled-in one. Debian and Ubuntu moved
+/// the old names (`Europe/Kiev`) to `tzdata-legacy`, and a browser still
+/// reports them, but jiff reads its own copy only when the system has none.
+fn lookup(system: &TimeZoneDatabase, name: &str) -> Option<TimeZone> {
+    system
+        .get(name)
         .ok()
+        .or_else(|| {
+            cfg!(feature = "bundled-zones")
+                .then(|| TimeZoneDatabase::bundled().get(name).ok())
+                .flatten()
+        })
         .filter(|zone| zone.iana_name() == Some(name))
 }
 
@@ -158,4 +171,26 @@ fn field<N: FromStr>(value: &str, range: std::ops::Range<usize>) -> Option<N> {
         return None;
     }
     digits.parse().ok()
+}
+
+// Inline: jiff reads the system database once per process, so only the private
+// lookup can be handed one that lacks a name.
+#[cfg(all(test, feature = "bundled-zones"))]
+mod tests {
+    use jiff::tz::TimeZoneDatabase;
+
+    fn name_of(name: &str) -> Option<String> {
+        super::lookup(&TimeZoneDatabase::none(), name)
+            .and_then(|zone| zone.iana_name().map(str::to_owned))
+    }
+
+    #[test]
+    fn a_name_the_system_copy_lacks_is_read_from_the_bundle() {
+        assert_eq!(name_of("Europe/Kiev").as_deref(), Some("Europe/Kiev"));
+    }
+
+    #[test]
+    fn the_bundle_is_held_to_the_same_spelling() {
+        assert_eq!(name_of("europe/kiev"), None);
+    }
 }

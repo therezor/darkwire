@@ -89,6 +89,9 @@ serve` listens on those alone: one TCP and one Unix stream socket at most. See
 
 - Clearing a conversation with no tab open is no longer undone by the next tab's resume.
 - A message resent after its session was evicted is acked again, not run a second time.
+- An old zone name such as `Europe/Kiev` works on a host whose tzdata leaves the old
+  names to `tzdata-legacy` (Debian trixie, Ubuntu 24.04). The server reads its own copy
+  of the database when the system's lacks a name.
 
 ## [0.7.0]
 
