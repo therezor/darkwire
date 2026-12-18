@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use rustls::client::ClientConfig;
 use rustls::crypto::{CryptoProvider, ring};
-use rustls::{CertificateError, CipherSuite, RootCertStore};
+use rustls::{CertificateError, CipherSuite, NamedGroup, RootCertStore};
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, ServerName};
 
@@ -79,7 +79,7 @@ impl TlsFailure {
     }
 }
 
-/// ring's suites, with ChaCha20-Poly1305 ahead of AES-GCM in each version
+/// ring, X25519 first, with ChaCha20-Poly1305 ahead of AES-GCM in each version
 /// when `aes` is false: without AES instructions, as on the CardputerZero,
 /// AES runs in software, several times slower.
 pub fn provider(aes: bool) -> CryptoProvider {
@@ -87,6 +87,12 @@ pub fn provider(aes: bool) -> CryptoProvider {
     // needs CMake for the device and about a megabyte of binary.
     #[allow(deprecated)]
     let mut provider = ring::default_provider();
+    // ring lists secp384r1 first, and a server that prefers X25519 (most do)
+    // then asks for a second hello. One nginx refused that second hello
+    // whenever ChaCha20 was chosen. X25519 is also the cheapest here.
+    provider
+        .kx_groups
+        .sort_by_key(|group| group.name() != NamedGroup::X25519);
     if !aes {
         // A stable sort: everything else keeps rustls's order.
         provider
@@ -124,8 +130,6 @@ fn is_chacha(suite: CipherSuite) -> bool {
 /// Settings that trust `roots`. A list that cannot be read trusts nothing,
 /// so each server is refused as untrusted rather than let through.
 pub fn config(roots: &Roots) -> Arc<ClientConfig> {
-    // The first call wins, so every config in the process has one order.
-    let _ = provider(has_aes()).install_default();
     let mut store = RootCertStore::empty();
     match roots {
         Roots::System => {
@@ -140,11 +144,13 @@ pub fn config(roots: &Roots) -> Arc<ClientConfig> {
             store.add_parsable_certificates(certs.iter().cloned());
         }
     }
+    // Our own provider, not the process default, which whatever builds a
+    // config first would set. ring's suites and groups always agree, so the
+    // fallback is never taken.
+    let builder = ClientConfig::builder_with_provider(Arc::new(provider(has_aes())))
+        .with_safe_default_protocol_versions()
+        .unwrap_or_else(|_| ClientConfig::builder());
     // No ALPN: a server then speaks HTTP/1.1, which the WebSocket upgrade
     // needs.
-    Arc::new(
-        ClientConfig::builder()
-            .with_root_certificates(store)
-            .with_no_client_auth(),
-    )
+    Arc::new(builder.with_root_certificates(store).with_no_client_auth())
 }

@@ -59,7 +59,8 @@ no sysroot; `.cargo/config.toml` names it. On macOS, also point
 `AR_aarch64_unknown_linux_musl` at an `llvm-ar`, such as rustup's `llvm-tools`: Apple's
 `ar` writes archives `rust-lld` cannot read. If ring was built before you set it, run
 `cargo clean -p ring --release --target aarch64-unknown-linux-musl` once. It is built for the Cortex-A53 without its
-crypto extension, which the device lacks, and prefers ChaCha20 over AES there. It asks
+crypto extension, which the device lacks, and prefers ChaCha20 over AES there. Its first
+key share is X25519, so a server that prefers it never asks again. It asks
 Gh0st for the network, used only for a server on another computer.
 
 The package also installs the server at `/usr/lib/darkwire/darkwire`, with

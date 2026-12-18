@@ -12,7 +12,7 @@ use darkwire_cardputer::net::http::request;
 use darkwire_cardputer::net::sock::{Addr, Target};
 use darkwire_cardputer::net::tls::{self, Roots, Tls, TlsFailure, provider};
 use darkwire_cardputer::pages::sessions::Sessions;
-use rustls::CipherSuite;
+use rustls::{CipherSuite, NamedGroup};
 use rustls_pki_types::ServerName;
 
 use crate::fake::{Fake, Reply};
@@ -196,6 +196,18 @@ fn without_aes_chacha_goes_first_in_each_version() {
             < at(CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256)
     );
     assert_eq!(order(true)[0], CipherSuite::TLS13_AES_256_GCM_SHA384);
+}
+
+// Most servers prefer X25519. A first share in another group makes them ask
+// again, and one nginx then refused the handshake whenever ChaCha20 was
+// chosen, as it always is on the device.
+#[test]
+fn a_handshake_opens_with_x25519_so_no_server_has_to_ask_again() {
+    let fake = Fake::start(|_, _| Reply::Http(200, "{}".to_owned()));
+    let front = before(&fake);
+    let (result, _, _) = probe(sealed(&front, "localhost", trusting(&front)));
+    assert_eq!(result.map(|(status, _)| status), Ok(200));
+    assert_eq!(front.groups(), [NamedGroup::X25519]);
 }
 
 #[test]

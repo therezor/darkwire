@@ -3,13 +3,13 @@
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair, date_time_ymd};
-use rustls::{ServerConfig, ServerConnection};
+use rustls::{NamedGroup, ServerConfig, ServerConnection};
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
 /// The front.
@@ -19,6 +19,7 @@ pub struct Front {
     /// Its CA, which signed its certificate.
     pub ca: CertificateDer<'static>,
     ended: Arc<AtomicUsize>,
+    groups: Arc<Mutex<Vec<NamedGroup>>>,
 }
 
 impl Front {
@@ -68,12 +69,15 @@ impl Front {
         let port = listener.local_addr().unwrap().port();
         let ended = Arc::new(AtomicUsize::new(0));
         let count = ended.clone();
+        let groups = Arc::new(Mutex::new(Vec::new()));
+        let heard = groups.clone();
         thread::spawn(move || {
             for client in listener.incoming().flatten() {
                 let config = config.clone();
                 let count = count.clone();
+                let heard = heard.clone();
                 thread::spawn(move || {
-                    pass(client, config, to, abrupt);
+                    pass(client, config, to, abrupt, &heard);
                     count.fetch_add(1, Ordering::SeqCst);
                 });
             }
@@ -82,7 +86,13 @@ impl Front {
             port,
             ca: ca.der().clone(),
             ended,
+            groups,
         }
+    }
+
+    /// The key exchange each finished handshake used.
+    pub fn groups(&self) -> Vec<NamedGroup> {
+        self.groups.lock().unwrap().clone()
     }
 
     /// How many connections it has seen to their end.
@@ -97,7 +107,13 @@ fn quiet(e: &std::io::Error) -> bool {
 
 /// Opens TLS from `client` and passes bytes both ways to `to` until either
 /// side closes. When `to` closes, says so in TLS unless `abrupt`.
-fn pass(mut client: TcpStream, config: Arc<ServerConfig>, to: u16, abrupt: bool) {
+fn pass(
+    mut client: TcpStream,
+    config: Arc<ServerConfig>,
+    to: u16,
+    abrupt: bool,
+    groups: &Mutex<Vec<NamedGroup>>,
+) {
     let Ok(mut behind) = TcpStream::connect(("127.0.0.1", to)) else {
         return;
     };
@@ -106,6 +122,7 @@ fn pass(mut client: TcpStream, config: Arc<ServerConfig>, to: u16, abrupt: bool)
     client.set_read_timeout(wait).unwrap();
     behind.set_read_timeout(wait).unwrap();
     let mut buf = vec![0u8; 16 * 1024];
+    let mut shook = false;
     loop {
         match session.read_tls(&mut client) {
             Ok(0) => break,
@@ -114,6 +131,12 @@ fn pass(mut client: TcpStream, config: Arc<ServerConfig>, to: u16, abrupt: bool)
                     // Its alert says why.
                     let _ = session.write_tls(&mut client);
                     break;
+                }
+                if !shook && !session.is_handshaking() {
+                    shook = true;
+                    if let Some(group) = session.negotiated_key_exchange_group() {
+                        groups.lock().unwrap().push(group.name());
+                    }
                 }
             }
             Err(e) if quiet(&e) => {}
