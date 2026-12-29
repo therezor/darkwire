@@ -6,6 +6,38 @@ uses [semantic versioning](https://semver.org/spec/v2.0.0.html). There is one ve
 the whole repository, carried by the root `Cargo.toml` and the root `package.json`, which
 a test holds equal; what you install is one binary, `darkwire`.
 
+## [0.8.1]
+
+Agents you can hand to somebody else. A preset is one file that adds a set of them, and can
+bring the container their commands run in. Commands in a container also report failure and
+stop when told to, which they did not before.
+
+### Added
+
+- **Presets.** One YAML file adds a set of ready-made agents: their prompts, their tool
+  permissions and who may ask whom. `darkwire preset install` takes a file or an `https`
+  link, and so does **Install a preset** on the Agents page. Both show every prompt and
+  permission before anything is saved. `darkwire preset check` tells an author whether a
+  file could be installed. A preset cannot name a model, a network or a command rule,
+  cannot `allow` more than a new agent is allowed, and is refused if it hides text. The
+  repository carries two examples, in `examples/presets`, and a Claude skill that writes
+  them. See [Presets](docs/presets.md).
+- **A preset can bring its tools.** With an `environment` block, its agents run their
+  commands in a container the preset names, so nothing has to be installed on the machine.
+  The image is pinned by digest. The hardening is DarkWire's default, there is no network,
+  and a preset cannot loosen either.
+
+### Fixed
+
+- **A command that fails in a container says so.** Every command run in an
+  [environment](docs/environments.md) was reported as `Exit code: 0`, so an agent could
+  read failing tests as passing ones.
+- **Stop and timeouts end a command in a Debian or Ubuntu container.** They left it
+  running, because the shell in those images refused the way it was signalled.
+- **A large container image no longer fails on first use.** It had to download within the
+  one minute a container has to start. It now has ten, other containers start meanwhile,
+  and stopping the command stops the download.
+
 ## [0.8.0]
 
 DarkWire runs on the M5Stack CardputerZero. One package carries a native app and a server

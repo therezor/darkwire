@@ -51,7 +51,7 @@ cargo build --release --locked --target aarch64-unknown-linux-musl
 Copy the package to the device and install it:
 
 ```bash
-sudo apt install ./darkwire_0.8.0_arm64.deb
+sudo apt install ./darkwire_0.8.1_arm64.deb
 ```
 
 The app is static (musl, linked by `rust-lld`), so it needs no libraries on the device.
