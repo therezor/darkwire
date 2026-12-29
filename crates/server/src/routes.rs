@@ -43,6 +43,7 @@ pub mod extensions;
 pub mod files;
 pub mod mcp;
 pub mod notifications;
+pub mod presets;
 pub mod providers;
 pub mod sandboxes;
 pub mod sessions;
@@ -241,6 +242,7 @@ fn mount(
         RouteId::SessionsTasksClear => handler!(sessions::clear_tasks),
 
         RouteId::AgentsList => handler!(agents::list),
+        RouteId::PresetsPreview => handler!(presets::preview),
         RouteId::ToolsList => handler!(tools::list),
         RouteId::EnvironmentsList => handler!(environments::list_environments),
         RouteId::EnvironmentsSave => handler!(environments::save_environment),

@@ -26,6 +26,7 @@ mod jail;
 mod keychain;
 mod nonce;
 mod policy_store;
+mod preset;
 mod random;
 mod tls;
 mod vault;

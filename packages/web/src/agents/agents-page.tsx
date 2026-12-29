@@ -25,6 +25,7 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import {
   BrainCircuit,
   Copy,
+  PackagePlus,
   Pencil,
   Plus,
   Power,
@@ -275,6 +276,12 @@ export function AgentsRoute(): JSX.Element {
         <PageTitle title={t('agents.title')} />
         <h1 className="page__title">{t('agents.title')}</h1>
         <span className="spacer" />
+        <Button asChild variant="ghost">
+          <Link to="/agents/new/preset">
+            <PackagePlus />
+            {t('presets.title')}
+          </Link>
+        </Button>
         {/* A link, not a dialog: creating an agent is the same form as editing
             one, and nothing is written until it is saved. */}
         <Button asChild>

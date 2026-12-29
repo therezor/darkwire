@@ -145,6 +145,41 @@
     },
     "yes": "yes, detach it"
   },
+  "preset": {
+    "check": {
+      "description": "Read a preset and say whether it could be installed."
+    },
+    "confirm": "Install this?",
+    "conflict": "This install already has: {{names}}. Add --replace to overwrite. Nothing has been installed.",
+    "container": "Commands run in a container",
+    "declined": "Nothing has been installed.",
+    "description": "Check a preset, or install its agents.",
+    "environment": "the environment \"{{name}}\"",
+    "install": {
+      "description": "Show what is in a preset, then add its agents to this install.",
+      "replace": "overwrite agents, or an environment, with the preset's names",
+      "yes": "install without asking"
+    },
+    "installed": "Installed: {{agents}}.",
+    "limits": "{{memory}} MB of memory, {{cpus}} CPU",
+    "needsYes": "There is no terminal to ask on. Add --yes to install. Nothing has been installed.",
+    "noModel": "No model is set yet. Run `darkwire init`, or choose one on each agent.",
+    "noNetwork": "none, until you allow it on an agent",
+    "reload": "If `darkwire serve` is running, choose Reload app in its menu to load the change.",
+    "replacing": "This overwrites: {{names}}.",
+    "row": {
+      "allow": "may use",
+      "ask": "asks first",
+      "delegates": "delegates",
+      "image": "image",
+      "limits": "limits",
+      "network": "network",
+      "prompt": "prompt"
+    },
+    "runsIn": "Their commands run in the environment \"{{name}}\". It needs Docker or Podman, and downloads its image the first time.",
+    "source": "a preset file, or an https address",
+    "valid": "This preset can be installed."
+  },
   "program": {
     "description": "A self-hosted agent that runs where your files are.",
     "notAPort": "\"{{value}}\" is not a port number",

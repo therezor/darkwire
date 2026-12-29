@@ -92,6 +92,12 @@ static IMAGE_DIGEST_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap_or_else(|_| unreachable!("the pattern is a literal"))
 });
 
+/// Whether `image` is pinned in a way another machine can pull. A bare image id
+/// is just as fixed, and exists only where it was built.
+pub(crate) fn is_registry_digest(image: &str) -> bool {
+    image.contains('@') && IMAGE_DIGEST_PATTERN.is_match(image)
+}
+
 /// Capabilities a container may never request. See the module header.
 const FORBIDDEN_CAPABILITIES: &[&str] = &["NET_ADMIN", "SYS_ADMIN", "SYS_MODULE"];
 
@@ -137,7 +143,11 @@ pub(crate) fn parse_manifest<T: DeserializeOwned + Validate<Context = ()>>(
     what: &str,
 ) -> Result<T> {
     let yaml: serde_json::Value = serde_saphyr::from_slice(bytes).map_err(|error| {
-        WireError::new(ErrorKind::Config, format!("{what} is not valid YAML")).with_source(error)
+        WireError::new(
+            ErrorKind::Config,
+            format!("{what} is not valid YAML: {error}"),
+        )
+        .with_source(error)
     })?;
     let parsed: T = serde_path_to_error::deserialize(yaml).map_err(|error| {
         let path = error.path().to_string();

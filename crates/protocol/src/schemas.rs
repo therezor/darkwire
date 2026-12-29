@@ -25,7 +25,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde_json::Value;
 
 use crate::{
-    automation, config, environment, extension, messages, rest, subagent, tasks, tools, ws,
+    automation, config, environment, extension, messages, preset, rest, subagent, tasks, tools, ws,
 };
 
 /// One published schema: the name the browser's registry uses, and how to
@@ -476,6 +476,31 @@ pub static PROTOCOL_SCHEMAS: &[RegisteredSchema] = &[
     RegisteredSchema {
         name: "ExtensionManifest",
         schema: schema_for::<extension::ExtensionManifest>,
+    },
+    // preset
+    RegisteredSchema {
+        name: "PresetAgent",
+        schema: schema_for::<preset::PresetAgent>,
+    },
+    RegisteredSchema {
+        name: "PresetLimits",
+        schema: schema_for::<preset::PresetLimits>,
+    },
+    RegisteredSchema {
+        name: "PresetEnvironment",
+        schema: schema_for::<preset::PresetEnvironment>,
+    },
+    RegisteredSchema {
+        name: "Preset",
+        schema: schema_for::<preset::Preset>,
+    },
+    RegisteredSchema {
+        name: "PresetPreviewRequest",
+        schema: schema_for::<preset::PresetPreviewRequest>,
+    },
+    RegisteredSchema {
+        name: "PresetPreviewResponse",
+        schema: schema_for::<preset::PresetPreviewResponse>,
     },
     // automation
     RegisteredSchema {

@@ -155,6 +155,7 @@ On the go there is a native app for the M5Stack CardputerZero: see
 | [**MCP servers**](docs/tools.md#mcp-servers)           | stdio, Streamable HTTP or SSE, with OAuth. Each agent picks which of their tools it may call.                                                                         |
 | [**Extensions**](docs/extensions.md)                   | Tools, channels, providers, prompt sections, commands. Approval is a digest over every byte.                                                                          |
 | [**Subagents**](docs/architecture.md#subagents)        | One agent hands work to another as an `ask_<id>` tool.                                                                                                                |
+| [**Presets**](docs/presets.md)                         | Ready-made agents in one YAML file. Install one from a file or a link, or have Claude write yours.                                                                    |
 | [**Telegram**](docs/configuration.md#channelstelegram) | The same sessions from a phone. Answers only the ids you list.                                                                                                        |
 | [**Scheduled jobs**](docs/configuration.md#scheduler)  | Cron and one-shot. A heartbeat is a job, not a second system.                                                                                                         |
 | [**REST + WebSocket**](docs/api.md)                    | One port, with an OpenAPI 3.1 doc generated from the schemas the server validates against.                                                                            |
@@ -208,8 +209,8 @@ one is a folder plus a line.
 [Configuration](docs/configuration.md) · [Prompts](docs/prompts.md) ·
 [Providers](docs/providers.md) · [Tools & permissions](docs/tools.md) ·
 [Skills](docs/skills.md) · [Memory](docs/memory.md) · [Environments](docs/environments.md) ·
-[Extensions](docs/extensions.md) · [Web UI](docs/web-ui.md) · [API](docs/api.md) ·
-[Architecture](docs/architecture.md) · [Security](docs/security.md) ·
+[Presets](docs/presets.md) · [Extensions](docs/extensions.md) · [Web UI](docs/web-ui.md) ·
+[API](docs/api.md) · [Architecture](docs/architecture.md) · [Security](docs/security.md) ·
 [Development](docs/development.md)
 
 ## Contributing

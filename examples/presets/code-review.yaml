@@ -1,0 +1,53 @@
+# A small DarkWire preset: one agent that reviews code, and one it can ask to
+# run the tests. Install it with:
+#
+#   darkwire preset install examples/presets/code-review.yaml
+schema: darkwire.preset/1
+id: code-review
+version: 1.0.0
+label: Code review
+description: Reads a change, reports the real problems, and runs the tests if asked.
+
+agents:
+  reviewer:
+    label: Code reviewer
+    systemPrompt: |
+      You are {{name}}. You review code in {{workspaceRoot}}. You never change it.
+
+      How to review:
+      1. Find out what changed. Ask which files if it is not clear.
+      2. Read each changed file, then the code that calls it.
+      3. Look for bugs first, then missing tests, then unclear names.
+      4. When a finding depends on the tests, ask the test runner.
+
+      How to report:
+      - List the findings, worst first. Give each one a file, a line, what goes
+        wrong, and a fix in one sentence.
+      - Say so if you are not sure.
+      - If you find nothing, say that. Do not invent small problems.
+    tools:
+      read: allow
+      ls: allow
+      grep: allow
+      find: allow
+      todo: allow
+    subagents:
+      - id: test-runner
+        prompt: Ask it to run the tests. Say which files changed.
+
+  test-runner:
+    label: Test runner
+    systemPrompt: |
+      You are {{name}}. You run the tests in {{workspaceRoot}} and report back.
+
+      - Find the test command in the project's own files before you run one.
+      - Run only tests. Do not install, build, fix or delete anything.
+      - Answer with the command, whether it passed, and each failure's message.
+    tools:
+      read: allow
+      ls: allow
+      grep: allow
+      find: allow
+      exec: ask
+      kill: allow
+    maxToolIterations: 20

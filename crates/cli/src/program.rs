@@ -195,6 +195,29 @@ pub enum AgentCommand {
     List,
 }
 
+/// What `preset` was asked to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PresetCommand {
+    /// `preset check <file>`.
+    Check {
+        /// The preset to read, a path or an address.
+        file: String,
+    },
+    /// `preset install <file|url>`.
+    Install(PresetInstall),
+}
+
+/// What `darkwire preset install` was asked to do.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PresetInstall {
+    /// A path, or an `https` address.
+    pub source: String,
+    /// Overwrite agents that already use the preset's ids.
+    pub replace: bool,
+    /// Install without asking.
+    pub yes: bool,
+}
+
 /// What `darkwire update` was asked to do.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UpdateCommand {
@@ -252,6 +275,8 @@ pub enum Subcommand {
 
     /// `agent list`.
     Agent(AgentCommand),
+    /// `preset check|install`.
+    Preset(PresetCommand),
     /// `update [tag] [--check]`.
     Update(UpdateCommand),
 }
@@ -436,6 +461,7 @@ pub fn build_command(t: &Translations) -> Command {
             t.t(keys::extension::revoke::DESCRIPTION),
         ))
         .subcommand(agent_command(t))
+        .subcommand(preset_command(t))
         .subcommand(update_command(t))
         // clap's own `help` subcommand carries an English sentence with no seam
         // to translate it, and `darkwire help <command>` is on the documented
@@ -660,6 +686,43 @@ fn agent_command(t: &Translations) -> Command {
         .subcommand(Command::new("list").about(t.t(keys::agent::list::DESCRIPTION)))
 }
 
+fn preset_command(t: &Translations) -> Command {
+    Command::new("preset")
+        .about(t.t(keys::preset::DESCRIPTION))
+        .subcommand(
+            Command::new("check")
+                .about(t.t(keys::preset::check::DESCRIPTION))
+                .arg(
+                    Arg::new("file")
+                        .required(true)
+                        .value_name("file")
+                        .help(t.t(keys::preset::SOURCE)),
+                ),
+        )
+        .subcommand(
+            Command::new("install")
+                .about(t.t(keys::preset::install::DESCRIPTION))
+                .arg(
+                    Arg::new("source")
+                        .required(true)
+                        .value_name("file|url")
+                        .help(t.t(keys::preset::SOURCE)),
+                )
+                .arg(
+                    Arg::new("replace")
+                        .long("replace")
+                        .action(ArgAction::SetTrue)
+                        .help(t.t(keys::preset::install::REPLACE)),
+                )
+                .arg(
+                    Arg::new("yes")
+                        .long("yes")
+                        .action(ArgAction::SetTrue)
+                        .help(t.t(keys::preset::install::YES)),
+                ),
+        )
+}
+
 /// The tag is positional because `--version` is already the global flag that
 /// prints this binary's version.
 fn update_command(t: &Translations) -> Command {
@@ -792,6 +855,20 @@ fn store_action_of(matches: &ArgMatches) -> (StoreAction, Option<String>) {
     }
 }
 
+/// Nothing for a bare `darkwire preset`, which has no verb safe to assume.
+fn preset_command_of(matches: &ArgMatches) -> Option<PresetCommand> {
+    match matches.subcommand()? {
+        ("check", sub) => Some(PresetCommand::Check {
+            file: string_of(sub, "file")?,
+        }),
+        (_, sub) => Some(PresetCommand::Install(PresetInstall {
+            source: string_of(sub, "source")?,
+            replace: flag(sub, "replace"),
+            yes: flag(sub, "yes"),
+        })),
+    }
+}
+
 /// The globals, including the colour source that `--no-color` turns on.
 fn globals_of(matches: &ArgMatches, t: &Translations) -> Result<Globals> {
     Ok(Globals {
@@ -912,6 +989,13 @@ where
             Subcommand::Extension(action, id)
         }
         Some(("agent", _)) => Subcommand::Agent(AgentCommand::List),
+        Some(("preset", sub)) => {
+            let Some(command) = preset_command_of(sub) else {
+                let page = render_help(t, &["preset".to_owned()]);
+                return Parsed::Printed(page.unwrap_or_default(), 0);
+            };
+            Subcommand::Preset(command)
+        }
         Some(("update", sub)) => Subcommand::Update(UpdateCommand {
             tag: string_of(sub, "tag"),
             check: flag(sub, "check"),

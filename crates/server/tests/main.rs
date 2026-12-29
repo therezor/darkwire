@@ -51,6 +51,7 @@ mod routes_automation;
 mod routes_catalogue;
 mod routes_files;
 mod routes_notifications;
+mod routes_presets;
 mod routes_providers;
 mod routes_sessions;
 mod routes_settings;

@@ -80,6 +80,7 @@ fn every_command_the_page_lists_is_in_the_help() {
         "agent",
         "environment",
         "extension",
+        "preset",
         "update",
         "help",
     ] {
@@ -96,6 +97,7 @@ fn every_subcommand_the_page_lists_is_in_its_parents_help() {
         ("environment", &["list"][..]),
         ("extension", &["list", "approve", "revoke"][..]),
         ("agent", &["list"][..]),
+        ("preset", &["check", "install"][..]),
     ] {
         let page = help(&[parent]);
         for child in children {
@@ -139,6 +141,7 @@ fn every_flag_the_page_tabulates_appears_on_some_help_page() {
         help(&["serve"]),
         help(&["agent"]),
         help(&["extension"]),
+        help(&["preset", "install"]),
         help(&["init"]),
         help(&["update"]),
     ]

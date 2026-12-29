@@ -25,6 +25,7 @@ const UNREGISTERED: &[&str] = &[
     "Nullable",
     "True",
     "ProtocolVersion",
+    "PresetSchemaVersion",
     "Sequenced",
     // Sequenced events' bodies; the registry lists them with their `seq`.
     "MessageAck",

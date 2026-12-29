@@ -1,0 +1,38 @@
+{
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "const": "text"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "const": "url"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "url"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

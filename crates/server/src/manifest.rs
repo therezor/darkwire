@@ -173,6 +173,8 @@ pub enum RouteId {
     SessionsTasksClear,
     /// `GET /api/agents`
     AgentsList,
+    /// `POST /api/presets/preview`
+    PresetsPreview,
     /// `GET /api/tools`
     ToolsList,
     /// `GET /api/environments`
@@ -311,6 +313,7 @@ impl RouteId {
             RouteId::SessionsTasks => "sessions.tasks",
             RouteId::SessionsTasksClear => "sessions.tasks.clear",
             RouteId::AgentsList => "agents.list",
+            RouteId::PresetsPreview => "presets.preview",
             RouteId::ToolsList => "tools.list",
             RouteId::EnvironmentsList => "environments.list",
             RouteId::EnvironmentsSave => "environments.save",
@@ -364,7 +367,7 @@ impl RouteId {
 }
 
 /// The routes every build serves.
-const BASE: [Route; 72] = [
+const BASE: [Route; 73] = [
     // Status and health
     Route {
         id: RouteId::SystemHealth,
@@ -603,6 +606,12 @@ const BASE: [Route; 72] = [
         id: RouteId::AgentsList,
         method: RouteMethod::GET,
         path: "/api/agents",
+        auth: RouteAuth::Required,
+    },
+    Route {
+        id: RouteId::PresetsPreview,
+        method: RouteMethod::POST,
+        path: "/api/presets/preview",
         auth: RouteAuth::Required,
     },
     Route {
@@ -901,8 +910,8 @@ const HOOKS: [Route; 5] = [
 
 /// `BASE` followed by `HOOKS`, in const so the manifest stays a `&[Route]`.
 #[cfg(feature = "test-hooks")]
-const fn with_hooks(base: &[Route; 72], hooks: &[Route; 5]) -> [Route; 77] {
-    let mut all = [base[0]; 77];
+const fn with_hooks(base: &[Route; 73], hooks: &[Route; 5]) -> [Route; 78] {
+    let mut all = [base[0]; 78];
     let mut i = 0;
     while i < base.len() {
         all[i] = base[i];
@@ -917,7 +926,7 @@ const fn with_hooks(base: &[Route; 72], hooks: &[Route; 5]) -> [Route; 77] {
 }
 
 #[cfg(feature = "test-hooks")]
-const ALL: [Route; 77] = with_hooks(&BASE, &HOOKS);
+const ALL: [Route; 78] = with_hooks(&BASE, &HOOKS);
 
 /// Every route this build serves, and the only path to one.
 #[cfg(not(feature = "test-hooks"))]

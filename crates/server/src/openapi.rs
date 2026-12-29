@@ -106,6 +106,14 @@ pub static ROUTE_DOCS: &[RouteDoc] = &[
         responses: &[(200, "AgentListResponse")],
     },
     RouteDoc {
+        id: RouteId::PresetsPreview,
+        summary: "The agents a preset would add",
+        body: Some("PresetPreviewRequest"),
+        query: None,
+        params: None,
+        responses: &[(200, "PresetPreviewResponse")],
+    },
+    RouteDoc {
         id: RouteId::AuthLogin,
         summary: "Exchange the username and password for a session",
         body: Some("LoginRequest"),

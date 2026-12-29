@@ -42,6 +42,7 @@ import {
   ModelsResponseSchema,
   NotificationListResponseSchema,
   NotificationSchema,
+  PresetPreviewResponseSchema,
   ProviderTestResponseSchema,
   ProvidersResponseSchema,
   RunCommandResponseSchema,
@@ -61,6 +62,8 @@ import {
   ToolListResponseSchema,
   UploadResponseSchema,
   type AuthSessionResponse,
+  type PresetPreviewRequest,
+  type PresetPreviewResponse,
   type AutomationJob,
   type CommandListResponse,
   type ExtensionListResponse,
@@ -663,6 +666,13 @@ export const api = {
   agents: (signal?: AbortSignal): Promise<AgentListResponse> =>
     request('/api/agents', AgentListResponseSchema, {
       ...(signal ? { signal } : {}),
+    }),
+
+  /** Reads a preset. Installing it is `saveEnvironment`, then `patchSettings`. */
+  previewPreset: (body: PresetPreviewRequest): Promise<PresetPreviewResponse> =>
+    request('/api/presets/preview', PresetPreviewResponseSchema, {
+      method: 'POST',
+      body,
     }),
 
   settings: (signal?: AbortSignal): Promise<SettingsResponse> =>

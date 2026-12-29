@@ -18,6 +18,7 @@ import * as config from './config.js';
 import * as extension from './extension.js';
 import * as messages from './messages.js';
 import * as environment from './environment.js';
+import * as preset from './preset.js';
 import * as rest from './rest.js';
 import * as tools from './tools.js';
 import * as subagent from './subagent.js';
@@ -112,6 +113,14 @@ export const PROTOCOL_SCHEMAS = {
   ExtensionMaxTokensParam: extension.ExtensionMaxTokensParamSchema,
   ExtensionProviderSpec: extension.ExtensionProviderSpecSchema,
   ExtensionManifest: extension.ExtensionManifestSchema,
+
+  // preset
+  PresetAgent: preset.PresetAgentSchema,
+  PresetLimits: preset.PresetLimitsSchema,
+  PresetEnvironment: preset.PresetEnvironmentSchema,
+  Preset: preset.PresetSchema,
+  PresetPreviewRequest: preset.PresetPreviewRequestSchema,
+  PresetPreviewResponse: preset.PresetPreviewResponseSchema,
 
   // automation
   AtSchedule: automation.AtScheduleSchema,
@@ -279,6 +288,7 @@ export const SCHEMA_MODULES = {
   config,
   extension,
   messages,
+  preset,
   rest,
   subagent,
   tasks,

@@ -36,6 +36,7 @@ mod pickers_models;
 mod pickers_palette;
 mod pickers_rows;
 mod pickers_sessions;
+mod preset;
 mod program;
 mod render;
 mod run;

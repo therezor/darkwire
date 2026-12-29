@@ -20,6 +20,7 @@ and everything else on this page is reference you can reach for afterwards.
 | [Memory](memory.md)                   | What an agent remembers between sessions, one file per topic in `<workspace>/memory/`. |
 | [Environments](environments.md)       | Where `exec` runs: digest-pinned execution containers and their network policy.        |
 | [Sandbox service](sandbox-service.md) | Isolated container service, Compose deployment, lifecycle management.                  |
+| [Presets](presets.md)                 | Ready-made agents in one YAML file: installing, writing and sharing them.              |
 | [Extensions](extensions.md)           | Third-party code an operator installs and approves, and the five things it may add.    |
 | [Web UI](web-ui.md)                   | The screens, and what each one lets you do.                                            |
 | [CardputerZero](cardputer.md)         | The native app for the M5Stack CardputerZero: install, servers, keys, limits.          |

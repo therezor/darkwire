@@ -183,6 +183,16 @@ const agentCreateRoute = createRoute({
   ),
 });
 
+/** Two segments past `/agents`, so no agent's id can shadow it. */
+const presetInstallRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/agents/new/preset',
+  component: lazyRouteComponent(
+    () => import('@/agents/preset-page.js'),
+    'PresetInstallRoute',
+  ),
+});
+
 const agentEditorRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/agents/$agentId',
@@ -326,6 +336,7 @@ const routeTree = rootRoute.addChildren([
   sessionRoute,
   agentsRoute,
   agentCreateRoute,
+  presetInstallRoute,
   agentEditorRoute,
   sessionsRoute,
   workspacesRoute,

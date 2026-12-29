@@ -283,3 +283,24 @@ pub struct EnvironmentDefinition {
     #[serde(default)]
     pub env: Vec<String>,
 }
+
+impl EnvironmentDefinition {
+    /// A container of `image` with every default this build applies.
+    pub fn new(name: impl Into<String>, image: impl Into<String>) -> EnvironmentDefinition {
+        EnvironmentDefinition {
+            schema: EnvironmentDefinitionTag,
+            kind: EnvironmentKind::default(),
+            name: name.into(),
+            prompt: None,
+            image: image.into(),
+            shared: None,
+            runtime: ContainerRuntime::default(),
+            workdir: default_workdir(),
+            user: environment_user(),
+            caps: ContainerCaps::default(),
+            security: ContainerSecurity::default(),
+            limits: ContainerLimits::default(),
+            env: Vec::new(),
+        }
+    }
+}

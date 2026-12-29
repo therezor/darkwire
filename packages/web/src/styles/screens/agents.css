@@ -444,4 +444,44 @@
       grid-area: remove;
     }
   }
+
+  /* ---------------------------------------------------------------------
+   * Installing a preset
+   * ------------------------------------------------------------------ */
+
+  .preset__facts {
+    display: grid;
+    gap: var(--space-1);
+    margin: 0;
+  }
+
+  .preset__fact {
+    display: flex;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+
+  .preset__fact > dt {
+    flex: none;
+    color: var(--fg-3);
+  }
+
+  .preset__fact > dd {
+    min-width: 0;
+    margin: 0;
+    font-family: var(--font-mono);
+    color: var(--fg-1);
+    overflow-wrap: anywhere;
+  }
+
+  .preset__prompt {
+    margin: 0;
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+    color: var(--fg-2);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
 }

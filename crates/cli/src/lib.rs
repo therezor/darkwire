@@ -32,6 +32,7 @@ pub mod menu;
 pub mod messages;
 pub mod models;
 pub mod pickers;
+pub mod preset;
 pub mod program;
 pub mod render;
 pub mod runtime;
@@ -275,6 +276,7 @@ async fn dispatch(
             extension::run(&globals, action, id.as_deref(), env, streams)
         }
         Subcommand::Agent(command) => agent::run(&globals, &command, env, streams),
+        Subcommand::Preset(command) => preset::run(&globals, &command, env, streams).await,
         Subcommand::Update(command) => update::run(&command, env, streams).await,
     }
 }

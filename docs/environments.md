@@ -14,7 +14,8 @@ only decides whether a restricted allow-list can be enforced around it at all.
 
 ## Definitions
 
-Definitions live under `policy/environments/<name>.yaml`. Each uses
+Definitions live under `policy/environments/<name>.yaml`. You write one, or a
+[preset](presets.md#a-container) brings one. Each uses
 `darkwire.environment/1` and pins an image digest. `darkwire environment list` reports the
 installed definitions and their hardening; the **Environments** tab in Settings shows the
 same list and is where one is authored, edited or removed. The environment service

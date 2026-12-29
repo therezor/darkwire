@@ -337,6 +337,9 @@ and nothing about what the agent may call; the **network** block, which appears 
 container is chosen and shows its allow-list only under `allowlist`; and the **subagent
 list**, each with its own description and permission.
 
+**Install a preset** reads a [preset](presets.md) from a file or a link, shows every
+prompt, permission and container in it, and adds them once you press Install.
+
 Model and budget live on the agent, not in Settings — they are properties of an agent, and
 an install with several agents has several answers.
 
@@ -380,6 +383,7 @@ behind. Nothing is written before Save now, so an abandoned create leaves nothin
 | Workspaces | `/workspaces/new`         | The folder — a `mkdir` now, a `rename(2)` later           |
 | Providers  | `/settings/providers/new` | The type, fixed for the life of an instance               |
 
+Installing a preset is a page too, `/agents/new/preset`, and writes nothing before Install.
 Duplicating an agent stays a direct create: it has a source to copy, so there is nothing
 to fill in first.
 

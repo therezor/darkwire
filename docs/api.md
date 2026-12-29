@@ -167,6 +167,7 @@ is a `404`.
 | Method | Path                          | Auth       | Notes                                                                       |
 | ------ | ----------------------------- | ---------- | --------------------------------------------------------------------------- |
 | GET    | `/api/agents`                 | `required` | **Read-only.** Agents are created and edited through `PATCH /api/settings`. |
+| POST   | `/api/presets/preview`        | `required` | What a [preset](presets.md) would add. Writes nothing.                      |
 | GET    | `/api/tools`                  | `required` | What is registered, with source and risk band.                              |
 | GET    | `/api/environments`           | `required` | Installed environment definitions, with what each one weakens.              |
 | PUT    | `/api/environments/:name`     | `required` | Installs or replaces one. Answers with the whole list.                      |

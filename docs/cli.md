@@ -17,6 +17,7 @@ darkwire [chat] [message...]      talk to the agent — the default command
 darkwire init                     configure this install, in a wizard
 darkwire serve                    serve the web UI and the API on one port
 darkwire agent     list
+darkwire preset    check <file> | install <file|url>
 darkwire environment list
 darkwire sandbox   health | list | start | stop | restart
 darkwire extension list | approve <id> | revoke <id>
@@ -408,6 +409,25 @@ roster under it. It is read-only on purpose. An agent is a system prompt, a set 
 permissions, an optional environment and a roster of agents it may delegate to, and the
 form that validates all of that is the **Agents** tab in the web UI. A flag list would be
 a second, thinner way to write the same thing wrong.
+
+## `darkwire preset`
+
+Adds the agents in a [preset](presets.md), a YAML file you wrote or were given, and the
+container they run in if it brings one.
+
+```bash
+darkwire preset check my-preset.yaml       # could it be installed? changes nothing
+darkwire preset install my-preset.yaml     # a path, or an https address
+```
+
+`install` prints each agent's prompt and permissions, and the container's image and
+limits, then asks. It refuses an agent id you already use, and names it. The same goes for
+an environment.
+
+| Flag        | Does                                                  |
+| ----------- | ----------------------------------------------------- |
+| `--replace` | Overwrite agents, or an environment, already in use.  |
+| `--yes`     | Install without asking. Needed where there is no tty. |
 
 ## `darkwire environment` and `darkwire extension`
 

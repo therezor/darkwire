@@ -43,6 +43,7 @@ pub mod jail;
 pub mod keychain;
 pub mod nonce;
 pub mod policy_store;
+pub mod preset;
 pub mod random;
 pub mod tls;
 pub mod vault;
@@ -89,6 +90,9 @@ pub use nonce::{
     wrap_tool_output,
 };
 pub use policy_store::{EnvironmentListing, InstalledEnvironment, PolicyStore};
+pub use preset::{
+    MAX_PRESET_BYTES, PresetFetch, fetch_preset, parse_preset, plan_preset, preset_environment,
+};
 pub use random::{OsRandom, RandomSource};
 pub use vault::{
     CredentialVault, KeyFileStore, KeyStore, ResolvedVaultKey, VAULT_KEY_BYTES, resolve_vault_key,

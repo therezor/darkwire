@@ -33,6 +33,7 @@ export * from './subagent.js';
 export * from './tasks.js';
 export * from './environment.js';
 export * from './extension.js';
+export * from './preset.js';
 export * from './automation.js';
 export * from './ws.js';
 export * from './rest.js';

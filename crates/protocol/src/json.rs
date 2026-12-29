@@ -312,12 +312,12 @@ pub fn validate_map_values<V>(map: &IndexMap<String, V>, context: &()) -> garde:
 where
     V: garde::Validate<Context = ()>,
 {
-    for value in map.values() {
+    for (key, value) in map {
         value.validate_with(context).map_err(|report| {
             garde::Error::new(
                 report
                     .iter()
-                    .map(|(path, error)| format!("{path}: {error}"))
+                    .map(|(path, error)| format!("{key}.{path}: {error}"))
                     .collect::<Vec<_>>()
                     .join("; "),
             )

@@ -18,8 +18,8 @@
 
 use darkwire::i18n::{Env, Translations};
 use darkwire::program::{
-    AgentCommand, ChatArgs, Globals, Invocation, Parsed, StoreAction, Subcommand, UpdateCommand,
-    VERSION, parse,
+    AgentCommand, ChatArgs, Globals, Invocation, Parsed, PresetCommand, PresetInstall, StoreAction,
+    Subcommand, UpdateCommand, VERSION, parse,
 };
 use darkwire_core::LogLevel;
 
@@ -514,4 +514,37 @@ fn serve_carries_the_two_flags_a_supervisor_needs() {
 fn serve_is_listed_in_the_help_without_loading_the_server() {
     let (text, _) = printed(&["--help"]);
     assert!(text.contains("serve"));
+}
+
+#[test]
+fn preset_carries_its_verb_and_flags() {
+    assert_eq!(
+        invocation(&["preset", "check", "a.yaml"]).command,
+        Subcommand::Preset(PresetCommand::Check {
+            file: "a.yaml".to_owned(),
+        })
+    );
+    assert_eq!(
+        invocation(&["preset", "install", "a.yaml"]).command,
+        Subcommand::Preset(PresetCommand::Install(PresetInstall {
+            source: "a.yaml".to_owned(),
+            ..PresetInstall::default()
+        }))
+    );
+    assert_eq!(
+        invocation(&["preset", "install", "a.yaml", "--replace", "--yes"]).command,
+        Subcommand::Preset(PresetCommand::Install(PresetInstall {
+            source: "a.yaml".to_owned(),
+            replace: true,
+            yes: true,
+        }))
+    );
+    assert!(matches!(run(&["preset", "install"]), Parsed::Refused(_, 1)));
+}
+
+#[test]
+fn a_bare_preset_command_shows_its_help() {
+    let (text, code) = printed(&["preset"]);
+    assert_eq!(code, 0);
+    assert!(text.contains("install"), "{text}");
 }
