@@ -54,6 +54,11 @@ struct FakeEngine {
     /// Parks every start until released, so a test can hold the pool mid-start.
     start_hold: Arc<Notify>,
     starts_parked: Arc<AtomicBool>,
+    /// An image whose download waits for `fetch_hold`.
+    slow_image: Mutex<Option<String>>,
+    fetch_hold: Arc<Notify>,
+    fetching: Arc<AtomicBool>,
+    fetch_fails: Mutex<Option<String>>,
 }
 
 impl FakeEngine {
@@ -66,6 +71,10 @@ impl FakeEngine {
             reap_fails: false,
             start_hold: Arc::new(Notify::new()),
             starts_parked: Arc::new(AtomicBool::new(false)),
+            slow_image: Mutex::new(None),
+            fetch_hold: Arc::new(Notify::new()),
+            fetching: Arc::new(AtomicBool::new(false)),
+            fetch_fails: Mutex::new(None),
         })
     }
 
@@ -97,6 +106,22 @@ impl FakeEngine {
 }
 
 impl ContainerEngine for FakeEngine {
+    fn fetch_image<'a>(&'a self, image: &'a str) -> BoxFuture<'a, Result<()>> {
+        let slow = self.slow_image.lock().as_deref() == Some(image);
+        let outcome = match self.fetch_fails.lock().clone() {
+            Some(reason) => Err(WireError::new(ErrorKind::Tool, reason)),
+            None => Ok(()),
+        };
+        Box::pin(async move {
+            if slow {
+                let released = self.fetch_hold.notified();
+                self.fetching.store(true, Ordering::SeqCst);
+                released.await;
+            }
+            outcome
+        })
+    }
+
     fn start<'a>(&'a self, argv: &'a [String]) -> BoxFuture<'a, Result<()>> {
         self.calls.lock().push(Call::Start(argv.to_vec()));
         let outcome = match self.start_fails.lock().clone() {
@@ -442,6 +467,107 @@ async fn a_cold_start_does_not_hold_up_a_warm_container() {
     h.engine.starts_parked.store(false, Ordering::SeqCst);
     h.engine.start_hold.notify_waiters();
     starting.await.unwrap().unwrap();
+}
+
+/// A workspace whose image is still downloading, and the command waiting on it.
+struct Downloading {
+    h: Harness,
+    pool: Arc<ContainerPool>,
+    token: tokio_util::sync::CancellationToken,
+    command: tokio::task::JoinHandle<Result<RunOutcome>>,
+}
+
+impl Downloading {
+    async fn start() -> Downloading {
+        let h = Harness::new();
+        let image = format!("tools@sha256:{}", "e".repeat(64));
+        h.install("dev", &json!({}));
+        h.install("big", &json!({"image": image}));
+        *h.engine.slow_image.lock() = Some(image);
+        let pool = h.pool();
+        let big = pool
+            .resolve_turn(&request("alice", "work", "one", "big"))
+            .await
+            .unwrap()
+            .unwrap();
+        let wanted = plan();
+        let token = wanted.token.clone();
+        let command = tokio::spawn(async move { big.run(wanted).await });
+        while !h.engine.fetching.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+        Downloading {
+            h,
+            pool,
+            token,
+            command,
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_download_holds_up_only_the_command_that_needs_it() {
+    let waiting = Downloading::start().await;
+    let other = waiting
+        .pool
+        .resolve_turn(&request("bob", "work", "two", "dev"))
+        .await
+        .unwrap()
+        .unwrap();
+
+    tokio::time::timeout(Duration::from_secs(5), run(&other))
+        .await
+        .expect("another container waited on the download")
+        .unwrap();
+
+    waiting.h.engine.fetch_hold.notify_waiters();
+    waiting.command.await.unwrap().unwrap();
+    assert_eq!(waiting.pool.live().len(), 2);
+}
+
+#[tokio::test]
+async fn cancelling_a_command_ends_its_download() {
+    let waiting = Downloading::start().await;
+
+    waiting.token.cancel();
+
+    let error = tokio::time::timeout(Duration::from_secs(5), waiting.command)
+        .await
+        .expect("the cancel waited on the download")
+        .unwrap()
+        .unwrap_err();
+    assert!(error.is_aborted(), "{error:?}");
+    assert!(waiting.h.engine.starts().is_empty());
+}
+
+#[tokio::test]
+async fn an_environment_removed_during_its_download_does_not_start() {
+    let waiting = Downloading::start().await;
+
+    waiting.h.store.remove_environment("big").unwrap();
+    waiting.h.engine.fetch_hold.notify_waiters();
+
+    let error = waiting.command.await.unwrap().unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Config, "{error:?}");
+    assert!(waiting.h.engine.starts().is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_download_says_why_the_command_did_not_run() {
+    let h = Harness::new();
+    h.install("dev", &json!({}));
+    *h.engine.fetch_fails.lock() = Some("manifest unknown".to_owned());
+    let pool = h.pool();
+    let runner = pool
+        .resolve_turn(&request("alice", "work", "one", "dev"))
+        .await
+        .unwrap()
+        .unwrap();
+
+    let error = run(&runner).await.unwrap_err();
+
+    assert!(error.message.contains("manifest unknown"), "{error:?}");
+    assert_eq!(error.details["environment"], "dev");
 }
 
 #[tokio::test]

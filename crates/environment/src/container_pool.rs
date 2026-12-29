@@ -132,6 +132,14 @@ pub trait ContainerEngine: Send + Sync {
             Ok(None)
         })
     }
+    /// Downloads `image` when the engine does not hold it.
+    ///
+    /// Apart from [`ContainerEngine::start`], which would fetch it too but has a
+    /// minute to do everything in. Succeeds when the daemon is unreachable: the
+    /// start that follows asks again and says so better.
+    fn fetch_image<'a>(&'a self, _image: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
     /// Starts the container `argv` describes.
     fn start<'a>(&'a self, argv: &'a [String]) -> BoxFuture<'a, Result<()>>;
     /// Stops one by name.
@@ -418,7 +426,7 @@ impl ContainerPool {
             (key.clone(), entry.request.clone())
         };
         self.stop_instance(name).await?;
-        self.ensure(&key, &spec).await
+        self.ensure(&key, &spec, &CancellationToken::new()).await
     }
 
     /// Explicitly warm an approved instance without executing a tool.
@@ -433,7 +441,8 @@ impl ContainerPool {
             .map(|(key, _)| key.clone())
             .collect();
         for key in keys {
-            self.ensure(&key, request).await?;
+            self.ensure(&key, request, &CancellationToken::new())
+                .await?;
         }
         Ok(())
     }
@@ -622,20 +631,40 @@ impl ContainerPool {
     /// The start lock is taken only for a container that is not running. Taken
     /// first, a cold start or an eviction (which awaits the daemon) held every
     /// command in every warm container behind it.
-    async fn ensure(&self, key: &str, spec: &PlacementRequest) -> Result<()> {
-        let approved = self
-            .container_spec(spec)?
-            .ok_or_else(|| WireError::new(ErrorKind::Config, "No container selected"))?;
+    ///
+    /// `token` ends the wait for a download and nothing after it: a start cut
+    /// off halfway would leave a container running that nothing had recorded.
+    async fn ensure(
+        &self,
+        key: &str,
+        spec: &PlacementRequest,
+        token: &CancellationToken,
+    ) -> Result<()> {
+        let approve = || {
+            self.container_spec(spec)?
+                .ok_or_else(|| WireError::new(ErrorKind::Config, "No container selected"))
+        };
+        let approved = approve()?;
         assert_environment_network(&spec.network, &spec.agent_id)?;
         if self.join_live(key, spec) {
             return Ok(());
         }
+        // Before the lock, or one large download would hold up every other
+        // container waiting to start.
+        let fetched = tokio::select! {
+            () = token.cancelled() => Err(WireError::aborted("The image download")),
+            fetched = self.options.engine.fetch_image(&approved.definition.image) => fetched
+                .map_err(|error| not_started(spec, &approved.definition, error)),
+        };
+        fetched?;
         let _starting = self.starting.lock().await;
         // Again, under the lock: another turn may have started it while this
         // one waited.
         if self.join_live(key, spec) {
             return Ok(());
         }
+        // A download can take minutes, and the definition may have gone since.
+        let approved = approve()?;
         self.reap_idle().await;
         let candidate = {
             let live = self.live.lock();
@@ -807,17 +836,7 @@ impl ContainerPool {
         // flag, a mount source the daemon cannot see.
         if let Err(error) = self.options.engine.start(&argv).await {
             self.stop_gateway(create.gateway_container.as_deref()).await;
-            return Err(WireError::new(
-                ErrorKind::Tool,
-                format!(
-                    "The sandbox for agent \"{}\" could not be started, so the command was not \
-                     run.\n  {}",
-                    request.agent_id, error.message
-                ),
-            )
-            .with_detail("agentId", request.agent_id.clone())
-            .with_detail("environment", container.name.clone())
-            .with_source(error));
+            return Err(not_started(request, container, error));
         }
 
         tracing::info!(instance = %name, container = %container.name, "container started");
@@ -931,6 +950,24 @@ impl ContainerPool {
     }
 }
 
+/// The refusal for a container that did not start, with the engine's own words.
+fn not_started(
+    request: &PlacementRequest,
+    container: &EnvironmentDefinition,
+    error: WireError,
+) -> WireError {
+    WireError::new(
+        ErrorKind::Tool,
+        format!(
+            "The sandbox for agent \"{}\" could not be started, so the command was not run.\n  {}",
+            request.agent_id, error.message
+        ),
+    )
+    .with_detail("agentId", request.agent_id.clone())
+    .with_detail("environment", container.name.clone())
+    .with_source(error)
+}
+
 /// The refusal for a start that found no container runtime to talk to.
 ///
 /// Told apart from "the container failed to start" because the fix is
@@ -1003,7 +1040,7 @@ impl CommandRunner for Facade {
             // — a dead daemon, a revoked container — fails the command, which the
             // tool registry renders as a failed tool card rather than letting it
             // unwind the turn.
-            pool.ensure(&self.key, &self.spec).await?;
+            pool.ensure(&self.key, &self.spec, &request.token).await?;
 
             let outcome = pool.run_on(&self.key, request.clone()).await?;
             if !container_is_gone(&outcome) {
@@ -1026,7 +1063,7 @@ impl CommandRunner for Facade {
             );
 
             pool.drop_entry(&self.key).await;
-            pool.ensure(&self.key, &self.spec).await?;
+            pool.ensure(&self.key, &self.spec, &request.token).await?;
             // Once. A second disappearance is something other than a stale
             // handle, and a loop that keeps rebuilding would hide it.
             pool.run_on(&self.key, request).await

@@ -407,6 +407,33 @@ mod resolving_an_image {
     }
 
     #[tokio::test]
+    async fn fetching_downloads_only_what_is_missing() {
+        let here = fake(&format!(
+            "case \"$*\" in\n  *RepoDigests*) echo '{REGISTRY_DIGEST}';;\nesac\nexit 0"
+        ));
+        engine(&here).fetch_image(REGISTRY_DIGEST).await.unwrap();
+        assert!(!here.calls().iter().any(|call| call.starts_with("pull")));
+
+        let missing = fake(
+            "case \"$*\" in\n  version*) exit 0;;\n  pull*) echo 'no space left' >&2;;\nesac\nexit 1",
+        );
+        let error = engine(&missing)
+            .fetch_image(REGISTRY_DIGEST)
+            .await
+            .expect_err("a refusal");
+        assert!(error.message.contains("no space left"), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn fetching_leaves_an_absent_daemon_for_the_start_to_report() {
+        let gone = fake("exit 1");
+
+        engine(&gone).fetch_image(REGISTRY_DIGEST).await.unwrap();
+
+        assert_eq!(gone.calls().len(), 1, "{:?}", gone.calls());
+    }
+
+    #[tokio::test]
     async fn an_image_built_here_and_never_pushed_falls_back_to_its_id() {
         // No `RepoDigests` at all, which is what a local `docker build`
         // produces. Its own id is still a content address, so it still pins.

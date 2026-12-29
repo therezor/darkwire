@@ -434,17 +434,82 @@ fn exec_is_unaffected_by_shell_metacharacters_in_the_arguments() {
         .map(str::to_owned)
         .collect();
     let result = exec_argv(&plan, &container_of(json!({})));
-    assert_eq!(script_of(&result), r#"echo $$ > "$1"; shift; exec "$@""#);
+    let usual = exec_argv(&plan_of(), &container_of(json!({})));
+    assert_eq!(script_of(&result), script_of(&usual));
     assert!(has(&result, "$(whoami)"));
     assert!(has(&result, "; rm -rf /"));
 }
 
-#[test]
-fn exec_leads_its_own_process_group_so_a_timeout_reaches_the_whole_tree() {
-    let result = exec_argv(&plan_of(), &container_of(json!({})));
-    let at = result.iter().position(|item| item == "setsid").unwrap();
-    assert_eq!(result[at + 1], "/bin/sh");
-    assert_eq!(result[at - 1], "c");
+/// The scripts themselves, run the way `docker exec` runs them: as the leader
+/// of a process group. Linux only, because macOS has no `setsid` command.
+#[cfg(target_os = "linux")]
+mod in_a_real_shell {
+    use super::*;
+    use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
+    use std::process::{Child, Command};
+
+    /// Everything after the container's name.
+    fn inside(argv: &[String]) -> Command {
+        let at = argv.iter().position(|item| item == "c").unwrap() + 1;
+        let mut command = Command::new(&argv[at]);
+        command.args(&argv[at + 1..]).process_group(0);
+        command
+    }
+
+    fn start(run_id: &str, script: &str) -> Child {
+        let mut plan = plan_of();
+        "sh".clone_into(&mut plan.file);
+        plan.args = vec!["-c".to_owned(), script.to_owned()];
+        inside(&container_exec_argv(&ContainerExecOptions {
+            plan: &plan,
+            container: &container_of(json!({})),
+            container_name: "c",
+            run_id,
+        }))
+        .spawn()
+        .unwrap()
+    }
+
+    fn run_id(name: &str) -> String {
+        format!("{name}-{}", std::process::id())
+    }
+
+    #[test]
+    fn a_command_keeps_its_exit_code() {
+        for code in [0, 3] {
+            let mut child = start(&run_id("exit"), &format!("exit {code}"));
+            assert_eq!(child.wait().unwrap().code(), Some(code));
+        }
+    }
+
+    #[test]
+    fn a_kill_reaches_everything_the_command_started() {
+        let id = run_id("kill");
+        let marker = std::path::PathBuf::from(format!("/tmp/.darkwire-{id}.child"));
+        // The child outlives the wait below unless the signal finds it too.
+        let mut child = start(
+            &id,
+            &format!("sleep 60 & echo $! > {}; wait", marker.display()),
+        );
+        let grandchild = loop {
+            let text = std::fs::read_to_string(&marker).unwrap_or_default();
+            if text.ends_with('\n') {
+                break text.trim().to_owned();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+
+        let killed = inside(&container_kill_argv("c", &id, KillSignal::Term))
+            .status()
+            .unwrap();
+
+        assert!(killed.success());
+        let status = child.wait().unwrap();
+        assert_eq!(status.code().or(status.signal()), Some(143));
+        // Gone, or a zombie nobody has collected yet.
+        let state = std::fs::read_to_string(format!("/proc/{grandchild}/stat"));
+        assert!(state.is_err() || state.unwrap().contains(") Z "));
+    }
 }
 
 #[test]
@@ -589,7 +654,7 @@ fn kill_refuses_to_signal_anything_that_is_not_a_bare_positive_integer() {
 #[test]
 fn kill_signals_the_group_rather_than_the_leader_alone() {
     let script = script_of(&container_kill_argv("c", "r1", KillSignal::Term));
-    assert!(script.contains(r#"kill -"$2" -- -"$p""#));
+    assert!(script.contains(r#"kill -"$2" -"$p""#));
 }
 
 /// Records what it was asked to run and answers without a process.

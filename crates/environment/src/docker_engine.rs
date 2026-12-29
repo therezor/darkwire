@@ -486,6 +486,15 @@ impl ContainerEngine for DockerEngine {
         Box::pin(self.resolve(reference))
     }
 
+    fn fetch_image<'a>(&'a self, image: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            if self.probe().await.is_err() {
+                return Ok(());
+            }
+            self.resolve(image).await.map(drop)
+        })
+    }
+
     fn start<'a>(&'a self, argv: &'a [String]) -> BoxFuture<'a, Result<()>> {
         Box::pin(self.start_container(argv))
     }

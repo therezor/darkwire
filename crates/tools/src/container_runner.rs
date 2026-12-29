@@ -92,7 +92,17 @@ impl OutputTee for TranscriptAndProgress {
 /// A constant. `$1` is the pid file and `"$@"` is the argv after the shift, so
 /// no part of it is ever built from a string the model produced. `exec` means
 /// the pid written is the command's own, not a shell that would exit first.
-const EXEC_SCRIPT: &str = r#"echo $$ > "$1"; shift; exec "$@""#;
+///
+/// `setsid` gives the command a process group of its own, so a timeout can
+/// signal the whole tree rather than the one pid recorded here. A program that
+/// forks and returns would otherwise leave its children running in a container
+/// that is still warm.
+///
+/// It runs in the background and is waited for because `docker exec` starts its
+/// process as a group leader. From there `setsid` has to fork, and the parent
+/// exits 0 whatever the command goes on to do.
+const EXEC_SCRIPT: &str =
+    r#"setsid /bin/sh -c 'echo $$ > "$1"; shift; exec "$@"' "$0" "$@" & wait "$!""#;
 
 /// Signals the recorded pid's whole process group, which `setsid` in
 /// [`container_exec_argv`] made the command its own leader of.
@@ -103,7 +113,10 @@ const EXEC_SCRIPT: &str = r#"echo $$ > "$1"; shift; exec "$@""#;
 /// including PID 1, which kills the container and leaves the pool serving an
 /// entry for something that no longer exists. Only a bare positive integer
 /// above 1 is ever signalled.
-const KILL_SCRIPT: &str = r#"p=$(cat "$1" 2>/dev/null); case "$p" in "" | *[!0-9]* | 0 | 1 ) exit 0 ;; esac; kill -"$2" -- -"$p" 2>/dev/null || true"#;
+///
+/// No `--` before the group: dash, which is `/bin/sh` on Debian, refuses it and
+/// signals nothing.
+const KILL_SCRIPT: &str = r#"p=$(cat "$1" 2>/dev/null); case "$p" in "" | *[!0-9]* | 0 | 1 ) exit 0 ;; esac; kill -"$2" -"$p" 2>/dev/null || true"#;
 
 /// How a container sees the workspace, and where the daemon finds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -466,10 +479,6 @@ pub fn container_exec_argv(options: &ContainerExecOptions<'_>) -> Vec<String> {
         }
     }
     argv.push(options.container_name.to_owned());
-    // Its own process group, so a timeout can signal the whole tree rather than
-    // the one pid the script recorded. A program that forks and returns would
-    // otherwise leave its children running in a container that is still warm.
-    argv.push("setsid".to_owned());
     argv.push("/bin/sh".to_owned());
     argv.push("-c".to_owned());
     argv.push(EXEC_SCRIPT.to_owned());
