@@ -506,9 +506,19 @@ mod in_a_real_shell {
         assert!(killed.success());
         let status = child.wait().unwrap();
         assert_eq!(status.code().or(status.signal()), Some(143));
-        // Gone, or a zombie nobody has collected yet.
-        let state = std::fs::read_to_string(format!("/proc/{grandchild}/stat"));
-        assert!(state.is_err() || state.unwrap().contains(") Z "));
+        // Gone, or a zombie nobody has collected yet. Waited for, because a
+        // signal is sent before it is acted on.
+        let stat = format!("/proc/{grandchild}/stat");
+        let ended = || std::fs::read_to_string(&stat).map_or(true, |state| state.contains(") Z "));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !ended() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{grandchild} is still running"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let _ = std::fs::remove_file(&marker);
     }
 }
 
